@@ -61,7 +61,7 @@ mus:{nome:'Música',tit:'Avaliação Musical · 1,00 ponto',tipo:'musica',exigeD
  blocos:[['Correção musical (0,20)',0.2,['Melodias','Acordes e pausas','Acompanhamentos','Andamento e ritmo','Letra']],['Harmonia de conjunto (0,40)',0.4,['Desencontros','Desafinações','Contrapontos','Contracantos','Mudança indevida de andamento']],['Execução musical (0,40)',0.4,['Fidelidade estilística ao ciclo','Coerência musical (refrões e apoteoses)','Conexão com o grupo de danças']]]}};
 const ST={};let atual='cor';
 const init=k=>{const q=Q[k];ST[k]=q.tipo==='peso'?{q:q.itens.map(()=>({})),d:q.itens.map(()=>''),qt:false,v1:0,v2:0,parecer:'',lock:null}
- :q.tipo==='nota'?{a:q.A.map(()=>0),b:q.B.map(()=>0),c:0,parecer:'',lock:null}
+ :q.tipo==='nota'?{a:q.A.concat(q.B).map(()=>0),b:[],c:0,parecer:'',lock:null}
  :{v:q.blocos.map(b=>b[2].map(()=>0)),d:q.blocos.map(b=>b[2].map(()=>'')),lock:null}};
 Object.keys(Q).forEach(init);
 const tot=(k,i)=>r3(Object.entries(ST[k].q[i]).reduce((s,[p,n])=>s+p*n,0));
@@ -69,7 +69,7 @@ function calc(k){const q=Q[k],s=ST[k];
  if(q.tipo==='peso'){const d=r3(soma(q.itens.map((_,i)=>tot(k,i))));let n=Math.max(0,q.base-d);
   if(q.valorizacao){n=Math.min(2,n+Math.min(0.03,s.v1+s.v2));if(s.qt)n=0}return{nota:r3(n),desc:d,
   sem:q.itens.map((_,i)=>tot(k,i)>0&&!s.d[i].trim()&&(q.exigeDesc||i===q.outros)?i:-1).filter(i=>i>=0)}}
- if(q.tipo==='nota'){const A=soma(s.a),B=soma(s.b)/6;return{nota:r3(Math.max(0,(A+B)/4-s.c)),sem:s.parecer.trim()?[]:[0]}}
+ if(q.tipo==='nota'){const v=s.a.concat(s.b).filter(x=>x>0);return{nota:r3(v.length?soma(v)/v.length:0),sem:s.parecer.trim()?[]:[0]}}
  let n=0,sem=[];q.blocos.forEach((b,bi)=>{const d=soma(s.v[bi]);n+=Math.max(0,b[1]-d);b[2].forEach((_,i)=>{if(s.v[bi][i]>0&&!s.d[bi][i].trim())sem.push(bi+'.'+i)})});return{nota:r3(n),sem}}
 const chips=(k,onpick)=>{const w=document.createElement('div');w.className='chips';OPC[k].forEach(o=>{const c=document.createElement('span');c.className='chip';c.textContent=o;c.onclick=()=>onpick(o);w.appendChild(c)});return w};
 function mic(onTxt){const b=document.createElement('button');b.className='mic';b.textContent='🎤 Ditar';b.onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -93,8 +93,8 @@ function render(){const q=Q[atual],s=ST[atual],L=document.getElementById('lista'
  if(q.tipo==='nota'){const mk=(tit,arr,vals)=>{const g=document.createElement('div');g.className='grp';g.textContent=tit;L.appendChild(g);arr.forEach((n,i)=>{const el=document.createElement('div');el.className='item';el.innerHTML=`<h3>${n}</h3>`;
    const r=document.createElement('div');r.className='num';const rg=document.createElement('input');rg.type='range';rg.min=0;rg.max=4;rg.step=0.05;rg.value=vals[i];rg.style.flex=1;
    const ni=numIn(vals[i],4,x=>{vals[i]=x;rg.value=x});rg.oninput=e=>{vals[i]=parseFloat(e.target.value);ni.value=vals[i];resumo()};r.appendChild(rg);r.appendChild(ni);el.appendChild(r);L.appendChild(el)})};
-  mk('A · Itens 1 a 3 (soma)',q.A,s.a);mk('B · Itens 4 a 9 (média dos 6)',q.B,s.b);
-  const g=document.createElement('div');g.className='item';g.innerHTML='<h3>Tradicionalidade (C) <small>desconto de até 1,0</small></h3>';const rc=document.createElement('div');rc.className='num';rc.appendChild(numIn(s.c,1,x=>s.c=x));g.appendChild(rc);L.appendChild(g);
+  mk('Itens da dança · cada um até 4,00 (nota = média dos itens lançados; a lista de itens muda conforme a dança)',q.A.concat(q.B),s.a);
+  
   const e2=document.createElement('div');e2.className='item';e2.innerHTML='<h3>Parecer descritivo obrigatório (figuras da dança)</h3>';e2.appendChild(area(atual,()=>s.parecer,v=>s.parecer=v,'Parecer descritivo obrigatório'));L.appendChild(e2)}
  if(q.tipo==='musica'){q.blocos.forEach(([tit,max,linhas],bi)=>{const g=document.createElement('div');g.className='grp';g.textContent=tit+' · desconto em pontos';L.appendChild(g);
   linhas.forEach((n,i)=>{const el=document.createElement('div');el.className='item';el.innerHTML=`<h3>${n}</h3>`;const r=document.createElement('div');r.className='num';r.appendChild(numIn(s.v[bi][i],max,x=>{s.v[bi][i]=x}));
