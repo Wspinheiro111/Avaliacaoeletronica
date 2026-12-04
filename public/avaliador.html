@@ -101,7 +101,7 @@ function render(){const q=Q[atual],s=ST[atual],L=document.getElementById('lista'
    r.firstChild.addEventListener('change',render);el.appendChild(r);if(s.v[bi][i]>0)el.appendChild(area(atual,()=>s.d[bi][i],v=>s.d[bi][i]=v,'Instrumento / parte / compasso e descrição (obrigatório)'));L.appendChild(el)})})}
  resumo()}
 function resumo(){const q=Q[atual],s=ST[atual],c=calc(atual),b=document.getElementById('assinar');
- const max={cor:3,har:2,int:4,mus:1}[atual];let extra='';if(q.tipo==='nota'){const v=s.a.concat(s.b).filter(x=>x>0),t=soma(v);extra=' · Total '+f(t)+' · Média '+f(v.length?t/v.length:0)+' ('+v.length+' itens)'}
+ const max={cor:3,har:2,int:4,mus:1}[atual];let extra='';if(q.tipo==='nota'){const A=soma(s.a),B=soma(s.b)/6;extra=' · A '+f(A)+' · B '+f(B)+' · A+B '+f(A+B)}
  document.getElementById('rot').textContent='Nota de '+q.nome+' (máx. '+max+')'+extra;document.getElementById('nota').textContent=f(c.nota);
  warn(s.lock?'Assinada: nota travada.':c.sem.length?(q.tipo==='nota'?'Falta o parecer descritivo.':'Falta descritivo em '+c.sem.length+' desconto(s).'):'');
  b.disabled=!!s.lock||c.sem.length>0;b.textContent=s.lock?'🔒 Enviada':'Assinar e enviar'}
