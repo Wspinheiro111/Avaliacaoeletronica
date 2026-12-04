@@ -1,6 +1,6 @@
-# Avaliação eletrônica (ENART e rodeios)
+# W9 Avaliação Eletrônica (ENART e rodeios)
 
-Sistema de avaliação eletrônica para o ENART (MTG-RS) e rodeios, começando por Danças Tradicionais e coreografias de entrada e saída.
+Sistema de avaliação eletrônica, da W9 Sistemas, para o ENART (MTG-RS) e rodeios, começando por Danças Tradicionais e coreografias de entrada e saída.
 
 - Plano por fases: [docs/PLANO.md](docs/PLANO.md)
 - Funcionalidades: [docs/ESPECIFICACAO.md](docs/ESPECIFICACAO.md)
