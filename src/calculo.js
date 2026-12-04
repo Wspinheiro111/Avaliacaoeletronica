@@ -45,9 +45,5 @@ export const descontoTempo = (segundos, limiteMin = 20) => Math.max(0, Math.ceil
 export const agregar = (notas, modo = 'soma') =>
   r3(modo === 'media' ? (notas.length ? soma(notas) / notas.length : 0) : soma(notas));
 
-// Faixas etárias (idade em 01/01 do ano do evento). Valores a conferir no regulamento; configuráveis por evento.
-export const FAIXAS_PADRAO = [
-  { nome: 'pré-mirim', min: 0, max: 10 }, { nome: 'mirim', min: 11, max: 14 }, { nome: 'juvenil', min: 15, max: 18 },
-  { nome: 'adulta', min: 15, max: Infinity }, { nome: 'veterana', min: 31, max: Infinity },
-  { nome: 'chiru', min: 41, max: Infinity }, { nome: 'vaqueano', min: 60, max: Infinity },
-];
+// Categorias de inscrição. Sem validação de idade por enquanto: a coordenação do evento confere. Faixas por idade ficam para uma fase posterior.
+export const CATEGORIAS = ['mirim', 'juvenil', 'adulta', 'chiru', 'veterana', 'vaqueano'];

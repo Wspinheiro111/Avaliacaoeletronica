@@ -88,7 +88,7 @@ Telas de referência: pasta `06-prototipos/` (01 a 16). Valores nas telas são e
 - A entidade vê o nome real dos avaliadores (nada de Av.1, Av.2).
 - Recurso é na hora, sem prazo.
 - Pedido de horário existe, em geral para dançar antes; depende do regulamento do evento, então é configurável.
-- Faixas etárias: pré-mirim até 10, mirim até 14, juvenil até 18, adulta a partir de 15, veterana acima de 30, chiru acima de 40, vaqueano cerca de 60 (conferir no regulamento). Taxas configuráveis por evento.
+- Inscrição: só a lista de categorias (mirim, juvenil, adulta, chiru, veterana, vaqueano), sem validar idade; a coordenação do evento confere. Validação de idade fica para uma fase posterior. Taxas configuráveis por evento.
 - Secretaria do CTG: só vê resultados, imprime e acessa uma pasta com as planilhas abertas, onde dá o "ok". O resto é a equipe: avaliadores e coordenador de avaliação.
 - Hospedagem provável: Hostinger. Primeira versão pronta no máximo em janeiro/2027.
 - Em aberto: regras de sorteio do rodeio.
