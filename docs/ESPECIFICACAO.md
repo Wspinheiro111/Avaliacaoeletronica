@@ -94,3 +94,6 @@ Telas de referência: pasta `06-prototipos/` (01 a 16). Valores nas telas são e
 - Em aberto: regras de sorteio do rodeio.
 - Entidade: nome, cidade, região e estado em todo cadastro e em toda planilha. Objetivo do Will: vender o sistema em nível Brasil, então região e estado são genéricos (não só as RTs do RS) e o modelo de dados é multi-organização (MTG-RS e outros movimentos, cada um com seu regulamento).
 - Cabeçalho de toda planilha traz também o evento: nome, entidade promotora, cidade, região, MTG e estado (ex.: MTG-RS, MTG-SC). Evento pertence a uma organização/MTG com estado.
+- Primeira versão inclui: (1) planilha impressa idêntica ao modelo oficial do MTG, com QR de autenticidade que confere se a nota foi alterada; (2) assinatura digital do avaliador, que trava a nota ao enviar, com nome e horário. Descontos sem descritivo bloqueiam a assinatura.
+- Modelo de dados preparado para regulamento versionado por organização (cada evento aponta para uma versão), ainda sem uso.
+- Repositório é público: sem dados reais de grupos e sem imagens.
