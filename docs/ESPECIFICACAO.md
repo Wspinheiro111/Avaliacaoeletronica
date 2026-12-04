@@ -93,3 +93,4 @@ Telas de referência: pasta `06-prototipos/` (01 a 16). Valores nas telas são e
 - Hospedagem provável: Hostinger. Primeira versão pronta no máximo em janeiro/2027.
 - Em aberto: regras de sorteio do rodeio.
 - Entidade: nome, cidade, região e estado em todo cadastro e em toda planilha. Objetivo do Will: vender o sistema em nível Brasil, então região e estado são genéricos (não só as RTs do RS) e o modelo de dados é multi-organização (MTG-RS e outros movimentos, cada um com seu regulamento).
+- Cabeçalho de toda planilha traz também o evento: nome, entidade promotora, cidade, região, MTG e estado (ex.: MTG-RS, MTG-SC). Evento pertence a uma organização/MTG com estado.

@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dancasDoAno, blocoExcluido } from '../src/dancas.js';
-import { criarEvento, definirAvaliadores, notasAtivas } from '../src/evento.js';
+import { criarEvento as _criar, definirAvaliadores, notasAtivas, cabecalhoEvento } from '../src/evento.js';
 
+const base = { promotora: 'CTG Anfitrião', cidade: 'Camaquã', regiao: '7ª RT', mtg: 'MTG-RS', estado: 'rs' };
+const criarEvento = (x) => _criar({ ...base, ...x });
+
+test('cabeçalho do evento', () => {
+  const e = criarEvento({ nome: 'Rodeio X' });
+  assert.deepEqual(cabecalhoEvento(e), { evento: 'Rodeio X', promotora: 'CTG Anfitrião', cidade: 'Camaquã', regiao: '7ª RT', mtg: 'MTG-RS', estado: 'RS' });
+  assert.throws(() => _criar({ nome: 'Y' }), /promotora/);
+});
 test('2027 não sorteia o bloco 1: 21 danças dos blocos 2, 3 e 4', () => {
   assert.equal(blocoExcluido(2026), 2);
   assert.equal(blocoExcluido(2027), 1);

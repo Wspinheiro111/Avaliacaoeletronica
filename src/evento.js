@@ -2,10 +2,12 @@
 export const QUESITOS = ['correcao', 'interpretacao', 'harmonia'];
 export const MAX_AVALIADORES = 5;
 
-export const criarEvento = ({ nome, tipo = 'rodeio', avaliadores = {} }) => {
+export const criarEvento = ({ nome, tipo = 'rodeio', avaliadores = {}, promotora, cidade, regiao, mtg, estado }) => {
+  const falta = Object.entries({ nome, promotora, cidade, regiao, mtg, estado }).filter(([, v]) => !v || !String(v).trim()).map(([k]) => k);
+  if (falta.length) throw new Error(`evento sem: ${falta.join(', ')}`);
   const n = Object.fromEntries(QUESITOS.map((q) => [q, avaliadores[q] ?? 1]));
   for (const q of QUESITOS) validarQtd(n[q]);
-  return { nome, tipo, avaliadores: n, notas: {} }; // notas[grupo][quesito][slot] = [d1,d2,d3]
+  return { nome, tipo, promotora, cidade, regiao, mtg, estado: estado.toUpperCase(), avaliadores: n, notas: {} }; // notas[grupo][quesito][slot] = [d1,d2,d3]
 };
 
 const validarQtd = (n) => {
@@ -21,3 +23,6 @@ export const definirAvaliadores = (evento, quesito, qtd) => {
 
 export const notasAtivas = (evento, grupo, quesito) =>
   (evento.notas[grupo]?.[quesito] ?? []).slice(0, evento.avaliadores[quesito]).filter(Boolean);
+
+// Dados do evento que vão no cabeçalho de toda planilha (junto com os da entidade do grupo).
+export const cabecalhoEvento = (e) => ({ evento: e.nome, promotora: e.promotora, cidade: e.cidade, regiao: e.regiao, mtg: e.mtg, estado: e.estado });
