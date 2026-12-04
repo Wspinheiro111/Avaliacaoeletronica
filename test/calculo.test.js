@@ -4,9 +4,9 @@ import * as c from '../src/calculo.js';
 
 test('correção e harmonia', () => {
   assert.equal(c.correcao([0.05, 0.1]), 2.85);
-  assert.equal(c.harmonia([0.02, 0.01, 0.02]), 1.95);
-  assert.equal(c.harmonia([]), 2);
-  assert.equal(c.harmonia([0.5], true), 0);
+  assert.equal(c.harmonia([0.02, 0.01, 0.02], 0.015), 1.965);
+  assert.equal(c.harmonia([], 0.03), 2);
+  assert.equal(c.harmonia([0.5], 0, true), 0);
 });
 test('interpretação', () => {
   assert.equal(c.interpretacao([3.95, 3.9, 3.92], [3.95, 3.97, 3.9, 3.95, 3.93, 3.96], 0.05), 3.878);
