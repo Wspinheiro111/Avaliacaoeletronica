@@ -30,3 +30,10 @@ test('rodeio começa com 1 avaliador por quesito e pode mudar sem perder notas',
   assert.equal(notasAtivas(e, 'g1', 'interpretacao').length, 2);
   assert.throws(() => definirAvaliadores(e, 'harmonia', 6));
 });
+
+test('arredondamento é configurável por evento (padrão truncar)', () => {
+  const base = { nome: 'E', promotora: 'P', cidade: 'C', regiao: 'R', mtg: 'MTG-RS', estado: 'rs' };
+  assert.equal(criarEvento(base).arredondamento, 'truncar');
+  assert.equal(criarEvento({ ...base, arredondamento: 'arredondar' }).arredondamento, 'arredondar');
+  assert.throws(() => criarEvento({ ...base, arredondamento: 'x' }));
+});
