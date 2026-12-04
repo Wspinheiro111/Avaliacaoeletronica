@@ -18,7 +18,7 @@ Telas de referência: pasta `06-prototipos/` (01 a 16). Valores nas telas são e
 
 ## 3. Planilhas do avaliador (telas 01 a 06)
 - Correção: Z (zero erro) ou desconto por item, com quem errou, gravidade e valor fixo quando houver. Parecer obrigatório.
-- Harmonia: descontos em milésimos por item e figura; bônus de valorização até +0,030, com teto de 2,000. Descritivo em cada desconto e parecer da dança montado a partir deles (editável).
+- Harmonia: descontos em milésimos por item e figura; sem bônus (nota máxima 2,000). Descritivo em cada desconto e parecer da dança montado a partir deles (editável).
 - Interpretação: 9 itens (0 a 4), cálculo (A + B) ÷ 4 − C automático, descritivo por item e parecer obrigatório. Nota máxima pede justificativa.
 - Música: CM, HC e EM com instrumento, parte e compasso. Checagens automáticas de letra, instrumentos e ritmo.
 - Entrada e saída: 4 itens de 0 a 10 com média, proposta coreográfica na tela e conferência de regulamento.

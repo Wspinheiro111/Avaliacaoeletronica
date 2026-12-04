@@ -5,9 +5,9 @@ const soma = (a) => a.reduce((s, x) => s + x, 0);
 // Correção: 3,00 − descontos (mínimo 0)
 export const correcao = (descontos) => r3(Math.max(0, 3 - soma(descontos)));
 
-// Harmonia: 2,00 − descontos + valorização (até 0,03), teto 2,00. Quebra total zera.
-export const harmonia = (descontos, valorizacao = 0, quebraTotal = false) =>
-  quebraTotal ? 0 : r3(Math.min(2, Math.max(0, 2 - soma(descontos) + Math.min(0.03, valorizacao))));
+// Harmonia: 2,00 − descontos. Sem bônus. Quebra total zera.
+export const harmonia = (descontos, quebraTotal = false) =>
+  quebraTotal ? 0 : r3(Math.max(0, 2 - soma(descontos)));
 
 // Interpretação: (A + B) / 4 − C. A = soma dos itens 1–3; B = média dos itens 4–9; C = tradicionalidade.
 export const interpretacao = (itens1a3, itens4a9, tradicionalidade = 0) => {
