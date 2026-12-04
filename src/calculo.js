@@ -40,3 +40,14 @@ export const notaFinal = ({ correcaoPorDanca, interpretacaoPorDanca, harmoniaPor
 
 // Tempo: −1,00 por minuto ou fração acima do limite (20 ou 25 min)
 export const descontoTempo = (segundos, limiteMin = 20) => Math.max(0, Math.ceil((segundos - limiteMin * 60) / 60));
+
+// Agregação dos avaliadores de um quesito: soma ou média, configurável por evento/quesito. Sempre 3 casas.
+export const agregar = (notas, modo = 'soma') =>
+  r3(modo === 'media' ? (notas.length ? soma(notas) / notas.length : 0) : soma(notas));
+
+// Faixas etárias (idade em 01/01 do ano do evento). Valores a conferir no regulamento; configuráveis por evento.
+export const FAIXAS_PADRAO = [
+  { nome: 'pré-mirim', min: 0, max: 10 }, { nome: 'mirim', min: 11, max: 14 }, { nome: 'juvenil', min: 15, max: 18 },
+  { nome: 'adulta', min: 15, max: Infinity }, { nome: 'veterana', min: 31, max: Infinity },
+  { nome: 'chiru', min: 41, max: Infinity }, { nome: 'vaqueano', min: 60, max: Infinity },
+];

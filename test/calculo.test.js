@@ -34,3 +34,8 @@ test('tempo: −1,00 por minuto ou fração', () => {
   assert.equal(c.descontoTempo(19 * 60, 20), 0);
 });
 // TODO: gabaritos com os PDFs oficiais (05-modelos-resultados) quando os dados forem digitalizados.
+
+test('agregação soma ou média, 3 casas', () => {
+  assert.equal(c.agregar([2.5, 2.75, 2.333]), 7.583);
+  assert.equal(c.agregar([2.5, 2.75, 2.333], 'media'), 2.528);
+});

@@ -80,3 +80,15 @@ Telas de referência: pasta `06-prototipos/` (01 a 16). Valores nas telas são e
 - Se o nome dos avaliadores pode aparecer à entidade ou só Av.1, Av.2…
 - Regras dos pedidos de horário e de grupos fixos no início/fim nos rodeios.
 - Valores e regras de taxas de inscrição, elegibilidade e substituição de dançarino.
+
+## Decisões confirmadas pelo Will (04/12/2026)
+- Bônus só onde existe na planilha oficial: a valorização harmônica (até +0,030) fica na Harmonia; nenhum outro quesito tem bônus.
+- Por evento e por quesito: somar as notas dos avaliadores ou fazer a média pela quantidade deles; sempre 3 casas decimais.
+- Descritivo obrigatório em todas as planilhas, em geral em cada desconto. Na Harmonia costuma ficar vazio, mas o campo existe. Pré-opções, digitação e ditado por áudio com transcrição.
+- A entidade vê o nome real dos avaliadores (nada de Av.1, Av.2).
+- Recurso é na hora, sem prazo.
+- Pedido de horário existe, em geral para dançar antes; depende do regulamento do evento, então é configurável.
+- Faixas etárias: pré-mirim até 10, mirim até 14, juvenil até 18, adulta a partir de 15, veterana acima de 30, chiru acima de 40, vaqueano cerca de 60 (conferir no regulamento). Taxas configuráveis por evento.
+- Secretaria do CTG: só vê resultados, imprime e acessa uma pasta com as planilhas abertas, onde dá o "ok". O resto é a equipe: avaliadores e coordenador de avaliação.
+- Hospedagem provável: Hostinger. Primeira versão pronta no máximo em janeiro/2027.
+- Em aberto: regras de sorteio do rodeio.
