@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>W9 Avaliação Eletrônica · Correção</title>
+<style>
+:root{--g:#1f4d3a;--o:#c8a24a;--bg:#f6f2e8;--r:#c0582f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:system-ui,Arial,sans-serif;color:#2b2a24}
+header{background:var(--g);color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:20px}header span{color:#e9cf8a;font-size:14px}
+.cab{background:#fff;border-bottom:1px solid #e6dfcf;padding:10px 20px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px 18px;font-size:13px}
+.cab div span{color:#6b6556;display:block;font-size:11px}
+main{display:grid;grid-template-columns:1fr 300px;gap:16px;padding:16px 20px}
+.item{background:#fff;border:1px solid #e6dfcf;border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.item.err{border-color:var(--r)}.item h3{margin:0 0 8px;font-size:15px}
+.pesos{display:flex;flex-wrap:wrap;gap:6px}
+.p{position:relative;border:1.5px solid #d9d2bf;border-radius:10px;padding:6px 0;width:58px;text-align:center;background:#faf8f2;cursor:pointer;user-select:none}
+.p b{display:block;font-size:14px}.p small{color:#6b6556;font-size:11px}
+.p.on{background:var(--g);border-color:var(--g);color:#fff}.p.on small{color:#e9cf8a}
+.p .m{display:none}.p.on .m{display:block;position:absolute;top:-8px;right:-8px;width:22px;height:22px;line-height:20px;border-radius:50%;background:#c0582f;color:#fff;font-weight:700;cursor:pointer}
+.desc{margin-top:8px}
+textarea{width:100%;min-height:54px;border:1.5px solid #d9d2bf;border-radius:10px;padding:8px;font:inherit;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chip{font-size:12.5px;border:1px solid var(--o);border-radius:16px;padding:4px 10px;background:#fff8e3;cursor:pointer}
+.mic{border:1.5px solid var(--g);color:var(--g);background:#fff;border-radius:10px;padding:6px 12px;font-size:13px;cursor:pointer;margin-top:6px}
+aside .card{background:#fff;border:1px solid #e6dfcf;border-radius:14px;padding:14px;position:sticky;top:12px}
+.nota{font-size:44px;font-weight:800;color:var(--g)}.row{display:flex;justify-content:space-between;margin:4px 0;font-size:14px}
+button.go{width:100%;background:var(--g);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:700;cursor:pointer}
+button.go:disabled{opacity:.4}.warn{color:var(--r);font-size:13px;margin:8px 0}
+.lock{background:#dcefe2;color:#1f6b3f;border-radius:10px;padding:10px;font-size:13px;margin-top:10px}
+.locked .p,.locked textarea,.locked .chip,.locked .mic{pointer-events:none;opacity:.6}
+</style></head><body>
+<header><b>W9 Avaliação Eletrônica</b><span>Planilha de Correção Coreográfica · total 3,00 pontos</span></header>
+<div class="cab">
+<div><span>Evento</span>Rodeio de Exemplo</div><div><span>Entidade promotora</span>CTG Anfitrião</div><div><span>Cidade / Região</span>Camaquã · 7ª RT</div><div><span>MTG / Estado</span>MTG-RS · RS</div>
+<div><span>Entidade do grupo</span>CTG Exemplo</div><div><span>Cidade / Região / Estado</span>Pelotas · 3ª RT · RS</div><div><span>Dança</span>Vanerão Sapateado</div><div><span>Avaliador</span>Maria R.</div>
+</div>
+<main><section id="lista"></section>
+<aside><div class="card"><div class="row"><span>Total de descontos</span><b id="desc">0,000</b></div><div style="color:#6b6556;font-size:13px">Nota da Correção</div><div class="nota" id="nota">3,000</div>
+<div class="warn" id="warn"></div><button class="go" id="assinar" disabled>Assinar e enviar</button><div id="lock"></div></div></aside></main>
+<script>
+const PESOS=[0.05,0.1,0.15,0.2,0.25,0.3,0.4,0.5,0.6,0.7,0.8,1];
+const ITENS=[{n:'Posição inicial incorreta conforme transcrição',max:0.4},{n:'1ª figura incorreta (peão / prenda)'},{n:'2ª figura incorreta (peão / prenda)'},{n:'3ª figura incorreta (peão / prenda)'},{n:'Dançarinos realizaram movimentos não descritos'},{n:'Outros'}];
+const OPCOES=['Fila desalinhada','Figura fora do tempo','Pé trocado','Troca de lugar incorreta','Passo diferente da transcrição','Número de repetições diferente'];
+const r3=x=>Math.round((x+Number.EPSILON)*1000)/1000, f=x=>r3(x).toFixed(3).replace('.',',');
+const S=ITENS.map(()=>({q:{},d:''}));let travado=false;
+const total=i=>r3(Object.entries(S[i].q).reduce((s,[p,n])=>s+p*n,0));
+function render(){const L=document.getElementById('lista');L.className=travado?'locked':'';L.innerHTML='';
+ITENS.forEach((it,i)=>{const t=total(i);const el=document.createElement('div');el.className='item';
+el.innerHTML=`<h3>${it.n}${t>0?` <small style="color:#c0582f">− ${f(t)}</small>`:''}</h3><div class="pesos"></div>`;
+const P=el.querySelector('.pesos');PESOS.filter(p=>!it.max||p<=it.max).forEach(p=>{const n=S[i].q[p]||0;const b=document.createElement('div');b.className='p'+(n?' on':'');
+b.innerHTML=`<b>${f(p).slice(0,4)}</b><small>${n?'×'+n:'peso'}</small>${n?'<span class="m">−</span>':''}`;
+b.onclick=e=>{if(e.target.className==='m'){S[i].q[p]=Math.max(0,n-1)}else S[i].q[p]=n+1;if(!S[i].q[p])delete S[i].q[p];render()};P.appendChild(b)});
+if(t>0){const d=document.createElement('div');d.className='desc';d.innerHTML=`<div class="chips">${OPCOES.map(o=>`<span class="chip">${o}</span>`).join('')}</div><textarea placeholder="Descritivo obrigatório do desconto"></textarea><button class="mic">🎤 Ditar</button>`;
+const ta=d.querySelector('textarea');ta.value=S[i].d;
+d.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S[i].d=(S[i].d?S[i].d+'; ':'')+c.textContent;render()});
+ta.oninput=e=>{S[i].d=e.target.value;resumo()};
+d.querySelector('.mic').onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){alert('Ditado não disponível neste navegador.');return}
+const r=new R();r.lang='pt-BR';r.onresult=e=>{S[i].d=(S[i].d?S[i].d+' ':'')+e.results[0][0].transcript;render()};r.start()};el.appendChild(d)}
+L.appendChild(el)});resumo()}
+function resumo(){const d=r3(ITENS.reduce((s,_,i)=>s+total(i),0)),sem=ITENS.map((_,i)=>total(i)>0&&!S[i].d.trim()?i:-1).filter(i=>i>=0);
+document.getElementById('desc').textContent=f(d);document.getElementById('nota').textContent=f(Math.max(0,3-d));
+document.getElementById('warn').textContent=sem.length?`Falta descritivo em ${sem.length} desconto(s).`:'';
+document.getElementById('assinar').disabled=travado||sem.length>0;
+document.querySelectorAll('.item').forEach((el,i)=>el.classList.toggle('err',sem.includes(i)))}
+document.getElementById('assinar').onclick=async()=>{const nota=document.getElementById('nota').textContent;const agora=new Date().toISOString();
+const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(S)+nota+agora));const cod=[...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,16);
+travado=true;document.getElementById('lock').innerHTML=`<div class="lock">🔒 Assinada por Maria R.<br>${new Date(agora).toLocaleString('pt-BR')}<br>Código ${cod}<br><small>Demonstração: a assinatura de verdade é feita no servidor.</small></div>`;render()};
+render();
+</script></body></html>
