@@ -52,8 +52,8 @@ if(t>0){const d=document.createElement('div');d.className='desc';d.innerHTML=`<d
 const ta=d.querySelector('textarea');ta.value=S[i].d;
 d.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S[i].d=(S[i].d?S[i].d+'; ':'')+c.textContent;render()});
 ta.oninput=e=>{S[i].d=e.target.value;resumo()};
-d.querySelector('.mic').onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){alert('Ditado não disponível neste navegador.');return}
-const r=new R();r.lang='pt-BR';r.onresult=e=>{S[i].d=(S[i].d?S[i].d+' ':'')+e.results[0][0].transcript;render()};r.start()};el.appendChild(d)}
+d.querySelector('.mic').onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){document.getElementById('warn').textContent='Ditado não disponível neste navegador.';return}
+const r=new R();r.lang='pt-BR';r.onresult=e=>{S[i].d=(S[i].d?S[i].d+' ':'')+e.results[0][0].transcript;render()};try{r.onerror=()=>{document.getElementById('warn').textContent='Ditado bloqueado neste ambiente (microfone).'};r.start()}catch(e){}};el.appendChild(d)}
 L.appendChild(el)});resumo()}
 function resumo(){const d=r3(ITENS.reduce((s,_,i)=>s+total(i),0)),sem=ITENS.map((_,i)=>total(i)>0&&!S[i].d.trim()?i:-1).filter(i=>i>=0);
 document.getElementById('desc').textContent=f(d);document.getElementById('nota').textContent=f(Math.max(0,3-d));
