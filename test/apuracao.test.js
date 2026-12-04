@@ -31,3 +31,8 @@ test('desempate: correção, interpretação, harmonia, música', () => {
     { n: 'B', final: 80, correcao: 27, interpretacao: 29, harmonia: 15, musica: 3 }]);
   assert.equal(o[0].n, 'B');
 });
+
+test('valoresQuesito mostra total e média (Interpretação 3,950 e 3,970)', async () => {
+  const { valoresQuesito } = await import('../src/apuracao.js');
+  assert.deepEqual(valoresQuesito({ avaliadores: [[3.95], [3.97]] }), { total: 7.92, media: 3.96 });
+});

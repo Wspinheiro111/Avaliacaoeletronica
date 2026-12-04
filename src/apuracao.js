@@ -21,6 +21,12 @@ export const totalQuesito = ({ avaliadores, descarteMaiorMenor = false, modo = '
   return r3(total);
 };
 
+// Mostra sempre os dois valores do quesito: total (soma) e média, 3 casas. `modo` só decide qual entra na nota final.
+export const valoresQuesito = (q) => ({
+  total: totalQuesito({ ...q, modo: 'soma' }),
+  media: totalQuesito({ ...q, modo: 'media' }),
+});
+
 // Nota final do grupo: soma dos quesitos + música − IND/TPO/REG, 3 casas.
 export const notaFinalGrupo = ({ quesitos, musica = 0, ind = 0, tpo = 0, reg = 0 }) =>
   r3(soma(quesitos.map(totalQuesito)) + musica - ind - tpo - reg);
