@@ -62,7 +62,7 @@ function harmonia(x){
  return {item:x.item,pesosPorCategoria:mapa,quem:[...x.quem],quebraTotal:x.quebraTotal,tratamento:x.tratamento,fonte:x.fonte,justificativa:x.justificativa};
 }
 export function validarFichaContextual(ficha){
- require(obj(ficha)&&Array.isArray(ficha.correcao)&&ficha.correcao.length>0&&ficha.correcao.length<=100&&Array.isArray(ficha.harmonia)&&ficha.harmonia.length>0&&ficha.harmonia.length<=100,'Ficha contextual incompleta');
+ require(obj(ficha)&&Array.isArray(ficha.correcao)&&ficha.correcao.length>0&&ficha.correcao.length<=100&&Array.isArray(ficha.harmonia)&&ficha.harmonia.length>0&&ficha.harmonia.length<=100&&Array.isArray(ficha.interpretacao)&&ficha.interpretacao.length===9&&ficha.interpretacao.every(x=>texto(x,500)),'Ficha contextual incompleta');
  return {correcao:ficha.correcao.map(correcao),harmonia:ficha.harmonia.map(harmonia),interpretacao:[...ficha.interpretacao]};
 }
 export function fichaPorCategoria(ficha,config,categoria){
