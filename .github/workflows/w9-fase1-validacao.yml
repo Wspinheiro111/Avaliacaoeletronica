@@ -86,5 +86,9 @@ jobs:
       - run: node scripts/catalogo-sintetico.mjs "$RUNNER_TEMP/catalogo.json"
       - run: python scripts/e2e-local.py "$RUNNER_TEMP/catalogo.json"
       - run: python scripts/e2e-pacote.py "$RUNNER_TEMP/catalogo.json"
-      - run: python scripts/e2e-rascunhos.py "$RUNNER_TEMP/catalogo.json"
+      - run: |
+          for rodada in 1 2 3; do
+            echo "Regressão de rascunhos — execução $rodada"
+            python scripts/e2e-rascunhos.py "$RUNNER_TEMP/catalogo.json" || exit 1
+          done
       - run: python scripts/e2e-envio-reservado.py "$RUNNER_TEMP/catalogo.json"
