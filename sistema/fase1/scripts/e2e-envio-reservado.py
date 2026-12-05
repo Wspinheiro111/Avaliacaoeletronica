@@ -256,6 +256,74 @@ async def executar(url, pin, env):
             assert await armazenado() == [None, None]
             await page.close()
         print('P2-07 Chromium: recusa, divergência de versão, falha de migração e cifra inválida bloqueiam PUT/POST até descarte confirmado')
+
+        # P2-08: uma autorização de descarte antiga não pode atingir uma nova tentativa.
+        page = await context.new_page()
+        await login(page)
+        indice = 2
+        current = (await confirmado(indice))['planilha']
+        assert current['status'] == 'rascunho' and current['versao'] > 0
+        old = await page.evaluate("""async ({scope,key,id,dados,versao})=>{
+          const m=await import('/rascunho-local.js');
+          const addr=m.enderecoLocal(scope,id);
+          const raw=await m.cifrarLocal(await m.chaveLocal(key),addr,{
+            dados,versao,manifesto_hash:null,requisicao:'a'.repeat(32)
+          });
+          return m.reservarLocal(addr,async copia=>{
+            const r=await copia.ler();
+            return copia.trocar(r.revisao,raw,{incerto:true});
+          });
+        }""", {'scope': credentials['localScope'], 'key': credentials['localKey'],
+                 'id': ids[indice], 'dados': DADOS, 'versao': current['versao']-1})
+        await abrir(page, indice)
+        await expect(page.locator('#estadoLocal')).to_contain_text('a versão no servidor mudou')
+        await expect(page.locator('#descartarLocal')).to_be_visible()
+        page.on('dialog', aceitar)
+        await page.locator('#descartarLocal').click()
+        await expect(page.locator('#estadoLocal')).to_contain_text('Cópia local excluída')
+        await page.locator('.estado').select_option('zero')
+        await page.locator('#parecer').fill('Nova tentativa após descarte autorizado')
+        await expect(page.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        definitivos = []
+        async def perder_nova_resposta(route):
+            body = route.request.post_data_json
+            if body.get('preparar_assinatura'):
+                await route.continue_()
+            else:
+                definitivos.append(body)
+                response = await route.fetch()
+                assert response.ok
+                await route.abort()
+        await page.route('**/api/planilhas/*/enviar', perder_nova_resposta)
+        await page.locator('#enviar').click()
+        await expect(page.locator('#msg')).to_contain_text('Cópia cifrada preservada')
+        chave = await address(page, indice)
+        async def registro_atual():
+            return await page.evaluate("""async addr=>
+              (await import('/rascunho-local.js')).lerRegistro(addr)""", chave)
+        novo = await registro_atual()
+        assert novo['incerto'] and novo['raw'] and novo['revisao'] != old['revisao']
+        assert len(definitivos) == 1 and definitivos[0]['requisicao'] != 'a'*32
+        await expect(page.locator('#descartarLocal')).to_be_hidden()
+        # Invocar o handler diretamente não pode contornar a proteção visual.
+        await page.evaluate("document.getElementById('descartarLocal').onclick()")
+        assert await registro_atual() == novo
+        await page.close(run_before_unload=False)
+        page = await context.new_page()
+        await login(page)
+        await abrir(page, indice)
+        await expect(page.locator('#estadoLocal')).to_contain_text('Dados confirmados pelo servidor')
+        assert (await registro_atual())['raw'] is None
+        proof = await (await context.request.get(url+'/api/planilhas/'+ids[indice]+'/comprovante',
+                                                 headers=headers)).json()
+        assert proof['snapshot']['requisicao']['id'] == definitivos[0]['requisicao']
+        assert proof['snapshot']['dados']['parecer'] == 'Nova tentativa após descarte autorizado'
+        import sqlite3
+        with sqlite3.connect(env['W9_DB']) as db:
+            assert db.execute("SELECT count(*) FROM auditoria WHERE acao='enviar' AND alvo=?",
+                              (ids[indice],)).fetchone()[0] == 1
+        print('P2-08 Chromium: autorização antiga não descarta nova tentativa incerta; reconciliação única confirmada')
+
         await browser.close()
 
 
