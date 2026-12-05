@@ -1,5 +1,5 @@
 // Cache exclusivamente de arquivos estáticos; jamais intercepta API, tokens ou respostas de avaliação.
-const CACHE='w9-static-inc18-r2';
+const CACHE='w9-static-inc18-r3';
 const PATHS=['/','/fase1.js','/fichas-offline.js','/rascunho-local.js','/assinatura-local.js','/comprovante-layout.js','/pacote-offline.js'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(PATHS);})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('w9-static-')&&k!==CACHE)await caches.delete(k);await self.clients.claim();})()));

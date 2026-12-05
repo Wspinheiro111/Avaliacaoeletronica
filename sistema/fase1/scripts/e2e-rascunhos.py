@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         expect(first.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
         assert first.evaluate("""async texto => {
           const db=await new Promise(resolve=>{
-            const req=indexedDB.open('w9-rascunhos',1);
+            const req=indexedDB.open('w9-rascunhos');
             req.onsuccess=()=>resolve(req.result);
           });
           const rows=await new Promise(resolve=>{

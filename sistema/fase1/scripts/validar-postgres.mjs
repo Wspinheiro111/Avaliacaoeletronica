@@ -74,7 +74,14 @@ try{
    `REVOKE TRUNCATE ON w9_avaliacao.auditoria FROM "${papel.user}"`,'W9_SCHEMA_PRIVILEGIOS');
   deriva(`GRANT TEMPORARY ON DATABASE "${process.env.PGDATABASE}" TO "${papel.user}"`,
    `REVOKE TEMPORARY ON DATABASE "${process.env.PGDATABASE}" FROM "${papel.user}"`,'W9_SCHEMA_ACESSO');
-  console.log('Manifesto PostgreSQL v8: seis divergências estruturais e de permissões recusadas');
+  const fk=pg('-c',`SELECT quote_ident(t.tgname) FROM pg_trigger t
+   JOIN pg_constraint k ON k.oid=t.tgconstraint
+   WHERE t.tgrelid='w9_avaliacao.sessao'::regclass AND t.tgisinternal AND k.contype='f'
+   ORDER BY t.tgname LIMIT 1`);
+  assert.match(fk,/^"RI_ConstraintTrigger_[a-z]_[0-9]+"$/);
+  deriva('ALTER TABLE w9_avaliacao.sessao DISABLE TRIGGER '+fk,
+   'ALTER TABLE w9_avaliacao.sessao ENABLE TRIGGER '+fk,'W9_SCHEMA_GATILHOS_INTERNOS');
+  console.log('Manifesto PostgreSQL v8: sete divergências estruturais e de permissões recusadas');
   await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados,dsn});
  }finally{papel.close();}
 }finally{if(app?.listening)await new Promise(r=>app.close(r));db?.close();rmSync(dir,{recursive:true,force:true});}

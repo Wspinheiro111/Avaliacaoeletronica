@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as esperar} from 'node:timers/promises';
 import pg from 'pg';
+import {connect,createServer} from 'node:net';
+import {once} from 'node:events';
 
 const ms=(values,p)=>+values.toSorted((a,b)=>a-b)[Math.ceil(p*values.length)-1]?.toFixed(1);
-const resumo=values=>({p50:ms(values,.5),p95:ms(values,.95),p99:ms(values,.99),max:ms(values,1)});
+export const resumo=values=>({p50:ms(values,.5),p95:ms(values,.95),p99:ms(values,.99),max:ms(values,1)});
 
-export async function cargaPostgres({start,req,one,two,token,path,signed,sheet,medir}){
+export async function cargaPostgres({start,parar,dsn,req,one,two,token,path,signed,sheet,medir}){
  const inicio=performance.now();
  const duracao=20000;
  const latencias=[];
@@ -62,7 +64,7 @@ export async function cargaPostgres({start,req,one,two,token,path,signed,sheet,m
   const tSql=performance.now();
   const lento=await req(one,sheet,'GET',null,token);
   assert.equal(lento.status,503);
-  assert.ok(performance.now()-tSql<3500,'espera SQL excedeu a margem do lock_timeout');
+  assert.ok(performance.now()-tSql<1800,'espera SQL excedeu a margem do lock_timeout');
   const sqlLento={http_ms:Math.round(performance.now()-tSql),event_loop_ms:await medir(one)};
   await admin.query('ROLLBACK');
   assert.equal((await req(one,sheet,'GET',null,token)).status,200);
@@ -88,11 +90,79 @@ export async function cargaPostgres({start,req,one,two,token,path,signed,sheet,m
    }}));
   }finally{await admin.query(`ALTER DATABASE "${name}" CONNECTION LIMIT ${limite}`);}
   const inicioRecuperacao=performance.now();
+  assert.equal((await req(one,sheet,'GET',null,token)).status,503);
+  await parar(one);
+  await parar(two);
   const recovered=await start();
   const retry=await req(recovered,path,'POST',signed,token);
   assert.equal(retry.status,200);
   assert.equal(retry.data.repeticao,true);
   assert.equal((await req(recovered,sheet,'GET',null,token)).data.integridade.estado,'verificado');
-  console.log(`Recuperação PostgreSQL: processo reiniciado e envio autenticado em ${Math.round(performance.now()-inicioRecuperacao)} ms`);
+  console.log(`Recuperação PostgreSQL: supervisor encerrou instâncias afetadas, reiniciou e verificou envio autenticado em ${Math.round(performance.now()-inicioRecuperacao)} ms`);
+  await verificarTimeout({start,parar,dsn,req,token,path,signed,sheet,medir});
  }finally{await admin.end();}
+}
+
+// Interrompe as respostas numa conexão TCP real sem fechar o socket.
+async function verificarTimeout({start,parar,dsn,req,token,path,signed,sheet,medir}){
+ const target=new URL(dsn);
+ assert.equal(target.hostname,'127.0.0.1');
+ const sockets=new Set();
+ let obstruido=false,transmissao;
+ const recebido=new Promise(resolve=>{transmissao=resolve;});
+ const proxy=createServer(client=>{
+  const upstream=connect(Number(target.port),'127.0.0.1');
+  for(const socket of [client,upstream]){
+   sockets.add(socket);
+   socket.on('error',()=>{client.destroy();upstream.destroy();});
+   socket.on('close',()=>{sockets.delete(socket);client.destroy();upstream.destroy();});
+  }
+  client.pipe(upstream);
+  upstream.on('data',part=>{
+   if(obstruido)transmissao();
+   else client.write(part);
+  });
+ });
+ proxy.listen(0,'127.0.0.1');
+ await once(proxy,'listening');
+ const endpoint=new URL(dsn);
+ endpoint.port=String(proxy.address().port);
+ let instavel,saudavel;
+ try{
+  instavel=await start(endpoint.href);
+  assert.equal((await req(instavel,sheet,'GET',null,token)).status,200);
+  await medir(instavel);
+  await esperar(35);
+  obstruido=true;
+  const t=performance.now();
+  const escrita=req(instavel,path,'POST',signed,token);
+  const [falha]=await Promise.all([escrita,Promise.race([
+   recebido,esperar(9500,undefined,{ref:false}).then(()=>{throw Error('O proxy não observou resposta PostgreSQL');})
+  ])]);
+  const espera=Math.round(performance.now()-t);
+  assert.equal(falha.status,503);
+  assert.ok(espera>=6000&&espera<9500,'o prazo real do canal deveria encerrar a operação');
+  await esperar(35);
+  const loop=await medir(instavel);
+  assert.ok(loop[0].max>=6000,'monitor deve observar o bloqueio síncrono');
+  const depois=performance.now();
+  assert.equal((await req(instavel,path,'POST',signed,token)).status,503);
+  assert.ok(performance.now()-depois<1500,'canal expirado não deve repetir a escrita');
+  await parar(instavel);
+  obstruido=false;
+  const reinicio=performance.now();
+  saudavel=await start();
+  const r=await req(saudavel,path,'POST',signed,token);
+  assert.equal(r.status,200);
+  assert.equal(r.data.repeticao,true);
+  assert.equal((await req(saudavel,sheet,'GET',null,token)).data.integridade.estado,'verificado');
+  console.log('Timeout real do canal PostgreSQL '+JSON.stringify({
+   http_ms:espera,event_loop_ms:loop,reinicio_ms:Math.round(performance.now()-reinicio)
+  }));
+ }finally{
+  if(instavel)await parar(instavel);
+  if(saudavel)await parar(saudavel);
+  for(const socket of sockets)socket.destroy();
+  await new Promise(resolve=>proxy.close(resolve));
+ }
 }

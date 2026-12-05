@@ -4,7 +4,7 @@ import {sqlPostgres} from './postgres-sql.js';
 // contract without maintaining a second implementation of the scoring engine.
 // Demonstration only. Worker bridge blocks the caller until each query returns.
 export function openPostgres(dsn,{administrativo=false}={}){
- const channel=canalWorker(new URL('./postgres-worker.js',import.meta.url),{dsn,administrativo});
+ const channel=canalWorker(new URL('./postgres-worker.js',import.meta.url),{dsn,administrativo},{initTimeout:15000});
  try{channel.call('init');}catch(e){channel.abortar();throw e;}
  return {
   backend:'postgresql',

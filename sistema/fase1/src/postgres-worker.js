@@ -9,7 +9,7 @@ async function iniciar(){
  // O canal síncrono admite apenas uma operação por processo.
  pool=new pg.Pool({
   connectionString:workerData.dsn, max:1, connectionTimeoutMillis:5000,
-  statement_timeout:5000, lock_timeout:1500, idle_in_transaction_session_timeout:30000,
+  statement_timeout:5000, lock_timeout:400, idle_in_transaction_session_timeout:30000,
   application_name:'w9-avaliacao-demo',
   options:'-c search_path=pg_catalog,w9_avaliacao,pg_temp -c standard_conforming_strings=on'
  });

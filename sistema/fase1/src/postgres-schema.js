@@ -24,6 +24,17 @@ const queries={
  gatilhos:`SELECT c.relname,t.tgname,t.tgenabled,pg_get_triggerdef(t.oid) definicao
   FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname='w9_avaliacao' AND NOT t.tgisinternal ORDER BY c.relname COLLATE "C",t.tgname COLLATE "C"`,
+ gatilhos_internos:`SELECT ns.nspname esquema,c.relname,k.conname,
+   kn.nspname esquema_restricao,kc.relname tabela_restricao,k.contype,
+   pn.nspname esquema_funcao,p.proname,t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred
+  FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace ns ON ns.oid=c.relnamespace
+  JOIN pg_constraint k ON k.oid=t.tgconstraint JOIN pg_class kc ON kc.oid=k.conrelid
+  JOIN pg_namespace kn ON kn.oid=kc.relnamespace
+  JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace
+  WHERE t.tgisinternal AND (ns.nspname='w9_avaliacao' OR kn.nspname='w9_avaliacao')
+  ORDER BY ns.nspname COLLATE "C",c.relname COLLATE "C",kn.nspname COLLATE "C",
+    kc.relname COLLATE "C",k.conname COLLATE "C",pn.nspname COLLATE "C",p.proname COLLATE "C",
+    t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred`,
  funcoes:`SELECT p.proname,pg_get_function_identity_arguments(p.oid) args,pg_get_functiondef(p.oid) definicao
   FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE n.nspname='w9_avaliacao' ORDER BY p.proname COLLATE "C",pg_get_function_identity_arguments(p.oid) COLLATE "C"`,

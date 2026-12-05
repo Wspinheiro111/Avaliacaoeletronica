@@ -59,11 +59,19 @@ do PostgreSQL local. O aplicativo não envia rascunhos automaticamente.
 Ao recuperar uma cópia antiga, a migração valida a cifra, grava no IndexedDB e só depois remove
 o legado correspondente. Uma revisão obsoleta não sobrescreve nem exclui a versão de outra aba.
 
+O envio exige Web Locks em contexto seguro. A reserva exclusiva acompanha a ficha desde
+a revisão local, passando pela preparação da assinatura, até o fim do POST e sua confirmação.
+Após encerramento da aba, um envio possivelmente recebido continua guardado no IndexedDB
+com a mesma identidade e dados. A aplicação confirma o registro pelo comprovante autenticado
+ou permite repetir o mesmo envio. Uma cópia normal bloqueada pode ser recuperada reabrindo a
+ficha ou descartada mediante confirmação. Feche as abas antigas ao atualizar o IndexedDB.
+
 ### Identidade do schema e indisponibilidade
 
 O runtime verifica o manifesto v8 para PostgreSQL 16 no início do processo.
 O manifesto inclui definições de tabelas, colunas, constraints, índices, gatilhos, funções,
-sequências e políticas, além dos privilégios efetivos do usuário. Gere uma nova referência
+sequências, políticas e o estado dos gatilhos internos ligados a restrições, além dos privilégios
+efetivos do usuário. Gere uma nova referência
 com `node scripts/gerar-manifesto-postgres.mjs` em banco sintético descartável e revise
 as alterações junto à migração correspondente.
 O script de permissões se destina ao banco exclusivo do W9. Ele revoga do papel PUBLIC
@@ -73,5 +81,7 @@ O servidor recusa credenciais administrativas.
 A espera pelo escritor libera o event loop e termina com HTTP 503 se o lock continuar ocupado.
 Somente a aquisição recusada antes da transação é repetida. Quedas de conexão, falhas de
 consulta e COMMIT não são repetidas automaticamente. O bridge síncrono ainda pode bloquear
-o processo durante consultas lentas, com limite de 1,5 s para lock SQL e 5 s para execução SQL.
-Consulte a auditoria da Rodada 2 para os limites observados no ensaio.
+o processo durante consultas lentas. A espera por lock SQL é limitada a 400 ms, a execução SQL
+a 5 s e a espera de uma operação no canal a 6,5 s. O startup tem prazo de 15 s. O canal expirado
+é descartado e requer reinício supervisionado do processo. O ensaio da Rodada 3 mede esses
+limites em PostgreSQL real e cobre novos envios durante 60 s com 12 avaliadores.

@@ -14,11 +14,14 @@ let abertura;
 function abrirBanco(){
  if(abertura)return abertura;
  abertura=new Promise((resolve,reject)=>{
-  const req=indexedDB.open('w9-rascunhos',1);
-  req.onupgradeneeded=()=>req.result.createObjectStore(STORE);
+  let bloqueada=false;
+  const req=indexedDB.open('w9-rascunhos',2);
+  req.onupgradeneeded=e=>{if(e.oldVersion===0)req.result.createObjectStore(STORE);};
+  req.onblocked=()=>{bloqueada=true;reject(Error('Feche as abas antigas do W9 e reabra a ficha.'));};
   req.onerror=()=>reject(req.error);
   req.onsuccess=()=>{
    const db=req.result;
+   if(bloqueada){db.close();return;}
    db.onversionchange=()=>{db.close();abertura=null;};
    resolve(db);
   };
@@ -45,29 +48,52 @@ async function operar(address,mutacao){
  });
 }
 
-// A revisão muda inclusive ao excluir, evitando reutilização de uma revisão antiga.
-export function trocarLocal(address,revisao,raw){
+const conflito=()=>Object.assign(Error('Cópia local alterada em outra aba. Reabra a ficha.'),{code:'W9_RASCUNHO_CONFLITO'});
+
+function gravar(address,revisao,raw,{incerto=false,reconciliado=false}={}){
  return operar(address,atual=>{
-  if(atual.revisao!==revisao){
-   throw Object.assign(Error('Cópia local alterada em outra aba. Reabra a ficha.'),{code:'W9_RASCUNHO_CONFLITO'});
-  }
-  return {raw,revisao:hex(crypto.getRandomValues(new Uint8Array(16)))};
+  if(atual.revisao!==revisao)throw conflito();
+  if(atual.incerto&&!reconciliado)throw Error('Envio anterior sem confirmação. Reabra a ficha e reconcilie o envio.');
+  return {raw,incerto,revisao:hex(crypto.getRandomValues(new Uint8Array(16)))};
  });
 }
 
 // A cópia antiga permanece até o COMMIT do IndexedDB. Divergências ficam preservadas.
-export async function migrarLocal(address,validar,legado=localStorage){
- const raw=legado.getItem(address);
- if(raw===null)return operar(address);
+async function migrar(address,validar){
+ const raw=localStorage.getItem(address);
+ const atual=await operar(address);
+ if(raw===null)return {...atual,legado:null};
  await validar(raw);
- const registro=await operar(address,atual=>{
-  if(atual.raw===raw)return atual;
-  if(atual.revisao!==null)throw Error('Conflito com cópia do navegador anterior. Ambas foram preservadas.');
-  return {raw,revisao:hex(crypto.getRandomValues(new Uint8Array(16)))};
+ if(atual.raw!==raw&&atual.revisao!==null){
+  throw Error('Conflito com cópia do navegador anterior. Ambas foram preservadas.');
+ }
+ const registro=atual.raw===raw?atual:await gravar(address,atual.revisao,raw);
+ if(localStorage.getItem(address)!==raw)throw conflito();
+ localStorage.removeItem(address);
+ return {...registro,legado:null};
+}
+
+export function reservarLocal(address,tarefa){
+ if(!address||!navigator.locks?.request)throw Error('Reserva local indisponível. Use um navegador compatível em conexão segura.');
+ return navigator.locks.request(address,{ifAvailable:true},async lock=>{
+  if(!lock)throw Object.assign(Error('Ficha em uso em outra aba. Aguarde o envio e reabra a ficha.'),{code:'W9_RASCUNHO_OCUPADO'});
+  return tarefa({
+   async ler(){return {...await operar(address),legado:localStorage.getItem(address)};},
+   migrar:validar=>migrar(address,validar),
+   trocar(revisao,raw,opcoes){
+    if(address.startsWith('w9:draft:')&&localStorage.getItem(address)!==null)throw conflito();
+    return gravar(address,revisao,raw,opcoes);
+   },
+   async descartar(revisao,legado,opcoes){
+    if(localStorage.getItem(address)!==legado)throw conflito();
+    const registro=await gravar(address,revisao,null,opcoes);
+    if(legado!==null&&localStorage.getItem(address)===legado)localStorage.removeItem(address);
+    return registro;
+   }
+  });
  });
- if(legado.getItem(address)===raw)legado.removeItem(address);
- return registro;
 }
 
 export const lerRegistro=address=>operar(address);
-export const lerLocal=(address,key)=>migrarLocal(address,raw=>abrirLocal(key,address,raw));
+export const migrarLocal=(address,validar)=>reservarLocal(address,copia=>copia.migrar(validar));
+export const trocarLocal=(address,revisao,raw)=>reservarLocal(address,copia=>copia.trocar(revisao,raw));

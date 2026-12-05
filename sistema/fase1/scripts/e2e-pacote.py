@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='w9-offline-e2e-') as td:
             expect(page.locator('#estadoLocal')).to_contain_text('Dados confirmados pelo servidor')
             assert page.evaluate("""async ()=>{
               const db=await new Promise(resolve=>{
-                const req=indexedDB.open('w9-rascunhos',1);
+                const req=indexedDB.open('w9-rascunhos');
                 req.onsuccess=()=>resolve(req.result);
               });
               const keys=await new Promise(resolve=>{

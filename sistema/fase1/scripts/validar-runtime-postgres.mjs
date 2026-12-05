@@ -2,9 +2,8 @@
 // PostgreSQL instance by validar-postgres.mjs. Two separate API processes exercise
 // database-level serialization, not just concurrency in the same Node event loop.
 import assert from 'node:assert/strict';
-import {spawn,execFileSync} from 'node:child_process';
-import {once} from 'node:events';
-import {createInterface} from 'node:readline';
+import {execFileSync} from 'node:child_process';
+import {iniciarServidorPostgres} from './runtime-http-ensaio.mjs';
 import {randomBytes} from 'node:crypto';
 import {createApp} from '../src/server.js';
 import {openConfiguredDb} from '../src/fase1-db.js';
@@ -17,20 +16,14 @@ import {verificarProvaSnapshot} from '../src/assinatura-individual.js';
 export async function validarRuntimePostgres({secret,key,primeira,segunda,tokenAntigo,dados,dsn}){
  assert.equal(process.env.W9_PG_TEST_DISPOSABLE,'1');assert.equal(process.env.PGHOST,'127.0.0.1');assert.match(process.env.PGDATABASE,/^w9_test_[a-z0-9_]+$/);
  const conf={W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:dsn};
- const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)&&!['DATABASE_URL','W9_DB','W9_MODO','W9_TLS_CERT','W9_TLS_KEY'].includes(k))),...conf,W9_SIGNING_KEY:secret,PORT:'0',W9_HOST:'127.0.0.1'};
- const children=[];const servidores=new Map();let db;
- const medir=(...urls)=>Promise.all(urls.map(url=>{
-  const p=servidores.get(url);
-  const medida=once(p,'message');
-  p.send('medir');
-  return medida.then(([m])=>m);
- }));
- async function start(){
-  const p=spawn(process.execPath,['scripts/servidor-postgres-ensaio.mjs'],{env,stdio:['ignore','pipe','pipe','ipc']});children.push(p);
-  // Never print the DSN or credential material on failure.
-  let stderr='';p.stderr.on('data',b=>{stderr+=b.toString().slice(0,4000);});
-  const lines=createInterface({input:p.stdout});let timer;
-  try{return await Promise.race([new Promise((resolve,reject)=>{p.once('error',reject);p.once('exit',code=>reject(Error('Servidor PostgreSQL encerrou na inicialização: '+code+' '+(stderr.match(/W9_[A-Z_]+/g)?.join(',')??''))));lines.on('line',line=>{const m=line.match(/^W9 local: (http:\/\/127\.0\.0\.1:\d+)$/);if(m){const base=m[1]+'/api/';servidores.set(base,p);resolve(base);}});}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Servidor PostgreSQL não iniciou')),20000);})]);}finally{clearTimeout(timer);lines.close();}
+ const servidores=new Map();
+ let db;
+ const medir=(...urls)=>Promise.all(urls.map(url=>servidores.get(url).medir()));
+ const parar=url=>servidores.get(url).parar();
+ async function start(override=dsn){
+  const servidor=await iniciarServidorPostgres(override,secret);
+  servidores.set(servidor.base,servidor);
+  return servidor.base;
  }
  const req=async(base,path,method='GET',body,token)=>{const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});return {status:r.status,data:await r.json()};};
  const ok=async(...args)=>{const r=await req(...args);assert.equal(r.status,200,`Rota ${args[1]} retornou ${r.status}`);return r.data;};
@@ -96,8 +89,15 @@ export async function validarRuntimePostgres({secret,key,primeira,segunda,tokenA
   assert.equal(auditarPostgres(db,secret).ok,true);
   if(process.env.W9_PG_CARGA==='1'){
    await medir(one,two);
-   await cargaPostgres({start,req,one,two,token:renewed,path,signed,sheet:'planilhas/'+segunda,medir});
+   await cargaPostgres({start,parar,dsn,req,one,two,token:renewed,path,signed,sheet:'planilhas/'+segunda,medir});
+   db.close();
+   db=openConfiguredDb(conf);
+   const recuperado=auditarPostgres(db,secret);
+   assert.equal(recuperado.ok,true,JSON.stringify(recuperado));
+   assert.equal(recuperado.contagens.verificadas,3);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM auditoria WHERE acao='enviar' AND alvo=?").get(segunda).n,1);
+
   }
   console.log('Runtime PostgreSQL: importação, login, rascunho, assinatura, dois processos concorrentes, idempotência, auditoria e revogação de PIN aprovados');
- }finally{for(const p of children){if(p.exitCode===null&&p.signalCode===null){const done=once(p,'exit');p.kill();await done;}}db?.close();}
+ }finally{await Promise.all([...servidores.values()].map(item=>item.parar()));db?.close();}
 }

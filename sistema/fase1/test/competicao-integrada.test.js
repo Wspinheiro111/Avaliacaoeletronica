@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { performance, monitorEventLoopDelay } from 'node:perf_hooks';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as esperar } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, openConfiguredDb, digest, transaction, seedDemo } from '../src/fase1-db.js';
@@ -19,6 +20,8 @@ import { chaveRegistro } from '../src/seguranca-registros.js';
 import { fecharManifesto } from '../src/apuracao.js';
 import { exportarPostgres } from '../src/exportar-postgres.js';
 import { execFileSync } from 'node:child_process';
+import { iniciarServidorPostgres } from '../scripts/runtime-http-ensaio.mjs';
+import { resumo } from '../scripts/carga-postgres.mjs';
 import { bancoDescartavel, papelRuntime, pg as psql } from '../scripts/postgres-fixture.mjs';
 const cat=Object.fromEntries(Array.from({length:28},(_,n)=>['D'+n,{correcao:[{item:'Figura',pesos:[.1]}],harmonia:[{item:'Outros',pesos:[.02]}],interpretacao:Array.from({length:9},(_,i)=>'Item '+(i+1))}]));
 const users=[{login:'coord',nome:'Coordenação',perfil:'coordenador'},...Object.entries({correcao:2,interpretacao:5,harmonia:1,musica:1,indumentaria:1,entrada:1,saida:1}).flatMap(([q,n])=>Array.from({length:n},(_,i)=>({login:q+(i+1),nome:q+' '+(i+1),perfil:'avaliador',quesito:q})))];
@@ -41,6 +44,7 @@ const conectar=url=>openConfiguredDb({
 test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descartes, empate, isolamento, backup e reconstrução histórica',async ()=>{
  const dir=mkdtempSync(join(tmpdir(),'w9-competition-')),file=join(dir,'main.sqlite'),backup=join(dir,'restore.sqlite'),secret=randomBytes(32).toString('hex');
  let db=openDb(file),app,runtime;
+ const servidores=[];
  const close=async()=>{if(app?.listening)await new Promise(r=>app.close(r));};
  try{
   const a=provisionarEvento(db,config('evento-a','RS'),cat),b=provisionarEvento(db,config('evento-b','SC'),cat);
@@ -73,8 +77,20 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
    psql('-c','DROP TABLE public.w9_filho, public.w9_pai');
   }
   app=createApp({db,secret});await new Promise(r=>app.listen(0,'127.0.0.1',r));
-  const req=async(path,method='GET',body,token)=>{const r=await fetch('http://127.0.0.1:'+app.address().port+'/api/'+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()};};
-  const ok=async(path,method,body,token,status=200)=>{const r=await req(path,method,body,token);assert.equal(r.status,status,JSON.stringify(r.data));return r.data;};
+  const apiLocal=()=> 'http://127.0.0.1:'+app.address().port+'/api/';
+  const req=async(path,method='GET',body,token,base=apiLocal())=>{
+   const r=await fetch(base+path,{
+    method,signal:AbortSignal.timeout(30000),
+    headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},
+    ...(body?{body:JSON.stringify(body)}:{})
+   });
+   return {status:r.status,data:await r.json()};
+  };
+  const ok=async(path,method,body,token,status=200,base)=>{
+   const r=await req(path,method,body,token,base);
+   assert.equal(r.status,status,JSON.stringify(r.data));
+   return r.data;
+  };
   const login=async(ev,c)=>ok('login','POST',{evento:ev,login:c.login,pin:c.pin});
   const tokens=new Map();for(const c of a.credenciais)tokens.set(c.login,(await login('evento-a',c)).token);
   const coord=tokens.get('coord'),other=(await login('evento-b',b.credenciais[0])).token;
@@ -89,21 +105,87 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
   const rankingBody={etapa:'Final',categoria:'adulta',apresentacoes:ms.map((m,i)=>({id:m.id,manifesto_hash:m.hash,tpo:i===2?1:0,reg:0,justificativa:'Simulação'}))};
   assert.equal((await ok('classificacoes-demo','POST',rankingBody,coord)).ranking,null);
   assert.equal((await req('classificacoes-demo','POST',rankingBody,other)).status,409);
-  let sent=0;
-  const began=performance.now();
-  const delay=monitorEventLoopDelay({resolution:10});
-  if(postgres)delay.enable();
-  for(const m of ms)for(const s of m.esperado){
-   const name=byId.get(s.usuario_id),token=tokens.get(name),q=s.quesito,i=roster[q].indexOf(s.usuario_id),path='planilhas/'+s.id+'/enviar';
-   const body={versao:0,dados:input(q,i),manifesto_hash:m.hash,requisicao:randomBytes(16).toString('hex')};
-   if(sent===0){assert.equal((await req(path,'POST',body,token)).status,409);assert.equal((await req('planilhas/'+s.id,'GET',null,tokens.get('correcao2'))).status,404);assert.equal((await req('planilhas/'+s.id,'GET',null,other)).status,404);}
-   const p=await ok(path,'POST',{...body,preparar_assinatura:true},token);assert.equal(p.modo,'individual');
-   const prova=await assinarDesafio(keys.get(name),p);const out=await ok(path,'POST',{...body,prova,nota:999},token);assert.equal(out.status,'enviada');
-   const c=await ok('planilhas/'+s.id+'/comprovante','GET',null,token);assert.equal(verificarProvaSnapshot(c.snapshot),true);assert.equal(c.snapshot.assinatura_individual.fingerprint,keys.get(name).fingerprint);assert.equal(c.snapshot.nota,out.nota);
-   if(sent===0){const r=await ok(path,'POST',{...body,preparar_assinatura:true},token);assert.equal(r.repeticao,true);assert.equal(r.assinatura,out.assinatura);}
-   sent++;
+  const fichas=ms.flatMap(m=>m.esperado.map(s=>{
+   const name=byId.get(s.usuario_id),token=tokens.get(name),q=s.quesito;
+   return {name,token,id:s.id,body:{versao:0,dados:input(q,roster[q].indexOf(s.usuario_id)),
+    manifesto_hash:m.hash,requisicao:randomBytes(16).toString('hex')}};
+  }));
+  const primeira=fichas[0];
+  assert.equal((await req('planilhas/'+primeira.id+'/enviar','POST',primeira.body,primeira.token)).status,409);
+  assert.equal((await req('planilhas/'+primeira.id,'GET',null,tokens.get('correcao2'))).status,404);
+  assert.equal((await req('planilhas/'+primeira.id,'GET',null,other)).status,404);
+
+  const http=[],definitivos=[];
+  async function assinar(ficha,base){
+   const {id,name,body,token}=ficha;
+   const path='planilhas/'+id+'/enviar';
+   async function medido(path,method,dados,latencias){
+    const t=performance.now();
+    const result=await ok(path,method,dados,token,200,base);
+    latencias.push(performance.now()-t);
+    return result;
+   }
+   const p=await medido(path,'POST',{...body,preparar_assinatura:true},http);
+   assert.equal(p.modo,'individual');
+   const prova=await assinarDesafio(keys.get(name),p);
+   const out=await medido(path,'POST',{...body,prova,nota:999},definitivos);
+   assert.equal(out.status,'enviada');
+   const c=await medido('planilhas/'+id+'/comprovante','GET',undefined,http);
+   assert.equal(verificarProvaSnapshot(c.snapshot),true);
+   assert.equal(c.snapshot.assinatura_individual.fingerprint,keys.get(name).fingerprint);
+   assert.equal(c.snapshot.nota,out.nota);
+   if(id===primeira.id){
+    const r=await ok(path,'POST',{...body,preparar_assinatura:true},token,200,base);
+    assert.equal(r.repeticao,true);
+    assert.equal(r.assinatura,out.assinatura);
+   }
   }
-  assert.equal(sent,90);
+  if(postgres){
+   for(let i=0;i<2;i++)servidores.push(await iniciarServidorPostgres(runtime.dsn().href,secret));
+   await Promise.all(servidores.map(server=>server.medir()));
+   const lanes=Object.values(Object.groupBy(fichas,f=>f.name));
+   const iniciou=performance.now(),janela=60000;
+   const leituras=[];
+   let terminou=false;
+   const leitores=servidores.map(server=>(async()=>{
+    while(!terminou){
+     const t=performance.now();
+     const r=await ok('planilhas','GET',undefined,primeira.token,200,server.base);
+     assert.ok(r.length>0);
+     leituras.push(performance.now()-t);
+     await esperar(150);
+    }
+   })());
+   const pararCarga=new AbortController();
+   const envios=lanes.map(async(fila,n)=>{
+    for(const [i,ficha] of fila.entries()){
+     const instante=iniciou+i*janela/(fila.length-1);
+     await esperar(Math.max(0,instante-performance.now()),undefined,{signal:pararCarga.signal});
+     await assinar(ficha,servidores[n%servidores.length].base);
+    }
+   });
+   const supervisao=Promise.all(leitores);
+   try{await Promise.race([supervisao,Promise.all(envios)]);}
+   finally{
+    terminou=true;
+    pararCarga.abort();
+    await Promise.allSettled([...leitores,...envios]);
+   }
+   const duracao=performance.now()-iniciou;
+   assert.ok(duracao>=janela-50&&leituras.length>=150);
+   assert.equal(http.length,180);
+   assert.equal(definitivos.length,90);
+   console.log('Carga sustentada com novos envios PostgreSQL '+JSON.stringify({
+    duracao_ms:Math.round(duracao),avaliadores:lanes.length,processos:servidores.length,
+    envios_novos:definitivos.length,leituras_periodicas:leituras.length,
+    disponibilidade:1,http_ms:resumo([...http,...definitivos,...leituras]),
+    envios_http_ms:resumo(definitivos),event_loop_ms:await Promise.all(servidores.map(server=>server.medir()))
+   }));
+   await Promise.all(servidores.map(server=>server.parar()));
+  }else{
+   for(const ficha of fichas)await assinar(ficha);
+  }
+  assert.equal(definitivos.length,90);
   const ranking=await ok('classificacoes-demo','POST',rankingBody,coord,201);assert.equal(ranking.homologavel,false);
   assert.deepEqual(ranking.ranking.map(x=>x.posicao),[1,1,3]);
   // Valores calculados independentemente: 18 + 3*(3.6+3.7+3.8) + 6 + 3 - 0.1 = 60.2.
@@ -112,8 +194,6 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
   assert.equal((await req('classificacoes-demo/'+ranking.id,'GET',null,other)).status,404);
   const check=postgres?auditarPostgres(db,secret):auditarRegistros(file,secret);assert.equal(check.ok,true,JSON.stringify(check));assert.deepEqual(check.contagens,{enviadas:90,verificadas:90,rascunhos:0,manifestos:3,classificacoes:1});
   if(postgres){
-   delay.disable();
-   console.log(`PostgreSQL: 90 fichas em ${Math.round(performance.now()-began)} ms, atraso p99 ${(delay.percentile(99)/1e6).toFixed(1)} ms`);
    const dump=join(dir,'competition-dump.sql');
    execFileSync('pg_dump',['--no-owner','--no-acl','--exclude-table-data=w9_avaliacao.sessao',
     '--schema=w9_avaliacao','--file='+dump],{timeout:30000});
@@ -157,7 +237,7 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
   db.prepare('UPDATE classificacao_demo SET payload=?,hash=?,assinatura=? WHERE id=?').run(row.payload,row.hash,row.assinatura,row.id);assert.equal(auditarRegistros(backup,secret).ok,true);
   // Remover uma ficha complementar, mesmo junto com seu log, deve invalidar a reconstrução histórica.
   const missing=ms[0].esperado.find(x=>x.quesito==='entrada').id;db.exec('DROP TRIGGER registro_sem_exclusao; DROP TRIGGER bloquear_exclusao; DROP TRIGGER bloquear_auditoria_delete');db.prepare('DELETE FROM registro_enviado WHERE escala_id=?').run(missing);db.prepare('DELETE FROM planilha WHERE escala_id=?').run(missing);db.prepare("DELETE FROM auditoria WHERE alvo=? AND acao='enviar'").run(missing);const lost=auditarRegistros(backup,secret);assert.equal(lost.ok,false);assert.ok(lost.falhas.some(x=>x.tipo==='classificacao'&&x.motivo.includes('fichas históricas')));
- }finally{await close();if(db.isOpen!==false)db.close();runtime?.close();rmSync(dir,{recursive:true,force:true});}
+ }finally{await Promise.all(servidores.map(server=>server.parar()));await close();if(db.isOpen!==false)db.close();runtime?.close();rmSync(dir,{recursive:true,force:true});}
 });
 
 test('Manifesto não vincula grupo de origem com identidade divergente',t=>{
