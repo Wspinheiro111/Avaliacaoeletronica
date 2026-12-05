@@ -97,8 +97,13 @@ export async function medirSchema(client,{administrativo=false}={}){
 
 // Não basta a permissão: defaults de ROLE/DATABASE podem alterar o valor efetivo.
 export async function verificarSessao(client){
- const {rows}=await client.query("SELECT current_setting('session_replication_role') AS papel");
+ const {rows}=await client.query(`SELECT current_setting('session_replication_role') AS papel,
+  current_setting('synchronous_commit') AS commit_sincrono,
+  current_setting('fsync') AS fsync,
+  current_setting('full_page_writes') AS paginas_completas`);
  if(rows.length!==1||rows[0].papel!=='origin')throw Object.assign(Error('Gatilhos referenciais não garantidos nesta sessão'),{code:'W9_SCHEMA_SESSAO',fatal:true});
+ if(rows[0].commit_sincrono!=='on'||rows[0].fsync!=='on'||rows[0].paginas_completas!=='on')
+  throw Object.assign(Error('Durabilidade PostgreSQL não garantida nesta sessão'),{code:'W9_PG_DURABILIDADE',fatal:true});
 }
 
 export async function verificarSchema(pool,major,administrativo){
