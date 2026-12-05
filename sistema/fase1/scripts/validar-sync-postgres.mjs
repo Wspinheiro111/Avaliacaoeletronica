@@ -9,8 +9,9 @@ import {pg,bancoDescartavel,papelRuntime} from './postgres-fixture.mjs';
 import {openPostgres} from '../src/postgres-db.js';
 import {transaction,audit} from '../src/fase1-db.js';
 import {sha256} from '../src/seguranca-registros.js';
-import {abrirCursor,sincronizarUm} from '../src/sync-cursor.js';
+import {abrirCursor,reconstruirCursor,sincronizarUm} from '../src/sync-cursor.js';
 import {ingerir} from '../src/sync-central.js';
+import {reconciliarPrefixo} from '../src/sync-reconciliacao.js';
 import {validarEnvelope,lerProximoEvento,cursorInicial} from '../src/sync-outbox.js';
 
 export async function validarSyncPostgres({dsn,secret}){
@@ -55,6 +56,13 @@ export async function validarSyncPostgres({dsn,secret}){
   const pendente=cursor.reservar(source,secret,2000);assert.deepEqual(pendente,initial);
   const [r1,r2]=await Promise.all([ingerir(c1,pendente),ingerir(c2,pendente)]);
   assert.ok(r1.repeticao&&r2.repeticao);assert.equal(r1.hash,initial.hash);assert.equal(cursor.confirmar(pendente,r1),true);assert.equal(cursor.confirmar(pendente,r2),false);
+  const partialPath=join(dir,'reconstruido-parcial.sqlite');
+  const refeito=await reconstruirCursor(partialPath,scope,source,secret,c1);
+  try{
+   assert.deepEqual(refeito.estado().cursor,cursor.estado().cursor);
+   assert.deepEqual(refeito.reservar(source,secret),cursor.reservar(source,secret));
+   await assert.rejects(()=>reconstruirCursor(partialPath,scope,source,secret,c1),/novo arquivo/);
+  }finally{refeito.close();}
   const originais=[initial];
   for(let k=0;k<1000;k++){
    const e=cursor.reservar(source,secret);if(!e)break;
@@ -80,11 +88,12 @@ export async function validarSyncPostgres({dsn,secret}){
   const corpo=JSON.stringify(gap);
   assert.deepEqual(await ingerir(c1,{corpo,hash:sha256(corpo)}),{status:'conflito',codigo:'LACUNA'});
   assert.equal((await c1.query('SELECT bloqueada FROM w9_sync.autoridade')).rows[0].bloqueada,true);
+  await assert.rejects(()=>reconstruirCursor(join(dir,'bloqueado.sqlite'),scope,source,secret,c1),/quarentena/);
   await assert.rejects(()=>c1.query('UPDATE w9_sync.autoridade SET bloqueada=false'),e=>e.code==='23514');
   await assert.rejects(()=>c1.query("UPDATE w9_sync.autoridade SET seq=0,audit_id=0,hash=repeat('0',64)"),e=>e.code==='23514');
   assert.equal(Number((await c1.query('SELECT count(*) n FROM w9_sync.quarentena')).rows[0].n),1);
   assert.equal(Number((await c1.query('SELECT count(*) n FROM w9_sync.evento')).rows[0].n),rows.length);
-  console.log('Sync PostgreSQL: rollback local, outbox imutável, ACK perdido, cursor reaberto, retry concorrente, hashes, RLS, época, quarentena e integridade SQL do cursor validados; eventos='+rows.length);
+  console.log('Sync PostgreSQL: rollback local, outbox imutável, ACK perdido, cursor reaberto, retry concorrente, hashes, RLS, época, quarentena e integridade SQL e reconstrução de cursor validados; eventos='+rows.length);
  }finally{
   cursor?.close();source?.close();await Promise.allSettled([c1?.end(),c2?.end(),other?.end()]);
   // O schema existe exclusivamente no banco descartável da execução.
