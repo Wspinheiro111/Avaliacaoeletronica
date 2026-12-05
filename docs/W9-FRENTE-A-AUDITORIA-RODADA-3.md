@@ -13,7 +13,7 @@ PR #1 para `w9/fase1-integracao`. Base da reauditoria independente
 
 ## Verificações antes do push
 
-- Node 22.16.0. 27 testes originais, 148 do candidato e quatro documentais passaram.
+- Node 22.16.0. 27 testes originais, 148 do candidato e quatro documentais passaram. O primeiro CI expôs um import do driver PostgreSQL na suíte SQLite. O driver agora é carregado apenas no ensaio PostgreSQL e os 148 testes passaram em checkout sem `node_modules`.
 - Chromium em 1024×768 e 390×844, reabertura offline, perda de resposta, autosave após SIGKILL, reserva entre abas e bloqueios locais. O encerramento durante o envio foi testado fechando a aba sem executar `beforeunload`.
 - PostgreSQL 16 testou sete divergências do manifesto e rejeitou o uso do proprietário como runtime. As 90 fichas verificadas, três manifestos e uma classificação foram preservados na restauração. A chave estrangeira diferida, o snapshot de leitura entre processos, a revogação e o isolamento mantiveram suas regressões aprovadas.
 - O diff passou em `git diff --check` e `npm audit --omit=dev` registrou zero alertas. O motor da main e sua cópia no candidato permaneceram byte a byte no SHA-256 `495d0ee86afcebd8b213bb7cca593d4139d65cb2139027bd9063fa61229a8505`. A revisão também conferiu que as correções preservam o cálculo, as regras, a impressão, as assinaturas existentes e o formato do backup. Os testes usam dados sintéticos.

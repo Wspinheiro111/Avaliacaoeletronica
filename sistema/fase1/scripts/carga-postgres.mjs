@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as esperar} from 'node:timers/promises';
-import pg from 'pg';
 import {connect,createServer} from 'node:net';
 import {once} from 'node:events';
 
@@ -38,6 +37,7 @@ export async function cargaPostgres({start,parar,dsn,req,one,two,token,path,sign
  const concorrente={duracao_ms:Math.round(performance.now()-inicio),clientes:12,leituras,reenvios,
   disponibilidade:1,http_ms:resumo(latencias),event_loop_ms:await medir(one,two)};
 
+ const {default:pg}=await import('pg');
  const admin=new pg.Client({application_name:'w9-teste-indisponibilidade'});
  await admin.connect();
  try{
