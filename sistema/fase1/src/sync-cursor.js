@@ -23,7 +23,7 @@ export function abrirCursor(path,scope,{criar=false}={}){
    estado:()=>{const {cursor,pendente,tentativas,proxima,bloqueio}=read();return {cursor,pendente:pendente!==null,tentativas,proxima,bloqueio};},
    reservar(source,secret,agora=Date.now()){
     return tx(()=>{const r=read();if(r.bloqueio)fail('Sincronização em quarentena; reconciliação presencial obrigatória');if(r.proxima>agora)return null;
-     if(r.pendente){validarEnvelope(r.pendente);return r.pendente;}
+     if(r.pendente){validarEnvelope(r.pendente);const original=lerProximoEvento(source,i,r.cursor,secret);if(!same(original,r.pendente))fail('Origem divergente da pendência persistida; reconciliação obrigatória');return r.pendente;}
      const e=lerProximoEvento(source,i,r.cursor,secret);if(e)db.prepare('UPDATE checkpoint SET pendente=? WHERE id=1').run(JSON.stringify(e));return e;});
    },
    confirmar(envelope,ack){
