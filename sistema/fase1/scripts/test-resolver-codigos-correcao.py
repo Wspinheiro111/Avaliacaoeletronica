@@ -16,6 +16,8 @@ class TestResolver(unittest.TestCase):
         self.rows['aba'][20]=copy.deepcopy(self.rows['aba'][18]);self.assertEqual(resolver(self.cat,self.rows)[1],[])
     def test_reject_conflicting_numeric_row(self):
         self.rows['aba'][10]['AG']=.5;self.assertEqual(resolver(self.cat,self.rows)[1],[])
+    def test_reject_partially_conflicting_numeric_rows(self):
+        self.rows['aba'][12]={'B':'Outro critério','X':'Z','Y':.05,'AG':.5};self.assertEqual(resolver(self.cat,self.rows)[1],[])
     def test_reject_mixed_codes_and_numbers(self):
         self.rows['aba'][9]['Y']=.05;self.assertEqual(resolver(self.cat,self.rows)[1],[])
     def test_reject_duplicate_criterion(self):
