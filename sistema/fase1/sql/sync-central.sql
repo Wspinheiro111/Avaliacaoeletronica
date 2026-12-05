@@ -26,9 +26,9 @@ CREATE TABLE w9_sync.evento(
  FOREIGN KEY(org,evento) REFERENCES w9_sync.autoridade(org,evento),
  CHECK(hash=encode(sha256(convert_to(corpo,'UTF8')),'hex')),
  CHECK((tipo IN ('salvar','enviar') AND versao IS NOT NULL AND versao>0) OR (tipo NOT IN ('salvar','enviar') AND versao IS NULL)),
- CHECK((corpo::jsonb->>'org')=org AND (corpo::jsonb->>'evento')=evento AND (corpo::jsonb->>'epoca')::bigint=epoca
+ CHECK(((corpo::jsonb->>'org')=org AND (corpo::jsonb->>'evento')=evento AND (corpo::jsonb->>'epoca')::bigint=epoca
  AND (corpo::jsonb->>'seq')::bigint=seq AND (corpo::jsonb->>'auditId')::bigint=audit_id AND (corpo::jsonb->>'anterior')=anterior
- AND (corpo::jsonb->>'tipo')=tipo AND (corpo::jsonb->>'alvo')=alvo AND ((corpo::jsonb->>'versao')::bigint IS NOT DISTINCT FROM versao))
+ AND (corpo::jsonb->>'tipo')=tipo AND (corpo::jsonb->>'alvo')=alvo AND ((corpo::jsonb->>'versao')::bigint IS NOT DISTINCT FROM versao)) IS TRUE)
 );
 CREATE UNIQUE INDEX nota_versao ON w9_sync.evento(org,evento,epoca,alvo,versao) WHERE tipo IN ('salvar','enviar');
 CREATE UNIQUE INDEX nota_definitiva ON w9_sync.evento(org,evento,alvo) WHERE tipo='enviar';
