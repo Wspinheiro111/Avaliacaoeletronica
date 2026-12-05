@@ -23,7 +23,7 @@ export async function ingerir(client,envelope){
    return commit({status:'conflito',codigo});
   };
   const {rows:anteriores}=await client.query('SELECT seq,audit_id,hash,corpo FROM w9_sync.evento WHERE org=$1 AND evento=$2 AND epoca=$3 AND (seq=$4 OR audit_id=$5)',[...ep,e.seq,e.auditId]);
-  if(anteriores.length===1&&n(anteriores[0].seq)===e.seq&&n(anteriores[0].audit_id)===e.auditId&&anteriores[0].hash===envelope.hash&&anteriores[0].corpo===envelope.corpo)return commit(confirm(e,envelope.hash,true));
+  if(anteriores.length===1&&n(anteriores[0].seq)===e.seq&&n(anteriores[0].audit_id)===e.auditId&&anteriores[0].hash===envelope.hash&&anteriores[0].corpo===envelope.corpo)return await commit(confirm(e,envelope.hash,true));
   if(anteriores.length)return await conflito('CONFLITO');
   if(a.bloqueada){await client.query('ROLLBACK');return {status:'conflito',codigo:'CONFLITO'};}
   if(e.seq!==n(a.seq)+1||e.auditId<=n(a.audit_id)||e.anterior!==a.hash)return await conflito('LACUNA');
