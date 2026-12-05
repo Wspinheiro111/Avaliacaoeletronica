@@ -37,6 +37,15 @@ export async function validarSyncPostgres({dsn,secret}){
   assert.throws(()=>lerProximoEvento(source,{...scope,org:'outro'},cursorInicial(),secret),/fora da autoridade/);
   assert.deepEqual(await ingerir(other,initial),{status:'negado',codigo:'AUTORIDADE'});
   assert.deepEqual(await ingerir(c1,{...initial,corpo:initial.corpo+' '}).catch(()=>({invalido:true})),{invalido:true});
+  // Credencial de ingestão não pode avançar sozinha nem confirmar um evento órfão.
+  const ie=validarEnvelope(initial);
+  const insert='INSERT INTO w9_sync.evento(org,evento,epoca,seq,audit_id,hash,anterior,tipo,alvo,versao,corpo) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)';
+  const values=[ie.org,ie.evento,ie.epoca,ie.seq,ie.auditId,initial.hash,ie.anterior,ie.tipo,ie.alvo,ie.versao,initial.corpo];
+  await assert.rejects(()=>c1.query('UPDATE w9_sync.autoridade SET seq=1,audit_id=$1,hash=$2',[ie.auditId,initial.hash]),e=>e.code==='23514');
+  await c1.query('BEGIN');await c1.query(insert,values);
+  await assert.rejects(()=>c1.query('COMMIT'),e=>e.code==='23514');
+  assert.equal(Number((await c1.query('SELECT count(*) n FROM w9_sync.evento')).rows[0].n),0);
+  assert.equal(Number((await c1.query('SELECT seq FROM w9_sync.autoridade')).rows[0].seq),0);
   // Real COMMIT seguido de perda simulada do ACK: nenhuma confirmação local ainda.
   const primeira=await sincronizarUm({source,cursor,secret,agora:1000,ingestao:async e=>{const ack=await ingerir(c1,e);assert.equal(ack.status,'confirmado');throw Error('ACK suprimido');}});
   assert.equal(primeira.estado,'retry');assert.equal(cursor.estado().cursor.seq,0);assert.equal(cursor.estado().pendente,true);
@@ -71,9 +80,11 @@ export async function validarSyncPostgres({dsn,secret}){
   const corpo=JSON.stringify(gap);
   assert.deepEqual(await ingerir(c1,{corpo,hash:sha256(corpo)}),{status:'conflito',codigo:'LACUNA'});
   assert.equal((await c1.query('SELECT bloqueada FROM w9_sync.autoridade')).rows[0].bloqueada,true);
+  await assert.rejects(()=>c1.query('UPDATE w9_sync.autoridade SET bloqueada=false'),e=>e.code==='23514');
+  await assert.rejects(()=>c1.query("UPDATE w9_sync.autoridade SET seq=0,audit_id=0,hash=repeat('0',64)"),e=>e.code==='23514');
   assert.equal(Number((await c1.query('SELECT count(*) n FROM w9_sync.quarentena')).rows[0].n),1);
   assert.equal(Number((await c1.query('SELECT count(*) n FROM w9_sync.evento')).rows[0].n),rows.length);
-  console.log('Sync PostgreSQL: rollback local, outbox imutável, ACK perdido, cursor reaberto, retry concorrente, hashes, RLS, época e quarentena validados; eventos='+rows.length);
+  console.log('Sync PostgreSQL: rollback local, outbox imutável, ACK perdido, cursor reaberto, retry concorrente, hashes, RLS, época, quarentena e integridade SQL do cursor validados; eventos='+rows.length);
  }finally{
   cursor?.close();source?.close();await Promise.allSettled([c1?.end(),c2?.end(),other?.end()]);
   // O schema existe exclusivamente no banco descartável da execução.
