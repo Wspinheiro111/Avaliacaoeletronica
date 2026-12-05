@@ -22,6 +22,7 @@ import { exportarPostgres } from '../src/exportar-postgres.js';
 import { execFileSync } from 'node:child_process';
 import { iniciarServidorPostgres } from '../scripts/runtime-http-ensaio.mjs';
 import { resumo } from '../scripts/carga-postgres.mjs';
+import {prepararReplicaCompeticao} from '../scripts/replica-competicao.mjs';
 import { bancoDescartavel, papelRuntime, pg as psql } from '../scripts/postgres-fixture.mjs';
 const cat=Object.fromEntries(Array.from({length:28},(_,n)=>['D'+n,{correcao:[{item:'Figura',pesos:[.1]}],harmonia:[{item:'Outros',pesos:[.02]}],interpretacao:Array.from({length:9},(_,i)=>'Item '+(i+1))}]));
 const users=[{login:'coord',nome:'Coordenação',perfil:'coordenador'},...Object.entries({correcao:2,interpretacao:5,harmonia:1,musica:1,indumentaria:1,entrada:1,saida:1}).flatMap(([q,n])=>Array.from({length:n},(_,i)=>({login:q+(i+1),nome:q+' '+(i+1),perfil:'avaliador',quesito:q})))];
@@ -43,7 +44,7 @@ const conectar=url=>openConfiguredDb({
 });
 test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descartes, empate, isolamento, backup e reconstrução histórica',async ()=>{
  const dir=mkdtempSync(join(tmpdir(),'w9-competition-')),file=join(dir,'main.sqlite'),backup=join(dir,'restore.sqlite'),secret=randomBytes(32).toString('hex');
- let db=openDb(file),app,runtime;
+ let db=openDb(file),app,runtime,replica;
  const servidores=[];
  const close=async()=>{if(app?.listening)await new Promise(r=>app.close(r));};
  try{
@@ -194,6 +195,7 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
   assert.equal((await req('classificacoes-demo/'+ranking.id,'GET',null,other)).status,404);
   const check=postgres?auditarPostgres(db,secret):auditarRegistros(file,secret);assert.equal(check.ok,true,JSON.stringify(check));assert.deepEqual(check.contagens,{enviadas:90,verificadas:90,rascunhos:0,manifestos:3,classificacoes:1});
   if(postgres){
+   replica=await prepararReplicaCompeticao(db,secret,dir,ranking);
    const dump=join(dir,'competition-dump.sql');
    execFileSync('pg_dump',['--no-owner','--no-acl','--exclude-table-data=w9_avaliacao.sessao',
     '--schema=w9_avaliacao','--file='+dump],{timeout:30000});
@@ -221,6 +223,7 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
     assert.equal((await req('classificacoes-demo/'+ranking.id,'GET',null,other)).status,401);
     const isolated=(await login('evento-b',b.credenciais[0])).token;
     assert.equal((await req('classificacoes-demo/'+ranking.id,'GET',null,isolated)).status,404);
+    await replica.conferirRestaurado(db);
     console.log('Runtime restrito confirmou 90 assinaturas antes e depois do restore e preservou isolamento por evento');
    }finally{
     await close();
@@ -237,7 +240,7 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
   db.prepare('UPDATE classificacao_demo SET payload=?,hash=?,assinatura=? WHERE id=?').run(row.payload,row.hash,row.assinatura,row.id);assert.equal(auditarRegistros(backup,secret).ok,true);
   // Remover uma ficha complementar, mesmo junto com seu log, deve invalidar a reconstrução histórica.
   const missing=ms[0].esperado.find(x=>x.quesito==='entrada').id;db.exec('DROP TRIGGER registro_sem_exclusao; DROP TRIGGER bloquear_exclusao; DROP TRIGGER bloquear_auditoria_delete');db.prepare('DELETE FROM registro_enviado WHERE escala_id=?').run(missing);db.prepare('DELETE FROM planilha WHERE escala_id=?').run(missing);db.prepare("DELETE FROM auditoria WHERE alvo=? AND acao='enviar'").run(missing);const lost=auditarRegistros(backup,secret);assert.equal(lost.ok,false);assert.ok(lost.falhas.some(x=>x.tipo==='classificacao'&&x.motivo.includes('fichas históricas')));
- }finally{await Promise.all(servidores.map(server=>server.parar()));await close();if(db.isOpen!==false)db.close();runtime?.close();rmSync(dir,{recursive:true,force:true});}
+ }finally{await replica?.limpar();await Promise.all(servidores.map(server=>server.parar()));await close();if(db.isOpen!==false)db.close();runtime?.close();rmSync(dir,{recursive:true,force:true});}
 });
 
 test('Manifesto não vincula grupo de origem com identidade divergente',t=>{
