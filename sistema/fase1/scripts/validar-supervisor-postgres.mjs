@@ -35,7 +35,7 @@ export async function validarSupervisor({dsn,secret,papel}){
   const {token}=await login.json();
   const listar=async url=>fetch(url+'/api/planilhas',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
   assert.equal((await listar(primeiro.url)).status,200);
-  const mortos=Number(pg('-c',`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='${papel}' AND pg_terminate_backend(pid)`));
+  const mortos=Number(pg('-c',`WITH alvos AS MATERIALIZED (SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND usename='${papel}' AND pid<>pg_backend_pid() AND backend_type='client backend' AND application_name='w9-avaliacao-demo') SELECT count(*) FROM alvos WHERE pg_terminate_backend(pid)`));
   assert.ok(mortos>=1,'O ensaio deve encerrar uma conexão real do runtime');
   await aguardar(e=>e.evento==='encerrado'&&e.pid===primeiro.pid);
   const segundo=await aguardar(e=>e.evento==='pronto'&&e.pid!==primeiro.pid);
