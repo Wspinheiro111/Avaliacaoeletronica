@@ -95,3 +95,64 @@ jobs:
             python scripts/e2e-rascunhos.py "$RUNNER_TEMP/catalogo.json" || exit 1
           done
       - run: python scripts/e2e-envio-reservado.py "$RUNNER_TEMP/catalogo.json"
+
+  postgres-central17:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      central:
+        image: postgres:17
+        env:
+          POSTGRES_DB: w9_test_central17
+          POSTGRES_USER: w9_ci
+          POSTGRES_PASSWORD: disposable_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U w9_ci -d w9_test_central17"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      W9_PG_TEST_DISPOSABLE: '1'
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGDATABASE: w9_test_central17
+      PGUSER: w9_ci
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: npm ci --no-audit --no-fund
+      - name: TLS no serviço PostgreSQL descartável
+        env:
+          CENTRAL_CONTAINER: ${{ job.services.central.id }}
+        run: |
+          set -eu
+          umask 077
+          mkdir "$RUNNER_TEMP/w9-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=W9 CI Root' \
+            -addext 'basicConstraints=critical,CA:TRUE' \
+            -keyout "$RUNNER_TEMP/w9-tls/ca.key" -out "$RUNNER_TEMP/w9-tls/ca.crt"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+            -keyout "$RUNNER_TEMP/w9-tls/server.key" -out "$RUNNER_TEMP/w9-tls/server.csr"
+          printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$RUNNER_TEMP/w9-tls/ext"
+          openssl x509 -req -days 1 -in "$RUNNER_TEMP/w9-tls/server.csr" \
+            -CA "$RUNNER_TEMP/w9-tls/ca.crt" -CAkey "$RUNNER_TEMP/w9-tls/ca.key" -CAcreateserial \
+            -extfile "$RUNNER_TEMP/w9-tls/ext" -out "$RUNNER_TEMP/w9-tls/server.crt"
+          docker cp "$RUNNER_TEMP/w9-tls/server.key" "$CENTRAL_CONTAINER:/tmp/w9-server.key"
+          docker cp "$RUNNER_TEMP/w9-tls/server.crt" "$CENTRAL_CONTAINER:/tmp/w9-server.crt"
+          docker exec -u root "$CENTRAL_CONTAINER" sh -c 'chown postgres:postgres /tmp/w9-server.key /tmp/w9-server.crt; chmod 600 /tmp/w9-server.key; chmod 644 /tmp/w9-server.crt'
+          psql -X -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file='/tmp/w9-server.crt'"
+          psql -X -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file='/tmp/w9-server.key'"
+          psql -X -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl=on"
+          docker restart "$CENTRAL_CONTAINER" >/dev/null
+          for i in $(seq 1 30); do
+            if pg_isready -q; then break; fi
+            sleep 1
+          done
+          test "$(psql -X -Atc 'SHOW ssl')" = on
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
+          echo "W9_TEST_TLS_CA=$RUNNER_TEMP/w9-tls/ca.crt" >> "$GITHUB_ENV"
+      - run: node scripts/validar-sync-tls17.mjs
