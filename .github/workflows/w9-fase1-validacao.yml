@@ -135,9 +135,9 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=W9 CI Root' \
             -addext 'basicConstraints=critical,CA:TRUE' \
             -keyout "$RUNNER_TEMP/w9-tls/ca.key" -out "$RUNNER_TEMP/w9-tls/ca.crt"
-          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
             -keyout "$RUNNER_TEMP/w9-tls/server.key" -out "$RUNNER_TEMP/w9-tls/server.csr"
-          printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$RUNNER_TEMP/w9-tls/ext"
+          printf '%s\n' 'subjectAltName=DNS:localhost,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$RUNNER_TEMP/w9-tls/ext"
           openssl x509 -req -days 1 -in "$RUNNER_TEMP/w9-tls/server.csr" \
             -CA "$RUNNER_TEMP/w9-tls/ca.crt" -CAkey "$RUNNER_TEMP/w9-tls/ca.key" -CAcreateserial \
             -extfile "$RUNNER_TEMP/w9-tls/ext" -out "$RUNNER_TEMP/w9-tls/server.crt"
