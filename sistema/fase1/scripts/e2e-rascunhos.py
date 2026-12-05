@@ -98,20 +98,47 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         other = context.new_page()
         login(other)
         ficha(other, recuperar=True)
+        def snapshot(page):
+            return page.evaluate("""async ()=>{
+              const db=await new Promise((resolve,reject)=>{
+                const req=indexedDB.open('w9-rascunhos');
+                req.onsuccess=()=>resolve(req.result);
+                req.onerror=()=>reject(req.error);
+              });
+              try {
+                return await new Promise((resolve,reject)=>{
+                  const tx=db.transaction('fichas');
+                  const req=tx.objectStore('fichas').getAll();
+                  tx.oncomplete=()=>resolve(req.result);
+                  tx.onabort=()=>reject(tx.error);
+                });
+              } finally { db.close(); }
+            }""")
+        anterior = snapshot(first)
+        assert len(anterior) == 1 and anterior[0]['raw']
         first.locator('#parecer').fill('alteração A')
-        other.locator('#parecer').fill('alteração B')
         expect(first.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        vencedora = snapshot(first)
+        assert len(vencedora) == 1 and vencedora[0]['raw']
+        assert vencedora[0]['revisao'] != anterior[0]['revisao']
+        assert vencedora[0]['raw'] != anterior[0]['raw']
+        other.locator('#parecer').fill('alteração B')
         expect(other.locator('#estadoLocal')).to_contain_text('outra aba')
+        expect(other.locator('#estadoLocal')).to_have_attribute('data-codigo', 'W9_RASCUNHO_CONFLITO')
+        assert snapshot(other) == vencedora
         expect(other.locator('#parecer')).to_have_value('alteração B')
         other.locator('#salvar').click()
         expect(other.locator('#msg')).to_contain_text('Reabra a ficha antes de enviar')
         other.once('dialog', lambda d: d.accept())
         other.locator('#descartarLocal').click()
         expect(other.locator('#estadoLocal')).to_contain_text('outra aba')
+        expect(other.locator('#estadoLocal')).to_have_attribute('data-codigo', 'W9_RASCUNHO_CONFLITO')
+        assert snapshot(other) == vencedora, 'Descarte obsoleto alterou a revisão ou a cifra vencedora'
         fresh = context.new_page()
         login(fresh)
         ficha(fresh, recuperar=True)
         expect(fresh.locator('#parecer')).to_have_value('alteração A')
+        assert snapshot(fresh) == vencedora
 
         fresh = context.new_page()
         login(fresh)
