@@ -154,6 +154,7 @@ if(process.argv[1]?.endsWith('server.js')){
     if(process.connected)process.send({tipo:'w9-health',id:m.id,ok});
    });
   }
+  if(supervisionado&&!process.connected){db.close();process.exit(1);}
   app.listen(rede.port,rede.host,()=>{
    const url=(rede.tls?'https':'http')+'://'+(rede.host.includes(':')?'['+rede.host+']':rede.host)+':'+app.address().port;
    console.log('W9 local: '+url);
