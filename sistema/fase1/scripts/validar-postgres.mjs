@@ -17,6 +17,7 @@ import {openPostgres} from '../src/postgres-db.js';
 import {execFileSync} from 'node:child_process';
 import {setTimeout as esperar} from 'node:timers/promises';
 import {validarSupervisor} from './validar-supervisor-postgres.mjs';
+import {validarSyncPostgres} from './validar-sync-postgres.mjs';
 
 bancoDescartavel();
 assert.equal(pg('-c',"SELECT count(*) FROM information_schema.schemata WHERE schema_name='w9_avaliacao'"),'0','Schema já existe; não será sobrescrito');
@@ -170,5 +171,6 @@ try{
    assert.match(pinNovo.pin,/^\d{6}$/);
    assert.ok(pinNovo.sessoes_revogadas>=1);
    console.log('CLIs administrativas PostgreSQL: vínculo idempotente e reemissão de PIN com revogação aprovados');
+   await validarSyncPostgres({dsn,secret});
  }finally{papel.close();}
 }finally{if(app?.listening)await new Promise(r=>app.close(r));db?.close();rmSync(dir,{recursive:true,force:true});}
