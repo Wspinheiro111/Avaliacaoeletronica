@@ -42,7 +42,7 @@ A transação mantém a conexão e o lock consultivo até o fim. Um erro de COMM
 Reinicie o processo afetado e confirme o estado pela ficha autenticada ou pelo mesmo identificador de envio.
 O teste de carga cobre operação local. Latência remota e capacidade sob carga sustentada precisam de medição própria.
 
-Para backup, use `pg_dump --schema=w9_avaliacao --exclude-table-data=w9_avaliacao.sessao`
+Use ferramentas da mesma versão principal do servidor. Para backup, use `pg_dump --schema=w9_avaliacao --exclude-table-data=w9_avaliacao.sessao`
 com acesso administrativo e saída em diretório privado. Restaure em banco vazio, verifique os papéis,
 execute a auditoria com a chave original e confira a contagem e os hashes antes de liberar o uso.
 Conserve a chave separada do backup. Sessões devem ser reemitidas após a recuperação.
