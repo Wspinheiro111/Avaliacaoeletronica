@@ -52,6 +52,74 @@ CREATE POLICY evento_proprio ON w9_sync.evento
 CREATE POLICY quarentena_propria ON w9_sync.quarentena
  USING(EXISTS(SELECT 1 FROM w9_sync.autoridade a WHERE a.org=quarentena.org AND a.evento=quarentena.evento AND a.papel=current_user))
  WITH CHECK(EXISTS(SELECT 1 FROM w9_sync.autoridade a WHERE a.org=quarentena.org AND a.evento=quarentena.evento AND a.papel=current_user));
+-- Defesa adicional: a credencial dedicada não pode pular cursor, desquarentenar,
+-- alterar a ordem/versão, ou deixar evento sem cursor confirmado em um COMMIT.
+-- As provas ECDSA e a validação semântica completa continuam no serviço confiável.
+CREATE FUNCTION w9_sync.validar_ordem_evento() RETURNS trigger
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,w9_sync AS $w9$
+DECLARE a w9_sync.autoridade%ROWTYPE; p RECORD;
+BEGIN
+ SELECT * INTO a FROM w9_sync.autoridade
+ WHERE org=NEW.org AND evento=NEW.evento AND papel=current_user FOR UPDATE;
+ IF NOT FOUND OR NOT a.ativa OR a.bloqueada OR NEW.epoca<>a.epoca
+ OR NEW.seq<>a.seq+1 OR NEW.audit_id<=a.audit_id OR NEW.anterior<>a.hash
+ OR (NEW.corpo::jsonb->>'regulamento') IS DISTINCT FROM a.regulamento
+ OR (NEW.corpo::jsonb->>'versaoRegulamento') IS DISTINCT FROM a.versao_regulamento
+ OR (NEW.corpo::jsonb->>'esquema') IS DISTINCT FROM '1' THEN
+  RAISE EXCEPTION 'W9: autoridade, ordem ou regulamento divergente' USING ERRCODE='23514';
+ END IF;
+ IF NEW.tipo IN ('salvar','enviar') THEN
+  SELECT tipo,versao INTO p FROM w9_sync.evento WHERE org=NEW.org AND evento=NEW.evento
+   AND alvo=NEW.alvo AND tipo IN ('salvar','enviar') ORDER BY epoca DESC,seq DESC LIMIT 1;
+  IF (FOUND AND (p.tipo='enviar' OR NEW.versao IS DISTINCT FROM p.versao+1))
+   OR (NOT FOUND AND NEW.versao IS DISTINCT FROM 1::bigint) THEN
+    RAISE EXCEPTION 'W9: versão de avaliação divergente' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NEW;
+END $w9$;
+CREATE TRIGGER ordem_evento BEFORE INSERT ON w9_sync.evento
+ FOR EACH ROW EXECUTE FUNCTION w9_sync.validar_ordem_evento();
+
+CREATE FUNCTION w9_sync.validar_cursor_autoridade() RETURNS trigger
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,w9_sync AS $w9$
+BEGIN
+ -- O proprietário da migração é o operador privilegiado de contingência;
+ -- o LOGIN dedicado de ingestão não pode executar essa contingência.
+ IF current_user<>OLD.papel THEN RETURN NEW; END IF;
+ IF NEW.org IS DISTINCT FROM OLD.org OR NEW.evento IS DISTINCT FROM OLD.evento
+  OR NEW.papel IS DISTINCT FROM OLD.papel OR NEW.epoca IS DISTINCT FROM OLD.epoca
+  OR NEW.ativa IS DISTINCT FROM OLD.ativa OR NEW.regulamento IS DISTINCT FROM OLD.regulamento
+  OR NEW.versao_regulamento IS DISTINCT FROM OLD.versao_regulamento
+  OR (OLD.bloqueada AND NOT NEW.bloqueada) THEN
+  RAISE EXCEPTION 'W9: mudança de autoridade proibida' USING ERRCODE='23514';
+ END IF;
+ IF (NEW.seq,NEW.audit_id,NEW.hash)=(OLD.seq,OLD.audit_id,OLD.hash) THEN RETURN NEW; END IF;
+ IF NOT OLD.ativa OR OLD.bloqueada OR NEW.bloqueada OR NEW.seq<>OLD.seq+1 OR NEW.audit_id<=OLD.audit_id
+ OR NOT EXISTS(SELECT 1 FROM w9_sync.evento e WHERE e.org=OLD.org AND e.evento=OLD.evento
+ AND e.epoca=OLD.epoca AND e.seq=NEW.seq AND e.audit_id=NEW.audit_id AND e.hash=NEW.hash AND e.anterior=OLD.hash) THEN
+  RAISE EXCEPTION 'W9: cursor sem evento confirmado' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $w9$;
+CREATE TRIGGER cursor_autoridade BEFORE UPDATE ON w9_sync.autoridade
+ FOR EACH ROW EXECUTE FUNCTION w9_sync.validar_cursor_autoridade();
+
+CREATE FUNCTION w9_sync.verificar_evento_confirmado() RETURNS trigger
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,w9_sync AS $w9$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM w9_sync.autoridade a WHERE a.org=NEW.org AND a.evento=NEW.evento
+  AND a.papel=current_user AND a.epoca=NEW.epoca AND a.seq>=NEW.seq
+  AND (a.seq>NEW.seq OR (a.hash=NEW.hash AND a.audit_id=NEW.audit_id))) THEN
+  RAISE EXCEPTION 'W9: evento sem confirmação transacional de cursor' USING ERRCODE='23514';
+ END IF;
+ RETURN NULL;
+END $w9$;
+CREATE CONSTRAINT TRIGGER evento_confirmado AFTER INSERT ON w9_sync.evento
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION w9_sync.verificar_evento_confirmado();
+
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w9_sync FROM PUBLIC;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA w9_sync FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA w9_sync FROM PUBLIC;
 -- Protege inclusive projetos Supabase com privilégios padrão antigos.
@@ -63,8 +131,10 @@ BEGIN
    EXECUTE format('REVOKE ALL ON SCHEMA w9_sync FROM %I',r);
    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA w9_sync FROM %I',r);
    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA w9_sync FROM %I',r);
+   EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w9_sync FROM %I',r);
    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA w9_sync REVOKE ALL ON TABLES FROM %I',r);
    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA w9_sync REVOKE ALL ON SEQUENCES FROM %I',r);
+   EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA w9_sync REVOKE EXECUTE ON FUNCTIONS FROM %I',r);
   END IF;
  END LOOP;
 END $w9$;
