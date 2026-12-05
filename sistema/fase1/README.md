@@ -27,3 +27,24 @@ O workflow raiz `w9-fase1-validacao.yml` contém verificações SQLite, PostgreS
 - Fase 2 e WhatsApp fora do escopo. Nenhum merge/deploy enquanto não homologado.
 
 As fixtures desta área são sintéticas. Os documentos e testes com dados de referência privados permanecem fora da publicação. Os comentários preexistentes do motor não foram modificados para preservar seu hash.
+
+## PostgreSQL da Frente A
+
+Use PostgreSQL 16 ou superior em instância de ensaio. Execute `npm ci` com o lockfile.
+O runtime usa `W9_DB_BACKEND=postgresql`, `W9_PG_DEMO=1` e `W9_DATABASE_URL`.
+Mantenha o proprietário do banco separado do usuário da aplicação. Após importar para um banco novo,
+execute `psql -X -v ON_ERROR_STOP=1 -v runtime_role=<papel> -f sql/permissoes-runtime.sql`
+como proprietário. Use o papel de runtime no servidor. Provisionamento e administração de
+chaves e políticas usam o papel administrativo, em operação local.
+
+Cada processo atende uma operação por vez na fronteira síncrona, com pool de uma conexão.
+A transação mantém a conexão e o lock consultivo até o fim. Um erro de COMMIT descarta o canal.
+Reinicie o processo afetado e confirme o estado pela ficha autenticada ou pelo mesmo identificador de envio.
+O teste de carga cobre operação local. Latência remota e capacidade sob carga sustentada precisam de medição própria.
+
+Para backup, use `pg_dump --schema=w9_avaliacao --exclude-table-data=w9_avaliacao.sessao`
+com acesso administrativo e saída em diretório privado. Restaure em banco vazio, verifique os papéis,
+execute a auditoria com a chave original e confira a contagem e os hashes antes de liberar o uso.
+Conserve a chave separada do backup. Sessões devem ser reemitidas após a recuperação.
+O CI ensaia importação de SQLite, concorrência entre dois servidores, falha de COMMIT, 90 fichas
+assinadas e restauração em banco descartável.

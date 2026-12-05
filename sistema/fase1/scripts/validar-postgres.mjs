@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {randomBytes} from 'node:crypto';
 import {openDb,seedDemo} from '../src/fase1-db.js';
 import {createApp} from '../src/server.js';
@@ -48,5 +49,22 @@ try{
  rejects('INSERT INTO escala SELECT * FROM escala LIMIT 1','23505');
  assert.equal(pg('-c',"SELECT count(*) FROM w9_avaliacao.sessao"),'0');
  console.log(`PostgreSQL: ${Object.keys(info.tabelas).length} tabelas, ${info.triggers} gatilhos, snapshot integral, seis recusas verificadas`);
- await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados});
+ const runtimeUser='w9_runtime_'+randomBytes(8).toString('hex');
+ const runtimePassword=randomBytes(32).toString('hex');
+ try{
+  execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-q'],{
+   input:`CREATE ROLE ${ident(runtimeUser)} LOGIN PASSWORD '${runtimePassword}';`,
+   stdio:['pipe','ignore','ignore'],timeout:30000
+  });
+ }catch{throw Error('Criação do papel PostgreSQL de teste falhou');}
+ try{
+  pg('-v','runtime_role='+runtimeUser,'-f',fileURLToPath(new URL('../sql/permissoes-runtime.sql',import.meta.url)));
+  const grants=pg('-c',`SELECT has_schema_privilege('${runtimeUser}','w9_avaliacao','CREATE'),
+                    has_table_privilege('${runtimeUser}','w9_avaliacao.registro_enviado','UPDATE'),
+                    has_table_privilege('${runtimeUser}','w9_avaliacao.auditoria','TRUNCATE')`);
+  assert.equal(grants,'f|f|f');
+  await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados,runtimeUser,runtimePassword});
+ }finally{
+  pg('-c',`DROP OWNED BY ${ident(runtimeUser)}; DROP ROLE ${ident(runtimeUser)}`);
+ }
 }finally{if(app?.listening)await new Promise(r=>app.close(r));db?.close();rmSync(dir,{recursive:true,force:true});}

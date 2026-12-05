@@ -12,9 +12,9 @@ import {reemitirPin} from '../src/reemitir-pin.js';
 import {assinarDesafio} from '../public/assinatura-local.js';
 import {verificarProvaSnapshot} from '../src/assinatura-individual.js';
 
-export async function validarRuntimePostgres({secret,key,primeira,segunda,tokenAntigo,dados}){
+export async function validarRuntimePostgres({secret,key,primeira,segunda,tokenAntigo,dados,runtimeUser,runtimePassword}){
  assert.equal(process.env.W9_PG_TEST_DISPOSABLE,'1');assert.equal(process.env.PGHOST,'127.0.0.1');assert.match(process.env.PGDATABASE,/^w9_test_[a-z0-9_]+$/);
- const dsn=new URL('postgresql://127.0.0.1:'+process.env.PGPORT+'/'+process.env.PGDATABASE);dsn.username=process.env.PGUSER;dsn.password=process.env.PGPASSWORD;
+ const dsn=new URL('postgresql://127.0.0.1:'+process.env.PGPORT+'/'+process.env.PGDATABASE);dsn.username=runtimeUser;dsn.password=runtimePassword;
  const conf={W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:dsn.href};
  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)&&!['DATABASE_URL','W9_DB','W9_MODO','W9_TLS_CERT','W9_TLS_KEY'].includes(k))),...conf,W9_SIGNING_KEY:secret,PORT:'0',W9_HOST:'127.0.0.1'};
  const children=[];let db;
