@@ -1,7 +1,7 @@
 import {parentPort,workerData} from 'node:worker_threads';
 import {responder} from './postgres-protocolo.js';
 import {inteiroSeguro} from './postgres-sql.js';
-let pool, client, pronto=false;
+let pool, client, pronto=false, escrita=false;
 import {verificarSchema,verificarSessao} from './postgres-schema.js';
 async function adquirir(){
  const conexao=await pool.connect();
@@ -48,6 +48,7 @@ parentPort.on('message',async ({op,sql,params,buffer})=>{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
      }else{
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+       await client.query("SET LOCAL synchronous_commit = 'on'");
        const {rows}=await client.query('SELECT pg_catalog.pg_try_advisory_xact_lock(146337825, 8) AS adquirido');
       if(!rows[0].adquirido){
        await client.query('ROLLBACK');
@@ -62,10 +63,12 @@ parentPort.on('message',async ({op,sql,params,buffer})=>{
      client=null;
      throw e;
     }
+    escrita=op==='begin';
     value=null;
    }else if(op==='commit'||op==='rollback'){
     if(!client)throw Error();
     try{
+     if(op==='commit'&&escrita)await verificarSessao(client);
      const r=await client.query(op==='commit'?'COMMIT':'ROLLBACK');
      if(r.command!==(op==='commit'?'COMMIT':'ROLLBACK'))throw Object.assign(Error(),{code:'W9_TRANSACAO_ABORTADA'});
      client.release();
@@ -74,7 +77,7 @@ parentPort.on('message',async ({op,sql,params,buffer})=>{
      e.fatal=true;
      throw e;
     }finally{
-     client=null;
+     client=null;escrita=false;
     }
     value=null;
    }else if(op==='query'){
