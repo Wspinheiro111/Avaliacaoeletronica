@@ -95,11 +95,18 @@ export async function medirSchema(client,{administrativo=false}={}){
  return partes;
 }
 
+// Não basta a permissão: defaults de ROLE/DATABASE podem alterar o valor efetivo.
+export async function verificarSessao(client){
+ const {rows}=await client.query("SELECT current_setting('session_replication_role') AS papel");
+ if(rows.length!==1||rows[0].papel!=='origin')throw Object.assign(Error('Gatilhos referenciais não garantidos nesta sessão'),{code:'W9_SCHEMA_SESSAO',fatal:true});
+}
+
 export async function verificarSchema(pool,major,administrativo){
  const esperado=manifesto.postgresql[major];
  if(!esperado)throw Object.assign(Error(),{code:'W9_PG_VERSION'});
  const client=await pool.connect();
  try{
+  await verificarSessao(client);
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const atual=await medirSchema(client,{administrativo});
   for(const [nome,hash] of Object.entries(atual)){
