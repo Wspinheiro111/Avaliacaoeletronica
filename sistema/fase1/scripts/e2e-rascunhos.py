@@ -165,7 +165,33 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         login(reopen)
         ficha(reopen, 1, recuperar=True)
         expect(reopen.locator('#parecer')).to_have_value('rascunho legado')
-        print('Chromium: autosave cifrado após SIGKILL, conflito entre abas, exclusão obsoleta recusada e migração do legado')
+        # Limite real de quota do Chromium via CDP; não simular sucesso/erro da aplicação.
+        from urllib.parse import urlsplit
+        origem = urlsplit(url)
+        origin = origem.scheme + '://' + origem.netloc
+        saved = snapshot(reopen)
+        session = context.new_cdp_session(reopen)
+        session.send('Storage.overrideQuotaForOrigin', {'origin': origin, 'quotaSize': 1})
+        try:
+            quota = session.send('Storage.getUsageAndQuota', {'origin': origin})
+            assert quota['quota'] <= 1 and quota['usage'] > 0, quota
+            texto_quota = secrets.token_hex(1500)
+            reopen.locator('#parecer').fill(texto_quota)
+            expect(reopen.locator('#estadoLocal')).to_contain_text('Alterações recentes não gravadas')
+            expect(reopen.locator('#estadoLocal')).to_have_attribute('data-codigo', 'W9_RASCUNHO_ESPACO')
+            assert snapshot(reopen) == saved, 'A falha de quota alterou a revisão persistida'
+            expect(reopen.locator('#parecer')).to_have_value(texto_quota)
+        finally:
+            session.send('Storage.overrideQuotaForOrigin', {'origin': origin})
+            session.detach()
+        reopen.locator('#salvarLocal').click()
+        expect(reopen.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        assert snapshot(reopen) != saved
+        ultima = context.new_page()
+        login(ultima)
+        ficha(ultima, 1, recuperar=True)
+        expect(ultima.locator('#parecer')).to_have_value(texto_quota)
+        print('Chromium: autosave cifrado após SIGKILL, conflito entre abas, migração e quota real com preservação e recuperação')
     finally:
         if proc and proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)
