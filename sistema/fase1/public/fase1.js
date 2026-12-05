@@ -2,7 +2,7 @@ import {ENDERECO,selarPacote,abrirPacote,fichaDoPacote} from './pacote-offline.j
 import {criarFichasOffline} from './fichas-offline.js';
 import {lerPar,obterOuCriarPar,assinarDesafio} from './assinatura-local.js';
 import {linhasComprovante,matrizDescontos} from './comprovante-layout.js';
-import {chaveLocal,enderecoLocal,cifrarLocal,abrirLocal,compativelLocal,lerRegistro,migrarLocal,reservarLocal,trocarLocal} from './rascunho-local.js';
+import {chaveLocal,enderecoLocal,cifrarLocal,abrirLocal,compativelLocal,lerRegistro,migrarLocal,reservarLocal,trocarLocal,conflitoLocal} from './rascunho-local.js';
 const $=id=>document.getElementById(id);const fichasOffline=criarFichasOffline();let idsOffline=[],offlineAtual=false;let envioPendente=null;let token='',perfil='',atual=null,versao=0,seq=0,quesito='',busy=false,authSeq=0,dirty=false,loading=false,manifestoHash=null;
 const nomes={correcao:'Correção coreográfica',harmonia:'Harmonia de conjunto',interpretacao:'Interpretação artística',musica:'Grupo musical',entrada:'Coreografia de entrada',saida:'Coreografia de saída',indumentaria:'Indumentária'};
 const notaFmt=n=>n==null?'Pendente':n.toFixed(3).replace('.',',');
@@ -17,8 +17,9 @@ let autorizacaoDescarte=null,estadoChaveAtual=null,chaveAnterior=null;
 const descarteAutorizado=registro=>!!autorizacaoDescarte&&!!registro?.incerto&&
  autorizacaoDescarte.endereco===localAddress&&autorizacaoDescarte.revisao===registro.revisao&&
  autorizacaoDescarte.raw===registro.raw&&autorizacaoDescarte.legado===registro.legado;
-function estadoLocal(text){
+function estadoLocal(text,codigo=''){
  $('estadoLocal').textContent=text;
+ $('estadoLocal').dataset.codigo=codigo;
  $('descartarLocal').hidden=perfil!=='avaliador'||!local||(local.raw===null&&local.legado===null)
   ||(local.incerto&&!descarteAutorizado(local));
  $('salvarLocal').hidden=perfil!=='avaliador'||$('enviar').hidden;
@@ -86,7 +87,7 @@ function marcarEdicao(){
   }catch(e){
    edicaoPendente=null;
    if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
-   estadoLocal('Alterações recentes não gravadas neste aparelho. '+e.message);
+   estadoLocal('Alterações recentes não gravadas neste aparelho. '+e.message,e.code);
   }finally{autoSave=null;}
  })();
 }
@@ -95,7 +96,7 @@ $('salvarLocal').onclick=async()=>{
  busy=true;
  $('campos').disabled=true;
  try{await autoSave;await guardarLocal(dadosLocais());}
- catch(e){if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;estadoLocal('Não foi possível guardar: '+e.message);}
+ catch(e){if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;estadoLocal('Não foi possível guardar: '+e.message,e.code);}
  finally{busy=false;$('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;}
 };
 $('descartarLocal').onclick=async()=>{
@@ -105,7 +106,7 @@ $('descartarLocal').onclick=async()=>{
  try{
   local={...await reservarLocal(localAddress,async copia=>{
    const atual=await copia.ler();
-   if(atual.revisao!==local.revisao||atual.raw!==local.raw||atual.legado!==local.legado)throw Error('Cópia local alterada; reabra a ficha.');
+   if(atual.revisao!==local.revisao||atual.raw!==local.raw||atual.legado!==local.legado)throw conflitoLocal();
    if(atual.incerto&&!descarteAutorizado(atual))throw Error('Envio sem confirmação: reconcilie antes de excluir.');
    return copia.descartar(atual.revisao,atual.legado,{reconciliado:descarteAutorizado(atual)});
   }),legado:null};
@@ -114,7 +115,11 @@ $('descartarLocal').onclick=async()=>{
   localBlocked=false;
   $('campos').disabled=$('enviar').hidden;
   estadoLocal('Cópia local excluída.');
- }catch(e){estadoLocal(e.message);}
+ }catch(e){
+  if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
+  estadoLocal(e.message,e.code);
+  $('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;
+ }
  finally{busy=false;}
 };
 window.addEventListener('beforeunload',e=>{if(dirty||busy||autoSave){e.preventDefault();e.returnValue='';}});
@@ -200,7 +205,7 @@ async function acao(tipo){
   await reservarLocal(localAddress,async armazenamento=>{
    const atualNoDispositivo=await armazenamento.ler();
    if(atualNoDispositivo.revisao!==local.revisao||atualNoDispositivo.legado!==null){
-    throw Object.assign(Error('Cópia local alterada em outra aba. Reabra a ficha.'),{code:'W9_RASCUNHO_CONFLITO'});
+    throw conflitoLocal();
    }
    if(tipo==='enviar'&&!confirm('Confirmar o envio definitivo desta ficha de demonstração?'))return;
    const r=tipo==='enviar'?await enviarFicha(id,path,data,armazenamento):await salvarRemoto(path,data,armazenamento);
