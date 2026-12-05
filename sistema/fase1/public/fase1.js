@@ -12,16 +12,20 @@ const leave=()=>!busy&&!loading&&!autoSave&&(!dirty||confirm('Há alterações n
 let modoPacote=null,materialPacote=null,nomePacote=null;
 let autoSave=null,edicaoPendente=null;
 let localKey=null,localScope=null,localAddress=null,local=null,localBlocked=false;
-let podeDescartarIncerto=false,estadoChaveAtual=null,chaveAnterior=null;
+let autorizacaoDescarte=null,estadoChaveAtual=null,chaveAnterior=null;
+// A autorização pertence exclusivamente à revisão e à cifra observadas na reconciliação.
+const descarteAutorizado=registro=>!!autorizacaoDescarte&&!!registro?.incerto&&
+ autorizacaoDescarte.endereco===localAddress&&autorizacaoDescarte.revisao===registro.revisao&&
+ autorizacaoDescarte.raw===registro.raw&&autorizacaoDescarte.legado===registro.legado;
 function estadoLocal(text){
  $('estadoLocal').textContent=text;
  $('descartarLocal').hidden=perfil!=='avaliador'||!local||(local.raw===null&&local.legado===null)
-  ||(local.incerto&&!podeDescartarIncerto);
+  ||(local.incerto&&!descarteAutorizado(local));
  $('salvarLocal').hidden=perfil!=='avaliador'||$('enviar').hidden;
  $('salvarLocal').disabled=!localKey||localBlocked||!!local?.incerto;
 }
 function zerarLocal(){
- localAddress=null;local=null;localBlocked=false;podeDescartarIncerto=false;estadoLocal('');
+ localAddress=null;local=null;localBlocked=false;autorizacaoDescarte=null;estadoLocal('');
 }
 async function guardarLocal(data,armazenamento){
  if(!armazenamento)return reservarLocal(localAddress,copia=>guardarLocal(data,copia));
@@ -29,12 +33,14 @@ async function guardarLocal(data,armazenamento){
  if(!localKey||!local||localBlocked||local.incerto)throw Error('Cópia local indisponível ou bloqueada. Reabra a ficha.');
  const raw=await cifrarLocal(localKey,localAddress,{dados:data.dados,versao:data.versao,
   manifesto_hash:data.manifesto_hash,requisicao:data.requisicao??null});
+ autorizacaoDescarte=null;
  local={...await armazenamento.trocar(local.revisao,raw),legado:null};
  if(!edicaoPendente)estadoLocal('Cópia cifrada neste aparelho. Não recebida pelo servidor.');
 }
 async function limparLocalConfirmado(armazenamento){
  const texto='Dados confirmados pelo servidor; cópia local removida.';
  try{
+  autorizacaoDescarte=null;
   local={...await armazenamento.trocar(local.revisao,null,{reconciliado:true}),legado:null};
   estadoLocal(texto);
   return texto;
@@ -93,12 +99,17 @@ $('salvarLocal').onclick=async()=>{
  finally{busy=false;$('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;}
 };
 $('descartarLocal').onclick=async()=>{
- if(busy||loading||autoSave||!localAddress||!local||(local.incerto&&!podeDescartarIncerto))return;
+ if(busy||loading||autoSave||!localAddress||!local||(local.incerto&&!descarteAutorizado(local)))return;
  if(!confirm('Excluir definitivamente a cópia deste aparelho, inclusive a versão anterior se houver?'))return;
  busy=true;
  try{
-  local={...await reservarLocal(localAddress,copia=>copia.descartar(local.revisao,local.legado,
-   {reconciliado:podeDescartarIncerto})),legado:null};
+  local={...await reservarLocal(localAddress,async copia=>{
+   const atual=await copia.ler();
+   if(atual.revisao!==local.revisao||atual.raw!==local.raw||atual.legado!==local.legado)throw Error('Cópia local alterada; reabra a ficha.');
+   if(atual.incerto&&!descarteAutorizado(atual))throw Error('Envio sem confirmação: reconcilie antes de excluir.');
+   return copia.descartar(atual.revisao,atual.legado,{reconciliado:descarteAutorizado(atual)});
+  }),legado:null};
+  autorizacaoDescarte=null;
   envioPendente=null;
   localBlocked=false;
   $('campos').disabled=$('enviar').hidden;
@@ -133,9 +144,12 @@ async function restaurarLocal(id,ficha){
    if(local.legado!==null)local=await armazenamento.migrar(raw=>abrirLocal(localKey,localAddress,raw));
    if(local.raw===null)return {recuperado:false,texto:'Cópia local disponível (não substitui o envio).'};
    const confirmado=ficha.planilha?.status==='enviada'&&ficha.integridade?.estado==='verificado';
-   podeDescartarIncerto=!offlineAtual&&confirmado;
    const p=await abrirLocal(localKey,localAddress,local.raw);
-   podeDescartarIncerto||=!offlineAtual&&(ficha.planilha?.versao||0)>p.versao;
+   const versaoRemota=ficha.planilha?.versao||0;
+   if(local.incerto&&!offlineAtual&&(confirmado||versaoRemota>p.versao)){
+    autorizacaoDescarte={endereco:localAddress,revisao:local.revisao,raw:local.raw,legado:local.legado,
+     requisicao:p.requisicao,versaoRemota};
+   }
    if(ficha.planilha?.status==='enviada'){
     const texto=await recuperarConfirmacao(id,ficha,p,armazenamento);
     localBlocked=local.raw!==null;
@@ -235,7 +249,10 @@ async function enviarFicha(id,path,data,armazenamento){
   data.prova=await assinarDesafio(par,preparado);
  }else if(preparado.modo!=='interno')throw Error('Modo de assinatura desconhecido');
  // Sobrevive à perda da aba depois de o POST poder ter chegado ao servidor.
- if(!local.incerto)local={...await armazenamento.trocar(local.revisao,local.raw,{incerto:true}),legado:null};
+ if(!local.incerto){
+  autorizacaoDescarte=null;
+  local={...await armazenamento.trocar(local.revisao,local.raw,{incerto:true}),legado:null};
+ }
  estadoLocal('Envio em confirmação. A cópia cifrada será preservada até o servidor confirmar.');
  return apiComPrazo(path+'/enviar','POST',data);
 }
