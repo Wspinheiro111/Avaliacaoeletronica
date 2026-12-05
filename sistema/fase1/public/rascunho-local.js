@@ -48,11 +48,11 @@ async function operar(address,mutacao){
  });
 }
 
-const conflito=()=>Object.assign(Error('Cópia local alterada em outra aba. Reabra a ficha.'),{code:'W9_RASCUNHO_CONFLITO'});
+export const conflitoLocal=()=>Object.assign(Error('Cópia local alterada em outra aba. Reabra a ficha.'),{code:'W9_RASCUNHO_CONFLITO'});
 
 function gravar(address,revisao,raw,{incerto=false,reconciliado=false}={}){
  return operar(address,atual=>{
-  if(atual.revisao!==revisao)throw conflito();
+  if(atual.revisao!==revisao)throw conflitoLocal();
   if(atual.incerto&&!reconciliado)throw Error('Envio anterior sem confirmação. Reabra a ficha e reconcilie o envio.');
   return {raw,incerto,revisao:hex(crypto.getRandomValues(new Uint8Array(16)))};
  });
@@ -68,7 +68,7 @@ async function migrar(address,validar){
   throw Error('Conflito com cópia do navegador anterior. Ambas foram preservadas.');
  }
  const registro=atual.raw===raw?atual:await gravar(address,atual.revisao,raw);
- if(localStorage.getItem(address)!==raw)throw conflito();
+ if(localStorage.getItem(address)!==raw)throw conflitoLocal();
  localStorage.removeItem(address);
  return {...registro,legado:null};
 }
@@ -81,11 +81,11 @@ export function reservarLocal(address,tarefa){
    async ler(){return {...await operar(address),legado:localStorage.getItem(address)};},
    migrar:validar=>migrar(address,validar),
    trocar(revisao,raw,opcoes){
-    if(address.startsWith('w9:draft:')&&localStorage.getItem(address)!==null)throw conflito();
+    if(address.startsWith('w9:draft:')&&localStorage.getItem(address)!==null)throw conflitoLocal();
     return gravar(address,revisao,raw,opcoes);
    },
    async descartar(revisao,legado,opcoes){
-    if(localStorage.getItem(address)!==legado)throw conflito();
+    if(localStorage.getItem(address)!==legado)throw conflitoLocal();
     const registro=await gravar(address,revisao,null,opcoes);
     if(legado!==null&&localStorage.getItem(address)===legado)localStorage.removeItem(address);
     return registro;
