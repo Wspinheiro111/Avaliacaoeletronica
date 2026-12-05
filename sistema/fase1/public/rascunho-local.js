@@ -45,6 +45,9 @@ async function operar(address,mutacao){
     if(mutacao&&resultado!==atual)store.put(resultado,address);
    }catch(error){falha=error;tx.abort();}
   };
+ }).catch(error=>{
+  if(error?.name==='QuotaExceededError')throw Object.assign(Error('Armazenamento do aparelho sem espaço disponível. Libere espaço e tente guardar novamente.'),{code:'W9_RASCUNHO_ESPACO'});
+  throw error;
  });
 }
 
