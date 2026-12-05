@@ -1,1 +1,1 @@
-{"type":"module","name":"avaliacao-eletronica","private":true,"scripts":{"test":"node --test"}}
+{"type":"module","name":"avaliacao-eletronica","private":true,"scripts":{"test":"node --test test/*.test.js"}}
