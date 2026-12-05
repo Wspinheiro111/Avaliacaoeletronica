@@ -48,3 +48,30 @@ execute a auditoria com a chave original e confira a contagem e os hashes antes 
 Conserve a chave separada do backup. Sessões devem ser reemitidas após a recuperação.
 O CI ensaia importação de SQLite, concorrência entre dois servidores, falha de COMMIT, 90 fichas
 assinadas e restauração em banco descartável.
+
+### Rascunhos no aparelho e recuperação
+
+A interface cifra rascunhos em AES-GCM e grava no IndexedDB com durabilidade estrita.
+O estado **Gravando alterações** identifica edições em trânsito. **Cópia cifrada neste aparelho**
+só aparece após a confirmação da transação local. O navegador ainda depende da durabilidade
+que o sistema operacional e o dispositivo fornecem. A confirmação definitiva continua a cargo
+do PostgreSQL local. O aplicativo não envia rascunhos automaticamente.
+Ao recuperar uma cópia antiga, a migração valida a cifra, grava no IndexedDB e só depois remove
+o legado correspondente. Uma revisão obsoleta não sobrescreve nem exclui a versão de outra aba.
+
+### Identidade do schema e indisponibilidade
+
+O runtime verifica o manifesto v8 para PostgreSQL 16 no início do processo.
+O manifesto inclui definições de tabelas, colunas, constraints, índices, gatilhos, funções,
+sequências e políticas, além dos privilégios efetivos do usuário. Gere uma nova referência
+com `node scripts/gerar-manifesto-postgres.mjs` em banco sintético descartável e revise
+as alterações junto à migração correspondente.
+O script de permissões se destina ao banco exclusivo do W9. Ele revoga do papel PUBLIC
+a criação de tabelas temporárias nesse banco e a execução direta de funções do schema.
+O servidor recusa credenciais administrativas.
+
+A espera pelo escritor libera o event loop e termina com HTTP 503 se o lock continuar ocupado.
+Somente a aquisição recusada antes da transação é repetida. Quedas de conexão, falhas de
+consulta e COMMIT não são repetidas automaticamente. O bridge síncrono ainda pode bloquear
+o processo durante consultas lentas, com limite de 1,5 s para lock SQL e 5 s para execução SQL.
+Consulte a auditoria da Rodada 2 para os limites observados no ensaio.

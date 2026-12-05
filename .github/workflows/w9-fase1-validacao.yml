@@ -55,6 +55,8 @@ jobs:
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
       - run: npm ci --no-audit --no-fund
       - run: node scripts/validar-postgres.mjs
+        env:
+          W9_PG_CARGA: '1'
       - run: createdb w9_test_competicao
       - run: node --test --test-name-pattern '^Competição' test/competicao-integrada.test.js
         env:
@@ -77,3 +79,4 @@ jobs:
       - run: node scripts/catalogo-sintetico.mjs "$RUNNER_TEMP/catalogo.json"
       - run: python scripts/e2e-local.py "$RUNNER_TEMP/catalogo.json"
       - run: python scripts/e2e-pacote.py "$RUNNER_TEMP/catalogo.json"
+      - run: python scripts/e2e-rascunhos.py "$RUNNER_TEMP/catalogo.json"

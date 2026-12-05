@@ -1,11 +1,9 @@
 // Teste destrutivo SOMENTE em banco descartável dedicado, jamais em produção.
 // Usa psql e credenciais PG* do ambiente. Também executa o ensaio do runtime PostgreSQL após importação.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {randomBytes} from 'node:crypto';
 import {openDb,seedDemo} from '../src/fase1-db.js';
 import {createApp} from '../src/server.js';
@@ -14,9 +12,10 @@ import {gerarPar,assinarDesafio} from '../public/assinatura-local.js';
 import {exportarPostgres} from '../src/exportar-postgres.js';
 import {validarRuntimePostgres} from './validar-runtime-postgres.mjs';
 import {catalogoSintetico} from './catalogo-sintetico.mjs';
-if(process.env.W9_PG_TEST_DISPOSABLE!=='1'||!/^w9_test_[a-z0-9_]+$/.test(process.env.PGDATABASE??'')||process.env.PGHOST!=='127.0.0.1'||process.env.PGSERVICE||process.env.PGSERVICEFILE)throw Error('Exige confirmação de banco descartável local w9_test_* sem serviço PG externo');
-const pg=(...args)=>execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-qAt',...args],{encoding:'utf8',maxBuffer:32*1024*1024,timeout:30000}).trim();
-assert.equal(pg('-c','SELECT current_database()'),process.env.PGDATABASE);
+import {bancoDescartavel,papelRuntime,pg} from './postgres-fixture.mjs';
+import {openPostgres} from '../src/postgres-db.js';
+
+bancoDescartavel();
 assert.equal(pg('-c',"SELECT count(*) FROM information_schema.schemata WHERE schema_name='w9_avaliacao'"),'0','Schema já existe; não será sobrescrito');
 const dir=mkdtempSync(join(tmpdir(),'w9-pg-ci-')),file=join(dir,'demo.sqlite'),out=join(dir,'snapshot.sql'),secret=randomBytes(32).toString('hex');
 let db,app;
@@ -49,22 +48,33 @@ try{
  rejects('INSERT INTO escala SELECT * FROM escala LIMIT 1','23505');
  assert.equal(pg('-c',"SELECT count(*) FROM w9_avaliacao.sessao"),'0');
  console.log(`PostgreSQL: ${Object.keys(info.tabelas).length} tabelas, ${info.triggers} gatilhos, snapshot integral, seis recusas verificadas`);
- const runtimeUser='w9_runtime_'+randomBytes(8).toString('hex');
- const runtimePassword=randomBytes(32).toString('hex');
+ const papel=papelRuntime();
  try{
-  execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-q'],{
-   input:`CREATE ROLE ${ident(runtimeUser)} LOGIN PASSWORD '${runtimePassword}';`,
-   stdio:['pipe','ignore','ignore'],timeout:30000
-  });
- }catch{throw Error('Criação do papel PostgreSQL de teste falhou');}
- try{
-  pg('-v','runtime_role='+runtimeUser,'-f',fileURLToPath(new URL('../sql/permissoes-runtime.sql',import.meta.url)));
-  const grants=pg('-c',`SELECT has_schema_privilege('${runtimeUser}','w9_avaliacao','CREATE'),
-                    has_table_privilege('${runtimeUser}','w9_avaliacao.registro_enviado','UPDATE'),
-                    has_table_privilege('${runtimeUser}','w9_avaliacao.auditoria','TRUNCATE')`);
-  assert.equal(grants,'f|f|f');
-  await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados,runtimeUser,runtimePassword});
- }finally{
-  pg('-c',`DROP OWNED BY ${ident(runtimeUser)}; DROP ROLE ${ident(runtimeUser)}`);
- }
+  papel.grants();
+  const dsn=papel.dsn().href;
+  const admin=new URL(dsn);
+  admin.username=process.env.PGUSER;
+  admin.password=process.env.PGPASSWORD;
+  assert.throws(()=>openPostgres(admin.href),error=>error.code==='W9_SCHEMA_ACESSO');
+  openPostgres(admin.href,{administrativo:true}).close();
+  const deriva=(mudanca,correcao,codigo)=>{
+   pg('-c',mudanca);
+   try{assert.throws(()=>openPostgres(dsn),error=>error.code===codigo);}
+   finally{pg('-c',correcao);}
+  };
+  deriva('ALTER TABLE w9_avaliacao.planilha ADD CONSTRAINT limite_teste CHECK (versao >= 0)',
+   'ALTER TABLE w9_avaliacao.planilha DROP CONSTRAINT limite_teste','W9_SCHEMA_RESTRICOES');
+  deriva('ALTER TABLE w9_avaliacao.planilha DISABLE TRIGGER bloquear_enviada',
+   'ALTER TABLE w9_avaliacao.planilha ENABLE TRIGGER bloquear_enviada','W9_SCHEMA_GATILHOS');
+  deriva('ALTER FUNCTION w9_avaliacao.fn_bloquear_enviada() COST 1',
+   'ALTER FUNCTION w9_avaliacao.fn_bloquear_enviada() COST 100','W9_SCHEMA_FUNCOES');
+  deriva(`GRANT UPDATE(payload) ON w9_avaliacao.registro_enviado TO "${papel.user}"`,
+   `REVOKE UPDATE(payload) ON w9_avaliacao.registro_enviado FROM "${papel.user}"`,'W9_SCHEMA_PRIVILEGIOS_COLUNAS');
+  deriva(`GRANT TRUNCATE ON w9_avaliacao.auditoria TO "${papel.user}"`,
+   `REVOKE TRUNCATE ON w9_avaliacao.auditoria FROM "${papel.user}"`,'W9_SCHEMA_PRIVILEGIOS');
+  deriva(`GRANT TEMPORARY ON DATABASE "${process.env.PGDATABASE}" TO "${papel.user}"`,
+   `REVOKE TEMPORARY ON DATABASE "${process.env.PGDATABASE}" FROM "${papel.user}"`,'W9_SCHEMA_ACESSO');
+  console.log('Manifesto PostgreSQL v8: seis divergências estruturais e de permissões recusadas');
+  await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados,dsn});
+ }finally{papel.close();}
 }finally{if(app?.listening)await new Promise(r=>app.close(r));db?.close();rmSync(dir,{recursive:true,force:true});}

@@ -38,7 +38,20 @@ with tempfile.TemporaryDirectory(prefix='w9-offline-e2e-') as td:
             page.locator('#lista button').first.click()
             expect(page.locator('#nota')).to_contain_text('Nota enviada')
             expect(page.locator('#estadoLocal')).to_contain_text('Dados confirmados pelo servidor')
-            assert page.evaluate("Object.keys(localStorage).every(x=>!x.startsWith('w9:draft:'))")
+            assert page.evaluate("""async ()=>{
+              const db=await new Promise(resolve=>{
+                const req=indexedDB.open('w9-rascunhos',1);
+                req.onsuccess=()=>resolve(req.result);
+              });
+              const keys=await new Promise(resolve=>{
+                const req=db.transaction('fichas').objectStore('fichas').getAllKeys();
+                req.onsuccess=()=>resolve(req.result);
+              });
+              db.close();
+              const {lerRegistro}=await import('/rascunho-local.js');
+              const drafts=keys.filter(key=>key.startsWith('w9:draft:'));
+              return drafts.length===1 && (await lerRegistro(drafts[0])).raw===null;
+            }""")
             browser.close()
             print('E2E cold start offline e recuperação de confirmação: OK')
     finally:

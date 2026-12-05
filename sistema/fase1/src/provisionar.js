@@ -75,5 +75,5 @@ export function provisionarEvento(db,b,catalog){
  });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- let db;try{ensure(process.argv.length===4,'Uso: node src/provisionar.js configuracao.json catalogo.json');const b=JSON.parse(readFileSync(process.argv[2],'utf8')),cat=JSON.parse(readFileSync(process.argv[3],'utf8'));db=openConfiguredDb();const r=provisionarEvento(db,b,cat);console.log(JSON.stringify(r,null,2));console.error('Credenciais exibidas uma vez; mantenha-as privadas. Evento exclusivamente demonstrativo.');}catch(e){console.error(e.message);process.exitCode=1;}finally{db?.close();}
+ let db;try{ensure(process.argv.length===4,'Uso: node src/provisionar.js configuracao.json catalogo.json');const b=JSON.parse(readFileSync(process.argv[2],'utf8')),cat=JSON.parse(readFileSync(process.argv[3],'utf8'));db=openConfiguredDb(process.env,{administrativo:true});const r=provisionarEvento(db,b,cat);console.log(JSON.stringify(r,null,2));console.error('Credenciais exibidas uma vez; mantenha-as privadas. Evento exclusivamente demonstrativo.');}catch(e){console.error(e.message);process.exitCode=1;}finally{db?.close();}
 }

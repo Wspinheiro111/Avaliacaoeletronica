@@ -2,6 +2,7 @@
 // errors returned to clients. The real driver runs on a dedicated worker.
 import {Worker} from 'node:worker_threads';
 const LIMIT=16*1024*1024;
+const indisponivel=msg=>Object.assign(Error(msg),{code:'W9_PG_INDISPONIVEL'});
 export function responder(buffer,result){
  const state=new Int32Array(buffer,0,2), bytes=new Uint8Array(buffer,8);
  let encoded=Buffer.from(JSON.stringify(result));
@@ -16,10 +17,10 @@ export function canalWorker(url,data,{timeout=15000}={}){
  const abortar=()=>{fechado=true;void worker.terminate();};
  const buffer=new SharedArrayBuffer(8+LIMIT),state=new Int32Array(buffer,0,2),bytes=new Uint8Array(buffer,8);
  const call=(op,params={})=>{
-  if(fechado)throw Error('Conexão PostgreSQL encerrada; reinicie o processo');
+  if(fechado)throw indisponivel('Conexão PostgreSQL encerrada; reinicie o processo');
   Atomics.store(state,0,0);Atomics.store(state,1,0);
-  try{worker.postMessage({op,...params,buffer});}catch{abortar();throw Error('Falha no canal PostgreSQL');}
-  if(Atomics.wait(state,0,0,timeout)==='timed-out'){abortar();throw Error('Tempo limite PostgreSQL; conexão encerrada, confirme o estado antes de repetir');}
+  try{worker.postMessage({op,...params,buffer});}catch{abortar();throw indisponivel('Falha no canal PostgreSQL');}
+  if(Atomics.wait(state,0,0,timeout)==='timed-out'){abortar();throw indisponivel('Tempo limite PostgreSQL; conexão encerrada, confirme o estado antes de repetir');}
   let result;try{const n=Atomics.load(state,1);if(n<=0||n>bytes.length)throw Error();result=JSON.parse(Buffer.from(bytes.subarray(0,n)).toString('utf8'));if(typeof result?.ok!=='boolean')throw Error();}catch{abortar();throw Error('Resposta PostgreSQL inválida');}finally{const n=Atomics.load(state,1);if(n>0&&n<=bytes.length)bytes.fill(0,0,n);}
   if(!result.ok){if(result.fatal)abortar();throw Object.assign(Error('Operação PostgreSQL recusada ('+(String(result.code??'ERRO').match(/^[A-Z0-9_]{1,40}$/)?.[0]??'ERRO')+')'),{code:result.code});}
   return result.value;
