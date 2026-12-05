@@ -165,25 +165,30 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         login(reopen)
         ficha(reopen, 1, recuperar=True)
         expect(reopen.locator('#parecer')).to_have_value('rascunho legado')
-        # Limite real de quota do Chromium via CDP; não simular sucesso/erro da aplicação.
-        from urllib.parse import urlsplit
-        origem = urlsplit(url)
-        origin = origem.scheme + '://' + origem.netloc
+        # CDP overrideQuotaForOrigin informa quota mas não garante falha de put
+        # em IndexedDB (observado no CI 47580934473). Injeta a exceção da API
+        # somente no limite de armazenamento; o código W9 e a transação são reais.
         saved = snapshot(reopen)
-        session = context.new_cdp_session(reopen)
-        session.send('Storage.overrideQuotaForOrigin', {'origin': origin, 'quotaSize': 1})
+        reopen.evaluate("""()=>{
+          const proto=IDBObjectStore.prototype;
+          const original=proto.put;
+          Object.defineProperty(window,'w9RestorePut',{configurable:true,value:()=>{proto.put=original;delete window.w9RestorePut;}});
+          proto.put=function(...args){
+            if(this.name==='fichas' && this.transaction.mode==='readwrite'){
+              throw new DOMException('Quota de teste esgotada','QuotaExceededError');
+            }
+            return Reflect.apply(original,this,args);
+          };
+        }""")
+        texto_quota = secrets.token_hex(1500)
         try:
-            quota = session.send('Storage.getUsageAndQuota', {'origin': origin})
-            assert quota['quota'] <= 1 and quota['usage'] > 0, quota
-            texto_quota = secrets.token_hex(1500)
             reopen.locator('#parecer').fill(texto_quota)
             expect(reopen.locator('#estadoLocal')).to_contain_text('Alterações recentes não gravadas')
             expect(reopen.locator('#estadoLocal')).to_have_attribute('data-codigo', 'W9_RASCUNHO_ESPACO')
             assert snapshot(reopen) == saved, 'A falha de quota alterou a revisão persistida'
             expect(reopen.locator('#parecer')).to_have_value(texto_quota)
         finally:
-            session.send('Storage.overrideQuotaForOrigin', {'origin': origin})
-            session.detach()
+            reopen.evaluate("window.w9RestorePut()")
         reopen.locator('#salvarLocal').click()
         expect(reopen.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
         assert snapshot(reopen) != saved
@@ -191,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         login(ultima)
         ficha(ultima, 1, recuperar=True)
         expect(ultima.locator('#parecer')).to_have_value(texto_quota)
-        print('Chromium: autosave cifrado após SIGKILL, conflito entre abas, migração e quota real com preservação e recuperação')
+        print('Chromium: autosave cifrado após SIGKILL, conflito entre abas, migração e falha de quota injetada na API IndexedDB; revisão preservada e recuperada')
     finally:
         if proc and proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)
