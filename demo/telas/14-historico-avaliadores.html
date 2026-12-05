@@ -1,0 +1,79 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;background:#e9e4da;color:#1f2a24;width:1440px;height:1000px;padding:24px}
+.tab{background:#f8f5ef;border-radius:28px;height:100%;box-shadow:0 0 0 10px #2b2b2b,0 20px 40px rgba(0,0,0,.3);overflow:hidden;display:flex;flex-direction:column}
+header{background:#1f4d3a;color:#fff;padding:14px 24px;display:flex;align-items:center;gap:20px}
+.logo{width:42px;height:42px;border-radius:10px;background:#c8a24a;display:flex;align-items:center;justify-content:center;font-weight:800;color:#1f4d3a}
+header h1{font-size:19px;font-weight:700}
+header .sub{font-size:13px;opacity:.85;margin-top:2px}
+.grow{flex:1}
+.pill{background:rgba(255,255,255,.14);padding:7px 12px;border-radius:999px;font-size:13px}
+.ok{color:#9be3b5}
+.grupo{display:flex;align-items:center;gap:16px;padding:12px 24px;background:#fff;border-bottom:1px solid #e3ddd0}
+.ord{background:#1f4d3a;color:#fff;font-weight:800;border-radius:8px;padding:6px 10px;font-size:15px}
+.gname{font-weight:700;font-size:17px}.gmeta{font-size:13px;color:#6b6b60}
+.dancas{display:flex;gap:8px;margin-left:auto}
+.d{border:1.5px solid #d6cfbf;border-radius:10px;padding:7px 14px;font-size:13px;background:#fff}
+.d b{display:block;font-size:14px}
+.d.on{border-color:#1f4d3a;background:#e6efe9}
+.d .s{color:#6b6b60}
+main{flex:1;display:flex;gap:18px;padding:18px 24px;min-height:0}
+.lista{flex:1;display:flex;flex-direction:column;gap:9px;overflow:hidden}
+.lh{display:flex;justify-content:space-between;align-items:baseline}
+.lh h2{font-size:16px}.lh span{font-size:12px;color:#6b6b60}
+.item{background:#fff;border:1px solid #e3ddd0;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px}
+.item.err{border-color:#c0582f;background:#fff7f2}
+.q{flex:1;font-size:14px;line-height:1.3}
+.q small{display:block;color:#7a7568;font-size:12px;margin-top:3px}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.c{font-size:11.5px;border:1px solid #d6cfbf;border-radius:6px;padding:2px 7px;background:#faf8f3}
+.c.sel{background:#1f4d3a;color:#fff;border-color:#1f4d3a}
+.z{width:46px;height:40px;border-radius:10px;border:2px solid #2e8a57;color:#2e8a57;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:16px}
+.z.on{background:#2e8a57;color:#fff}
+.z.off{border-color:#d6cfbf;color:#c9c2b2}
+.val{min-width:150px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.seg{display:flex;border:1px solid #d6cfbf;border-radius:8px;overflow:hidden;font-size:11.5px}
+.seg span{padding:4px 7px;border-right:1px solid #d6cfbf}.seg span:last-child{border:0}
+.seg .a{background:#c0582f;color:#fff}
+.desc{font-weight:800;color:#c0582f;font-size:16px}
+.lado{width:360px;display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border:1px solid #e3ddd0;border-radius:14px;padding:14px 16px}
+.nota{text-align:center}
+.nota .l{font-size:12px;color:#6b6b60;text-transform:uppercase;letter-spacing:.06em}
+.nota .n{font-size:54px;font-weight:800;color:#1f4d3a;line-height:1.05}
+.nota .f{font-size:13px;color:#6b6b60}
+.bar{height:8px;background:#eee8dc;border-radius:9px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;width:95%;background:#2e8a57}
+.card h3{font-size:13px;margin-bottom:8px;color:#3b4a40}
+.row{display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px dashed #ece6d8}
+.row:last-child{border:0}.row b{color:#c0582f}
+textarea{width:100%;height:96px;border:1px solid #d6cfbf;border-radius:10px;padding:8px;font:13px inherit;background:#faf8f3;resize:none;font-family:inherit}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.tags span{font-size:11px;background:#efe9dc;border-radius:999px;padding:3px 8px}
+.btn{background:#1f4d3a;color:#fff;border-radius:12px;padding:14px;text-align:center;font-weight:700;font-size:16px}
+.hint{font-size:11.5px;color:#6b6b60;text-align:center}
+
+.num{width:64px;height:40px;border:1.5px solid #d6cfbf;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;background:#faf8f3}
+.num.f{border-color:#1f4d3a;background:#e6efe9;color:#1f4d3a}
+.slider{width:220px;height:8px;background:#eee8dc;border-radius:9px;position:relative}
+.slider i{position:absolute;left:0;top:0;height:100%;background:#2e8a57;border-radius:9px}
+.slider b{position:absolute;top:-6px;width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid #2e8a57}
+.grp{font-size:12px;font-weight:700;color:#1f4d3a;text-transform:uppercase;letter-spacing:.05em;margin-top:4px}
+.plus{color:#2e8a57;font-weight:800}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{background:#1f4d3a;color:#fff;padding:7px 5px;font-weight:600;font-size:11.5px}
+.tbl th.s{background:#2b6650}
+.tbl td{padding:7px 5px;text-align:center;border-bottom:1px solid #ece6d8}
+.tbl td.l{text-align:left}
+.tbl tr:nth-child(even) td{background:#fbf9f4}
+.x{color:#b5ab98;text-decoration:line-through}
+.fin{font-weight:800;color:#1f4d3a;font-size:14px}
+.badge{font-size:11px;border-radius:6px;padding:2px 6px;background:#e6efe9;color:#1f4d3a;font-weight:700}
+.warn{background:#fff3d6;color:#8a5a00}
+body{height:auto;min-height:1000px}.tab{height:auto;min-height:952px}.lista{overflow:visible}.obs{margin-top:6px;border:1px dashed #cbbf9f;background:#fffdf7;border-radius:8px;padding:5px 9px;font-size:12.5px;color:#4a4436}.obs.vazio{color:#a39c8a}.obs b{color:#1f4d3a;font-weight:700}</style><style>.st{display:inline-block;min-width:22px;padding:3px 8px;border-radius:7px;font-size:11.5px;font-weight:700;text-align:center}
+.st.ok{background:#dcefe2;color:#1f6b3f}.st.rev{background:#fbe8c8;color:#8a5a00}.st.av{background:#e3ecf7;color:#2a5687}.st.ag{background:#eeeae1;color:#8a8577}.st.al{background:#f8dcd0;color:#a8401c}
+.kpis{display:flex;gap:12px}.kpi{flex:1;background:#fff;border:1px solid #e6dfcf;border-radius:14px;padding:12px 14px}.kpi .v{font-size:26px;font-weight:800;color:#1f4d3a}.kpi .l{font-size:12px;color:#6b6556}
+.tbl td.al{background:#fdf0e9}.lock{font-size:12px;color:#6b6556;background:#eeeae1;border-radius:8px;padding:6px 10px;display:inline-block}
+.mini{font-size:12px;color:#6b6556}.act{display:flex;gap:8px;margin-top:10px}.act span{flex:1;text-align:center;padding:10px;border-radius:10px;font-weight:700;font-size:13px;border:1.5px solid #1f4d3a;color:#1f4d3a}.act span.p{background:#1f4d3a;color:#fff}
+.up{color:#2e8a57;font-size:11px;font-weight:700}.dn{color:#c0582f;font-size:11px;font-weight:700}</style></head><body><div class="tab">
+<header><div class="logo">ME</div><div><h1>Histórico dos avaliadores</h1><div class="sub">Coordenação técnica · desempenho por quesito ao longo dos eventos</div></div><div class="grow"></div><span class="pill">📈 2025–2026</span><span class="pill ok">● Sincronizado</span><span class="pill">Coordenador geral</span></header>
+<main><section class="lista"><div class="lh"><h2>Histórico dos avaliadores · Interpretação</h2><span>Rodeios e ENART 2025–2026 · base para escolher a comissão</span></div><div class="card" style="padding:0;overflow:hidden"><table class="tbl"><tr><th>Avaliador</th><th>RT</th><th>Eventos</th><th>Grupos avaliados</th><th>Desvio médio</th><th>Consistência</th><th>Descritivos</th><th>Recursos aceitos</th></tr><tr><td><b>Ana P.</b></td><td>2ª</td><td>14</td><td>212</td><td>0,021</td><td><div class="bar" style="width:140px;margin:0 auto"><i style="width:94%;background:#2e8a57"></i></div></td><td>98%</td><td>0</td></tr><tr><td><b>João S.</b></td><td>5ª</td><td>11</td><td>168</td><td>0,028</td><td><div class="bar" style="width:140px;margin:0 auto"><i style="width:90%;background:#2e8a57"></i></div></td><td>96%</td><td>1</td></tr><tr><td><b>Maria R.</b></td><td>9ª</td><td>9</td><td>131</td><td>0,030</td><td><div class="bar" style="width:140px;margin:0 auto"><i style="width:88%;background:#2e8a57"></i></div></td><td>100%</td><td>0</td></tr><tr><td><b>Paula M.</b></td><td>15ª</td><td>7</td><td>96</td><td>0,034</td><td><div class="bar" style="width:140px;margin:0 auto"><i style="width:84%;background:#2e8a57"></i></div></td><td>91%</td><td>0</td></tr><tr><td><b>Carlos T.</b></td><td>7ª</td><td>6</td><td>80</td><td>0,092</td><td><div class="bar" style="width:140px;margin:0 auto"><i style="width:52%;background:#c0582f"></i></div></td><td>41%</td><td>3</td></tr><tr><td><b>Joana E.</b></td><td>12ª</td><td>10</td><td>150</td><td>0,026</td><td><div class="bar" style="width:140px;margin:0 auto"><i style="width:91%;background:#2e8a57"></i></div></td><td>97%</td><td>0</td></tr></table></div><div class="mini">Desvio médio = distância média da nota do avaliador em relação à média dos colegas no mesmo grupo e dança. Consistência junta desvio, descritivos e recursos.</div></section><aside class="lado"><div class="card"><h3>Carlos T. · detalhe</h3><div class="row"><span>Tende a</span><b style="color:#c0582f">notas baixas e uniformes</b></div><div class="row"><span>Último evento</span><b>Rodeio de Vacaria</b></div><div class="row"><span>Devoluções do revisor</span><b>4</b></div><div class="obs"><b>Sugestão:</b> reciclagem com o painel 2026 antes da próxima escala.</div></div><div class="card"><h3>Usar na escala</h3><div class="row"><span>Mínimo de consistência</span><b>80%</b></div><div class="row"><span>Mínimo de descritivos</span><b>90%</b></div><div class="row"><span>Avaliadores aptos</span><b>5 de 6</b></div></div><div class="btn">Exportar relatório da comissão →</div></aside></main></div><a href="../index.html" style="position:fixed;top:10px;right:10px;z-index:9999;background:#c8a24a;color:#1f2a24;font:700 14px Arial,sans-serif;padding:8px 14px;border-radius:999px;text-decoration:none;box-shadow:0 2px 6px rgba(0,0,0,.3)">← Todas as telas</a></body></html>

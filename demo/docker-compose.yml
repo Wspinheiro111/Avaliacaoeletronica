@@ -1,0 +1,26 @@
+# Demonstração em https://avaliacao.w9sistemas.com.br (VPS Hostinger, Traefik).
+# Ao iniciar, o container baixa a pasta demo/ deste repositório e serve com nginx.
+# Para atualizar o site: push na branch abaixo e reiniciar o projeto avaliacao-demo.
+services:
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80"
+    environment:
+      REPO_TARBALL: https://codeload.github.com/wspinheiro111/avaliacaoeletronica/tar.gz/refs/heads/claude/project-thread-yheawe
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        set -e;
+        mkdir -p /tmp/src;
+        wget -qO- "$${REPO_TARBALL}" | tar -xz -C /tmp/src;
+        cp -r /tmp/src/*/demo/. /usr/share/nginx/html/;
+        exec nginx -g 'daemon off;'
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.avaliacao-demo.rule=Host(`avaliacao.w9sistemas.com.br`)
+      - traefik.http.routers.avaliacao-demo.entrypoints=websecure
+      - traefik.http.routers.avaliacao-demo.tls.certresolver=letsencrypt
+      - traefik.http.services.avaliacao-demo.loadbalancer.server.port=80

@@ -1,0 +1,79 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;background:#e9e4da;color:#1f2a24;width:1440px;height:1000px;padding:24px}
+.tab{background:#f8f5ef;border-radius:28px;height:100%;box-shadow:0 0 0 10px #2b2b2b,0 20px 40px rgba(0,0,0,.3);overflow:hidden;display:flex;flex-direction:column}
+header{background:#1f4d3a;color:#fff;padding:14px 24px;display:flex;align-items:center;gap:20px}
+.logo{width:42px;height:42px;border-radius:10px;background:#c8a24a;display:flex;align-items:center;justify-content:center;font-weight:800;color:#1f4d3a}
+header h1{font-size:19px;font-weight:700}
+header .sub{font-size:13px;opacity:.85;margin-top:2px}
+.grow{flex:1}
+.pill{background:rgba(255,255,255,.14);padding:7px 12px;border-radius:999px;font-size:13px}
+.ok{color:#9be3b5}
+.grupo{display:flex;align-items:center;gap:16px;padding:12px 24px;background:#fff;border-bottom:1px solid #e3ddd0}
+.ord{background:#1f4d3a;color:#fff;font-weight:800;border-radius:8px;padding:6px 10px;font-size:15px}
+.gname{font-weight:700;font-size:17px}.gmeta{font-size:13px;color:#6b6b60}
+.dancas{display:flex;gap:8px;margin-left:auto}
+.d{border:1.5px solid #d6cfbf;border-radius:10px;padding:7px 14px;font-size:13px;background:#fff}
+.d b{display:block;font-size:14px}
+.d.on{border-color:#1f4d3a;background:#e6efe9}
+.d .s{color:#6b6b60}
+main{flex:1;display:flex;gap:18px;padding:18px 24px;min-height:0}
+.lista{flex:1;display:flex;flex-direction:column;gap:9px;overflow:hidden}
+.lh{display:flex;justify-content:space-between;align-items:baseline}
+.lh h2{font-size:16px}.lh span{font-size:12px;color:#6b6b60}
+.item{background:#fff;border:1px solid #e3ddd0;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px}
+.item.err{border-color:#c0582f;background:#fff7f2}
+.q{flex:1;font-size:14px;line-height:1.3}
+.q small{display:block;color:#7a7568;font-size:12px;margin-top:3px}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.c{font-size:11.5px;border:1px solid #d6cfbf;border-radius:6px;padding:2px 7px;background:#faf8f3}
+.c.sel{background:#1f4d3a;color:#fff;border-color:#1f4d3a}
+.z{width:46px;height:40px;border-radius:10px;border:2px solid #2e8a57;color:#2e8a57;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:16px}
+.z.on{background:#2e8a57;color:#fff}
+.z.off{border-color:#d6cfbf;color:#c9c2b2}
+.val{min-width:150px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.seg{display:flex;border:1px solid #d6cfbf;border-radius:8px;overflow:hidden;font-size:11.5px}
+.seg span{padding:4px 7px;border-right:1px solid #d6cfbf}.seg span:last-child{border:0}
+.seg .a{background:#c0582f;color:#fff}
+.desc{font-weight:800;color:#c0582f;font-size:16px}
+.lado{width:360px;display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border:1px solid #e3ddd0;border-radius:14px;padding:14px 16px}
+.nota{text-align:center}
+.nota .l{font-size:12px;color:#6b6b60;text-transform:uppercase;letter-spacing:.06em}
+.nota .n{font-size:54px;font-weight:800;color:#1f4d3a;line-height:1.05}
+.nota .f{font-size:13px;color:#6b6b60}
+.bar{height:8px;background:#eee8dc;border-radius:9px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;width:95%;background:#2e8a57}
+.card h3{font-size:13px;margin-bottom:8px;color:#3b4a40}
+.row{display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px dashed #ece6d8}
+.row:last-child{border:0}.row b{color:#c0582f}
+textarea{width:100%;height:96px;border:1px solid #d6cfbf;border-radius:10px;padding:8px;font:13px inherit;background:#faf8f3;resize:none;font-family:inherit}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.tags span{font-size:11px;background:#efe9dc;border-radius:999px;padding:3px 8px}
+.btn{background:#1f4d3a;color:#fff;border-radius:12px;padding:14px;text-align:center;font-weight:700;font-size:16px}
+.hint{font-size:11.5px;color:#6b6b60;text-align:center}
+
+.num{width:64px;height:40px;border:1.5px solid #d6cfbf;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;background:#faf8f3}
+.num.f{border-color:#1f4d3a;background:#e6efe9;color:#1f4d3a}
+.slider{width:220px;height:8px;background:#eee8dc;border-radius:9px;position:relative}
+.slider i{position:absolute;left:0;top:0;height:100%;background:#2e8a57;border-radius:9px}
+.slider b{position:absolute;top:-6px;width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid #2e8a57}
+.grp{font-size:12px;font-weight:700;color:#1f4d3a;text-transform:uppercase;letter-spacing:.05em;margin-top:4px}
+.plus{color:#2e8a57;font-weight:800}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{background:#1f4d3a;color:#fff;padding:7px 5px;font-weight:600;font-size:11.5px}
+.tbl th.s{background:#2b6650}
+.tbl td{padding:7px 5px;text-align:center;border-bottom:1px solid #ece6d8}
+.tbl td.l{text-align:left}
+.tbl tr:nth-child(even) td{background:#fbf9f4}
+.x{color:#b5ab98;text-decoration:line-through}
+.fin{font-weight:800;color:#1f4d3a;font-size:14px}
+.badge{font-size:11px;border-radius:6px;padding:2px 6px;background:#e6efe9;color:#1f4d3a;font-weight:700}
+.warn{background:#fff3d6;color:#8a5a00}
+body{height:auto;min-height:1000px}.tab{height:auto;min-height:952px}.lista{overflow:visible}.obs{margin-top:6px;border:1px dashed #cbbf9f;background:#fffdf7;border-radius:8px;padding:5px 9px;font-size:12.5px;color:#4a4436}.obs.vazio{color:#a39c8a}.obs b{color:#1f4d3a;font-weight:700}</style><style>.st{display:inline-block;min-width:22px;padding:3px 8px;border-radius:7px;font-size:11.5px;font-weight:700;text-align:center}
+.st.ok{background:#dcefe2;color:#1f6b3f}.st.rev{background:#fbe8c8;color:#8a5a00}.st.av{background:#e3ecf7;color:#2a5687}.st.ag{background:#eeeae1;color:#8a8577}.st.al{background:#f8dcd0;color:#a8401c}
+.kpis{display:flex;gap:12px}.kpi{flex:1;background:#fff;border:1px solid #e6dfcf;border-radius:14px;padding:12px 14px}.kpi .v{font-size:26px;font-weight:800;color:#1f4d3a}.kpi .l{font-size:12px;color:#6b6556}
+.tbl td.al{background:#fdf0e9}.lock{font-size:12px;color:#6b6556;background:#eeeae1;border-radius:8px;padding:6px 10px;display:inline-block}
+.mini{font-size:12px;color:#6b6556}.act{display:flex;gap:8px;margin-top:10px}.act span{flex:1;text-align:center;padding:10px;border-radius:10px;font-weight:700;font-size:13px;border:1.5px solid #1f4d3a;color:#1f4d3a}.act span.p{background:#1f4d3a;color:#fff}
+.up{color:#2e8a57;font-size:11px;font-weight:700}.dn{color:#c0582f;font-size:11px;font-weight:700}</style><style>.phone{width:300px;margin:0 auto;background:#fff;border:8px solid #2b2b2b;border-radius:34px;padding:14px 12px;box-shadow:0 10px 24px rgba(0,0,0,.2)}.msg{background:#dcf8c6;border-radius:12px 12px 12px 2px;padding:9px 11px;font-size:12.5px;line-height:1.35;margin-bottom:9px;color:#1f2a24}.msg.n{background:#fff;border:1px solid #e6dfcf}.msg small{display:block;color:#6b6556;font-size:10.5px;margin-top:3px}.ph{font-size:11px;color:#6b6556;text-align:center;margin-bottom:8px}.vid{background:#10261c;border-radius:12px;height:210px;color:#c8d8cf;display:flex;align-items:center;justify-content:center;font-size:44px;position:relative}.vid .tl{position:absolute;left:12px;right:12px;bottom:12px;height:8px;background:#2e4a3b;border-radius:9px}.vid .tl i{display:block;height:100%;width:34%;background:#c8a24a;border-radius:9px}.vid .mk{position:absolute;bottom:8px;width:4px;height:16px;background:#c0582f;border-radius:2px}.cal{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.cal .c{background:#fff;border:1px solid #e6dfcf;border-radius:12px;padding:10px 12px}.cal .c b{display:block;font-size:13px;color:#1f4d3a}.cal .c span{font-size:11.5px;color:#6b6556}.cal .c.on{border:2px solid #1f4d3a;background:#eef6f0}.scan{border:3px dashed #1f4d3a;border-radius:16px;height:150px;display:flex;align-items:center;justify-content:center;color:#1f4d3a;font-weight:700;background:#eef6f0}</style></head><body><div class="tab">
+<header><div class="logo">ME</div><div><h1>Calendário e classificação do circuito</h1><div class="sub">Rodeios classificatórios, Inter-Regionais, Final e Finalíssima</div></div><div class="grow"></div><span class="pill">🏆 2026</span><span class="pill ok">● Sincronizado</span><span class="pill">Coordenação técnica</span></header>
+<main><section class="lista"><div class="lh"><h2>Circuito 2026 · Danças Tradicionais Adulta Força A</h2><span>Pontos e classificação entre as fases (regras configuráveis)</span></div><div class="cal"><div class="c"><b>Rodeio de Vacaria</b><span>14–16/03<br>encerrado · 24 grupos</span></div><div class="c"><b>Rodeio de Osório</b><span>11–13/04<br>encerrado · 31 grupos</span></div><div class="c"><b>Rodeio de Santana</b><span>16–18/05<br>encerrado · 28 grupos</span></div><div class="c on"><b>Rodeio de Exemplo</b><span>12–14/06<br>em andamento</span></div><div class="c"><b>Inter-Regional Serra</b><span>jul<br>classificatória</span></div><div class="c"><b>Inter-Regional Litoral</b><span>jul<br>classificatória</span></div><div class="c"><b>Final do ENART</b><span>nov<br>5 blocos de 8 grupos</span></div><div class="c"><b>Finalíssima</b><span>nov<br>20 grupos</span></div></div><div class="card" style="padding:0;overflow:hidden"><table class="tbl"><tr><th>Clas.</th><th>Entidade</th><th>RT</th><th>Vacaria</th><th>Osório</th><th>Santana</th><th>Pontos</th><th>Situação</th></tr><tr><td>1º</td><td>CTG Ronda Charrua</td><td>12ª</td><td>100</td><td>90</td><td>100</td><td><b>290</b></td><td><span class="st ok">classificado</span></td></tr><tr><td>2º</td><td>CTG Rancho da Saudade</td><td>7ª</td><td>90</td><td>100</td><td>80</td><td><b>270</b></td><td><span class="st ok">classificado</span></td></tr><tr><td>3º</td><td>CTG Exemplo da Tradição</td><td>7ª</td><td>80</td><td>80</td><td>90</td><td><b>250</b></td><td><span class="st ok">classificado</span></td></tr><tr><td>4º</td><td>CTG Os Lanceiros</td><td>5ª</td><td>70</td><td>60</td><td>70</td><td><b>200</b></td><td><span class="st rev">na disputa</span></td></tr><tr><td>5º</td><td>CTG Patrulha</td><td>9ª</td><td>60</td><td>—</td><td>60</td><td><b>120</b></td><td><span class="st ag">fora da faixa</span></td></tr></table></div></section><aside class="lado"><div class="card"><h3>Como classifica</h3><div class="row"><span>Vagas nas Inter-Regionais</span><b>por RT</b></div><div class="row"><span>Pontuação por colocação</span><b>100 · 90 · 80 · 70…</b></div><div class="row"><span>Desempate</span><b>melhor colocação, depois nota</b></div><div class="mini">Valores de exemplo. A regra real vem do regulamento do circuito.</div></div><div class="card"><h3>Aproveita do sistema</h3><div class="row"><span>Histórico da entidade</span><span class="st ok">automático</span></div><div class="row"><span>Ficha com a evolução do grupo</span><span class="st ok">por QR</span></div><div class="row"><span>Elegibilidade na inscrição</span><span class="st ok">confere classificação</span></div></div></aside></main></div><a href="../index.html" style="position:fixed;top:10px;right:10px;z-index:9999;background:#c8a24a;color:#1f2a24;font:700 14px Arial,sans-serif;padding:8px 14px;border-radius:999px;text-decoration:none;box-shadow:0 2px 6px rgba(0,0,0,.3)">← Todas as telas</a></body></html>

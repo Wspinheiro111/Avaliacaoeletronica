@@ -1,0 +1,79 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;background:#e9e4da;color:#1f2a24;width:1440px;height:1000px;padding:24px}
+.tab{background:#f8f5ef;border-radius:28px;height:100%;box-shadow:0 0 0 10px #2b2b2b,0 20px 40px rgba(0,0,0,.3);overflow:hidden;display:flex;flex-direction:column}
+header{background:#1f4d3a;color:#fff;padding:14px 24px;display:flex;align-items:center;gap:20px}
+.logo{width:42px;height:42px;border-radius:10px;background:#c8a24a;display:flex;align-items:center;justify-content:center;font-weight:800;color:#1f4d3a}
+header h1{font-size:19px;font-weight:700}
+header .sub{font-size:13px;opacity:.85;margin-top:2px}
+.grow{flex:1}
+.pill{background:rgba(255,255,255,.14);padding:7px 12px;border-radius:999px;font-size:13px}
+.ok{color:#9be3b5}
+.grupo{display:flex;align-items:center;gap:16px;padding:12px 24px;background:#fff;border-bottom:1px solid #e3ddd0}
+.ord{background:#1f4d3a;color:#fff;font-weight:800;border-radius:8px;padding:6px 10px;font-size:15px}
+.gname{font-weight:700;font-size:17px}.gmeta{font-size:13px;color:#6b6b60}
+.dancas{display:flex;gap:8px;margin-left:auto}
+.d{border:1.5px solid #d6cfbf;border-radius:10px;padding:7px 14px;font-size:13px;background:#fff}
+.d b{display:block;font-size:14px}
+.d.on{border-color:#1f4d3a;background:#e6efe9}
+.d .s{color:#6b6b60}
+main{flex:1;display:flex;gap:18px;padding:18px 24px;min-height:0}
+.lista{flex:1;display:flex;flex-direction:column;gap:9px;overflow:hidden}
+.lh{display:flex;justify-content:space-between;align-items:baseline}
+.lh h2{font-size:16px}.lh span{font-size:12px;color:#6b6b60}
+.item{background:#fff;border:1px solid #e3ddd0;border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px}
+.item.err{border-color:#c0582f;background:#fff7f2}
+.q{flex:1;font-size:14px;line-height:1.3}
+.q small{display:block;color:#7a7568;font-size:12px;margin-top:3px}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.c{font-size:11.5px;border:1px solid #d6cfbf;border-radius:6px;padding:2px 7px;background:#faf8f3}
+.c.sel{background:#1f4d3a;color:#fff;border-color:#1f4d3a}
+.z{width:46px;height:40px;border-radius:10px;border:2px solid #2e8a57;color:#2e8a57;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:16px}
+.z.on{background:#2e8a57;color:#fff}
+.z.off{border-color:#d6cfbf;color:#c9c2b2}
+.val{min-width:150px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.seg{display:flex;border:1px solid #d6cfbf;border-radius:8px;overflow:hidden;font-size:11.5px}
+.seg span{padding:4px 7px;border-right:1px solid #d6cfbf}.seg span:last-child{border:0}
+.seg .a{background:#c0582f;color:#fff}
+.desc{font-weight:800;color:#c0582f;font-size:16px}
+.lado{width:360px;display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border:1px solid #e3ddd0;border-radius:14px;padding:14px 16px}
+.nota{text-align:center}
+.nota .l{font-size:12px;color:#6b6b60;text-transform:uppercase;letter-spacing:.06em}
+.nota .n{font-size:54px;font-weight:800;color:#1f4d3a;line-height:1.05}
+.nota .f{font-size:13px;color:#6b6b60}
+.bar{height:8px;background:#eee8dc;border-radius:9px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;width:95%;background:#2e8a57}
+.card h3{font-size:13px;margin-bottom:8px;color:#3b4a40}
+.row{display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px dashed #ece6d8}
+.row:last-child{border:0}.row b{color:#c0582f}
+textarea{width:100%;height:96px;border:1px solid #d6cfbf;border-radius:10px;padding:8px;font:13px inherit;background:#faf8f3;resize:none;font-family:inherit}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.tags span{font-size:11px;background:#efe9dc;border-radius:999px;padding:3px 8px}
+.btn{background:#1f4d3a;color:#fff;border-radius:12px;padding:14px;text-align:center;font-weight:700;font-size:16px}
+.hint{font-size:11.5px;color:#6b6b60;text-align:center}
+
+.num{width:64px;height:40px;border:1.5px solid #d6cfbf;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;background:#faf8f3}
+.num.f{border-color:#1f4d3a;background:#e6efe9;color:#1f4d3a}
+.slider{width:220px;height:8px;background:#eee8dc;border-radius:9px;position:relative}
+.slider i{position:absolute;left:0;top:0;height:100%;background:#2e8a57;border-radius:9px}
+.slider b{position:absolute;top:-6px;width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid #2e8a57}
+.grp{font-size:12px;font-weight:700;color:#1f4d3a;text-transform:uppercase;letter-spacing:.05em;margin-top:4px}
+.plus{color:#2e8a57;font-weight:800}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{background:#1f4d3a;color:#fff;padding:7px 5px;font-weight:600;font-size:11.5px}
+.tbl th.s{background:#2b6650}
+.tbl td{padding:7px 5px;text-align:center;border-bottom:1px solid #ece6d8}
+.tbl td.l{text-align:left}
+.tbl tr:nth-child(even) td{background:#fbf9f4}
+.x{color:#b5ab98;text-decoration:line-through}
+.fin{font-weight:800;color:#1f4d3a;font-size:14px}
+.badge{font-size:11px;border-radius:6px;padding:2px 6px;background:#e6efe9;color:#1f4d3a;font-weight:700}
+.warn{background:#fff3d6;color:#8a5a00}
+body{height:auto;min-height:1000px}.tab{height:auto;min-height:952px}.lista{overflow:visible}.obs{margin-top:6px;border:1px dashed #cbbf9f;background:#fffdf7;border-radius:8px;padding:5px 9px;font-size:12.5px;color:#4a4436}.obs.vazio{color:#a39c8a}.obs b{color:#1f4d3a;font-weight:700}</style><style>.st{display:inline-block;min-width:22px;padding:3px 8px;border-radius:7px;font-size:11.5px;font-weight:700;text-align:center}
+.st.ok{background:#dcefe2;color:#1f6b3f}.st.rev{background:#fbe8c8;color:#8a5a00}.st.av{background:#e3ecf7;color:#2a5687}.st.ag{background:#eeeae1;color:#8a8577}.st.al{background:#f8dcd0;color:#a8401c}
+.kpis{display:flex;gap:12px}.kpi{flex:1;background:#fff;border:1px solid #e6dfcf;border-radius:14px;padding:12px 14px}.kpi .v{font-size:26px;font-weight:800;color:#1f4d3a}.kpi .l{font-size:12px;color:#6b6556}
+.tbl td.al{background:#fdf0e9}.lock{font-size:12px;color:#6b6556;background:#eeeae1;border-radius:8px;padding:6px 10px;display:inline-block}
+.mini{font-size:12px;color:#6b6556}.act{display:flex;gap:8px;margin-top:10px}.act span{flex:1;text-align:center;padding:10px;border-radius:10px;font-weight:700;font-size:13px;border:1.5px solid #1f4d3a;color:#1f4d3a}.act span.p{background:#1f4d3a;color:#fff}
+.up{color:#2e8a57;font-size:11px;font-weight:700}.dn{color:#c0582f;font-size:11px;font-weight:700}</style></head><body><div class="tab">
+<header><div class="logo">ME</div><div><h1>Revisor · Interpretação Artística</h1><div class="sub">39º ENART · Finalíssima · Força A · revisor do quesito · 5 avaliadores</div></div><div class="grow"></div><span class="pill">⏱ Grupo #07 · 14:32</span><span class="pill ok">● Sincronizado</span><span class="pill">Revisor: Luís F.</span></header>
+<div class="grupo"><span class="ord">#07</span><div><div class="gname">CTG Exemplo da Tradição</div><div class="gmeta">Cidade Exemplo · 7ª RT · Bloco 3</div></div><div class="dancas"><div class="d on"><b>D1 · Anu</b><span class="s">em avaliação</span></div><div class="d"><b>D2 · Pezinho</b><span class="s">aguardando</span></div><div class="d"><b>D3 · Tirana do Lenço</b><span class="s">aguardando</span></div></div></div><main><section class="lista"><div class="lh"><h2>Revisão · Interpretação artística · D1 Anu</h2><span class="lock">🔒 Você vê apenas os 5 avaliadores de Interpretação</span></div><div class="card" style="padding:0;overflow:hidden"><table class="tbl"><tr><th>Avaliador</th><th>Status</th><th>A (soma)</th><th>B (média)</th><th>C</th><th>Nota</th><th>Desvio</th><th>Descritivos</th><th>Vídeo</th></tr><tr><td style="text-align:left"><b>Av.1 · João S.</b></td><td><span class="st ok">enviado</span></td><td>11,850</td><td>3,960</td><td>0,000</td><td><b>3,953</b></td><td><span class="up">+0,04</span></td><td>9/9 ✓</td><td>▶ 02:14</td></tr><tr><td style="text-align:left"><b>Av.2 · Ana P.</b></td><td><span class="st ok">enviado</span></td><td>11,900</td><td>3,980</td><td>0,000</td><td><b>3,970</b></td><td><span class="up">+0,06</span></td><td>9/9 ✓</td><td>▶ 02:14</td></tr><tr><td style="text-align:left"><b>Av.3 · Maria R.</b></td><td><span class="st ok">enviado</span></td><td>11,770</td><td>3,943</td><td>−0,050</td><td><b>3,883</b></td><td><span class="dn">−0,03</span></td><td>10/10 ✓</td><td>▶ 02:14</td></tr><tr><td class="al" style="text-align:left"><b>Av.4 · Carlos T.</b></td><td class="al"><span class="st al">revisar</span></td><td class="al">11,400</td><td class="al">3,800</td><td class="al">0,000</td><td class="al"><b>3,800</b></td><td class="al"><span class="dn">−0,11</span></td><td class="al">3/9 ⚠</td><td class="al">▶ 02:14</td></tr><tr><td style="text-align:left"><b>Av.5 · Paula M.</b></td><td><span class="st ok">enviado</span></td><td>11,800</td><td>3,950</td><td>0,000</td><td><b>3,938</b></td><td><span class="up">+0,03</span></td><td>9/9 ✓</td><td>▶ 02:14</td></tr></table></div><div class="mini">Média da dança 3,909 · descarte previsto: maior (Av.2 3,970) e menor (Av.4 3,800) · válidas 11,774</div><div class="grp">Fila de revisão · 4 pendências</div><div class="item err"><div class="q"><b>Av.4 · desvio de −0,11 da média em D1</b><small>Nota abaixo da faixa dos demais; só 3 de 9 descritivos preenchidos.</small></div><span class="st al">urgente</span></div><div class="item"><div class="q"><b>Av.3 · desconto de tradicionalidade −0,05</b><small>Conferir no vídeo: lenço da prenda 14 (02:14).</small></div><span class="st rev">conferir</span></div><div class="item"><div class="q"><b>Av.5 · item 9 = 4,00 em D2</b><small>Nota máxima pede justificativa no descritivo.</small></div><span class="st rev">conferir</span></div><div class="item"><div class="q"><b>Grupo #08 · D2 em avaliação</b><small>4 de 5 avaliadores enviaram.</small></div><span class="st av">aguardando</span></div></section><aside class="lado"><div class="card"><h3>Planilha do Av.4 · Carlos T. · D1</h3><div class="row"><span>1 Ciclos</span><b>3,80</b></div><div class="row"><span>2 Peculiaridades</span><b>3,80</b></div><div class="row"><span>3 Desenv. artístico</span><b>3,80</b></div><div class="row"><span>4–9 Dançarinos</span><b>3,80 (todos)</b></div><div class="obs"><b>✎ Descritivo:</b> "Grupo bem, sem destaques." Faltam descritivos dos itens 4 a 9.</div></div><div class="card"><h3>Comentário ao avaliador</h3><textarea>Nota uniforme em todos os itens e abaixo dos demais. Rever no vídeo (02:14 a 06:40) e completar os descritivos dos itens 4 a 9.</textarea><div class="act"><span>▶ Abrir vídeo</span><span>Manter nota</span></div><div class="act"><span class="p">Devolver ao avaliador ↩</span></div></div><div class="card"><h3>Liberar para a apuração</h3><div class="row"><span>D1 Anu</span><span class="st al">1 pendência</span></div><div class="row"><span>D2 Pezinho</span><span class="st rev">conferir</span></div><div class="row"><span>D3 Tirana do Lenço</span><span class="st ok">revisado</span></div></div><div class="btn" style="opacity:.45">Liberar Interpretação do grupo #07 →</div><div class="hint">Libera quando todas as pendências forem resolvidas. Toda ação fica no histórico.</div></aside></main></div><a href="../index.html" style="position:fixed;top:10px;right:10px;z-index:9999;background:#c8a24a;color:#1f2a24;font:700 14px Arial,sans-serif;padding:8px 14px;border-radius:999px;text-decoration:none;box-shadow:0 2px 6px rgba(0,0,0,.3)">← Todas as telas</a></body></html>
