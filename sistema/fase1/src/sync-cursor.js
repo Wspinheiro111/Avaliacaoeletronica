@@ -19,7 +19,6 @@ export function abrirCursor(path,scope,{criar=false}={}){
   const read=()=>{const row=db.prepare('SELECT * FROM checkpoint WHERE id=1').get();if(!row||row.identidade!==key)fail('Cursor pertence a outra autoridade');return {...row,cursor:JSON.parse(row.cursor),pendente:row.pendente===null?null:JSON.parse(row.pendente)};};
   read();
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){try{db.exec('ROLLBACK');}catch{}throw e;}};
-  const pending=()=>read().pendente;
   return {
    estado:()=>{const {cursor,pendente,tentativas,proxima,bloqueio}=read();return {cursor,pendente:pendente!==null,tentativas,proxima,bloqueio};},
    reservar(source,secret,agora=Date.now()){
@@ -39,7 +38,7 @@ export function abrirCursor(path,scope,{criar=false}={}){
      const tentativas=Math.min(r.tentativas+1,30),atraso=Math.min(60000,1000*2**Math.min(tentativas-1,6));
      db.prepare('UPDATE checkpoint SET tentativas=?,proxima=? WHERE id=1').run(tentativas,agora+atraso);return true;});
    },
-   bloquear(envelope,codigo){return tx(()=>{const r=read();if(!same(r.pendente,envelope))return false;db.prepare('UPDATE checkpoint SET bloqueio=? WHERE id=1').run(['CONFLITO','LACUNA','AUTORIDADE','ACK_INVALIDO','ORIGEM'].includes(codigo)?codigo:'CONFLITO');return true;});},
+   bloquear(envelope,codigo){return tx(()=>{const r=read();if(!same(r.pendente,envelope))return false;db.prepare('UPDATE checkpoint SET bloqueio=? WHERE id=1').run(['CONFLITO','LACUNA','VERSAO','AUTORIDADE','ACK_INVALIDO','ORIGEM'].includes(codigo)?codigo:'CONFLITO');return true;});},
    close:()=>db.close()
   };
  }catch(e){db.close();throw e;}
