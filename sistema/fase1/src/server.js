@@ -40,7 +40,7 @@ export function createApp({db,secret,tls=null}){
  async function body(req){if(req.headers['content-type']?.split(';')[0]!=='application/json')fail(415,'Use JSON');let size=0;const chunks=[];for await(const x of req){size+=x.length;if(size>128000)fail(413,'Dados excessivos');chunks.push(x);}try{return JSON.parse(Buffer.concat(chunks));}catch{fail(400,'JSON inválido');}}
  function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",'Referrer-Policy':'no-referrer',...(tls?{'Strict-Transport-Security':'max-age=86400'}:{})});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
  const indisponivelPg=e=>e instanceof AggregateError?e.errors.some(indisponivelPg):
-  /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e.code??'');
+  /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e.code??'');
  const snapshot=fn=>transaction(db,fn,{leitura:true});
  // Só aguarda de forma assíncrona se o banco recusou o lock antes de executar o callback.
  // Falhas de consulta ou COMMIT nunca são repetidas pelo servidor.
@@ -131,4 +131,33 @@ export function createApp({db,secret,tls=null}){
  const server=tls?createHttpsServer(tls,handler):createServer(handler);
  server.requestTimeout=30000;server.headersTimeout=10000;server.keepAliveTimeout=5000;return server;
 }
-if(process.argv[1]?.endsWith('server.js')){const rede=configuracaoRede();const db=openConfiguredDb();try{const app=createApp({db,secret:process.env.W9_SIGNING_KEY,tls:rede.tls});app.once('close',()=>db.close());app.listen(rede.port,rede.host,()=>console.log('W9 local: '+(rede.tls?'https':'http')+'://'+(rede.host.includes(':')?'['+rede.host+']':rede.host)+':'+app.address().port));}catch(e){db.close();throw e;}}
+if(process.argv[1]?.endsWith('server.js')){
+ const rede=configuracaoRede(),db=openConfiguredDb();
+ try{
+  const app=createApp({db,secret:process.env.W9_SIGNING_KEY,tls:rede.tls});
+  app.once('close',()=>db.close());
+  const supervisionado=process.env.W9_SUPERVISIONADO==='1'&&typeof process.send==='function';
+  if(supervisionado){
+   let encerrando=false;
+   const shutdown=()=>{
+    if(encerrando)return;
+    encerrando=true;
+    app.close(()=>process.exit(0));
+   };
+   process.on('SIGTERM',shutdown);
+   process.on('SIGINT',shutdown);
+   process.on('disconnect',shutdown);
+   process.on('message',m=>{
+    if(m?.tipo!=='w9-health'||!Number.isSafeInteger(m.id)||encerrando)return;
+    let ok=false;
+    try{ok=app.listening&&db.prepare('SELECT 1 AS ok').get()?.ok===1;}catch{/* sem segredos na telemetria */}
+    if(process.connected)process.send({tipo:'w9-health',id:m.id,ok});
+   });
+  }
+  app.listen(rede.port,rede.host,()=>{
+   const url=(rede.tls?'https':'http')+'://'+(rede.host.includes(':')?'['+rede.host+']':rede.host)+':'+app.address().port;
+   console.log('W9 local: '+url);
+   if(supervisionado&&process.connected)process.send({tipo:'w9-ready',url});
+  });
+ }catch(e){db.close();throw e;}
+}
