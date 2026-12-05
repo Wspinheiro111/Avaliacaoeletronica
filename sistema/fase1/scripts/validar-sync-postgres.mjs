@@ -19,10 +19,12 @@ export async function validarSyncPostgres({dsn,secret}){
  const root=fileURLToPath(new URL('../sql/',import.meta.url));
  const dir=mkdtempSync(join(tmpdir(),'w9-sync-')),file=join(dir,'cursor.sqlite');
  const scope={org:'org-demo',evento:'demo',epoca:1};
- const a=papelRuntime(),b=papelRuntime();let source,cursor,c1,c2,other;
+ let a,b,source,cursor,c1,c2,other,schemaCriado=false;
  const client=async role=>{const c=new driver.Client({connectionString:role.dsn().href,connectionTimeoutMillis:5000,statement_timeout:5000});await c.connect();return c;};
  try{
-  pg('-f',join(root,'sync-central.sql'));
+  assert.equal(pg('-c',"SELECT count(*) FROM pg_namespace WHERE nspname='w9_sync'"),'0','O ensaio nunca deve reutilizar schema preexistente');
+  a=papelRuntime();b=papelRuntime();
+  pg('-f',join(root,'sync-central.sql'));schemaCriado=true;
   for(const r of [a,b])pg('-v','sync_role='+r.user,'-f',join(root,'sync-central-permissoes.sql'));
   pg('-c', "INSERT INTO w9_sync.autoridade(org,evento,epoca,papel,regulamento,versao_regulamento) VALUES('org-demo','demo',1,'"+a.user+"','reg-demo','2026-demo'),('org-outra','outro',1,'"+b.user+"','reg-outro','v1')");
   source=openPostgres(dsn);c1=await client(a);c2=await client(a);other=await client(b);
@@ -75,6 +77,6 @@ export async function validarSyncPostgres({dsn,secret}){
  }finally{
   cursor?.close();source?.close();await Promise.allSettled([c1?.end(),c2?.end(),other?.end()]);
   // O schema existe exclusivamente no banco descartável da execução.
-  pg('-c','DROP SCHEMA IF EXISTS w9_sync CASCADE');a.close();b.close();rmSync(dir,{recursive:true,force:true});
+  if(schemaCriado)pg('-c','DROP SCHEMA w9_sync CASCADE');a?.close();b?.close();rmSync(dir,{recursive:true,force:true});
  }
 }
