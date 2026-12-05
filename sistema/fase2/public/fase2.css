@@ -1,0 +1,46 @@
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;background:#f3efe6;color:#1f2a24;min-height:100vh}
+header{background:#1f4d3a;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.logo{width:40px;height:40px;border-radius:10px;background:#c8a24a;display:flex;align-items:center;justify-content:center;font-weight:800;color:#1f4d3a}
+header h1{font-size:18px}.sub{font-size:13px;opacity:.85}
+.grow{flex:1}.pill{background:rgba(255,255,255,.14);padding:6px 12px;border-radius:999px;font-size:13px}
+main{padding:16px 20px;display:grid;gap:16px}
+.card{background:#fff;border:1px solid #e3ddd0;border-radius:14px;padding:14px 16px}
+.card h2{font-size:15px;margin-bottom:10px}
+.grid2{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+@media (max-width:1000px){.grid2{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;color:#6b6b60;font-weight:600;padding:6px 8px;border-bottom:1px solid #e3ddd0}
+td{padding:7px 8px;border-bottom:1px solid #f0ebe0;vertical-align:top}
+tr.sel td{background:#e6efe9}
+tr.descartada td.nota{text-decoration:line-through;color:#8a8a80}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;background:#eee}
+.t-liberado,.t-dispensado,.t-ok,.t-final,.t-verificado{background:#dcefe3;color:#1f4d3a}
+.t-pronto,.t-em_curso{background:#e8eef8;color:#284a7a}
+.t-pendencias,.t-conferir,.t-aberto,.t-parcial,.t-devolvido,.t-avaliando{background:#fbf0d6;color:#7a5a12}
+.t-urgente,.t-integridade,.t-invalido{background:#fbe1d8;color:#9a3a17}
+.t-sem_escala,.t-nao_iniciada,.t-rascunho{background:#eee;color:#6b6b60}
+button{font:inherit;border:0;border-radius:10px;padding:9px 14px;cursor:pointer;background:#1f4d3a;color:#fff;font-weight:600}
+button.sec{background:#fff;color:#1f4d3a;border:1.5px solid #1f4d3a}
+button.alerta{background:#9a3a17}
+button:disabled{opacity:.45;cursor:not-allowed}
+input,select,textarea{font:inherit;border:1.5px solid #d6cfbf;border-radius:8px;padding:7px 9px;background:#fff}
+textarea{width:100%;min-height:70px}
+label{font-size:13px;color:#4b4b40;display:grid;gap:4px}
+.linha{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.muted{color:#6b6b60;font-size:13px}
+.erro{background:#fbe1d8;color:#9a3a17;border-radius:10px;padding:10px 12px}
+.aviso{background:#fbf0d6;color:#7a5a12;border-radius:10px;padding:10px 12px;font-size:13px}
+.pend{border:1px solid #e3ddd0;border-radius:12px;padding:10px 12px;display:grid;gap:4px;margin-bottom:8px}
+.pend.urgente{border-color:#c0582f;background:#fff7f2}
+.pend.resolvida{opacity:.6}
+.numeros{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.numero{background:#fff;border:1px solid #e3ddd0;border-radius:14px;padding:12px}
+.numero b{font-size:24px;display:block}
+.relogio{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums}
+.relogio.excedido{color:#9a3a17}
+.celula{cursor:pointer}
+#login{max-width:380px;margin:60px auto}
+#login form{display:grid;gap:10px}
+.oculto{display:none!important}
