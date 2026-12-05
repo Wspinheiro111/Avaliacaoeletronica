@@ -2,7 +2,12 @@ import {parentPort,workerData} from 'node:worker_threads';
 import {responder} from './postgres-protocolo.js';
 import {inteiroSeguro} from './postgres-sql.js';
 let pool, client, pronto=false;
-import {verificarSchema} from './postgres-schema.js';
+import {verificarSchema,verificarSessao} from './postgres-schema.js';
+async function adquirir(){
+ const conexao=await pool.connect();
+ try{await verificarSessao(conexao);return conexao;}
+ catch(e){conexao.release(true);pronto=false;e.fatal=true;throw e;}
+}
 async function iniciar(){
  const {default:pg}=await import('pg');pg.types.setTypeParser(20,inteiroSeguro);
  // A transação mantém a mesma conexão até COMMIT/ROLLBACK.
@@ -37,7 +42,7 @@ parentPort.on('message',async ({op,sql,params,buffer})=>{
    if(!pronto)throw Object.assign(Error(),{code:'W9_CONEXAO_ENCERRADA',fatal:true});
    if(op==='begin'||op==='snapshot'){
     if(client)throw Error();
-    client=await pool.connect();
+    client=await adquirir();
     try{
      if(op==='snapshot'){
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -74,8 +79,11 @@ parentPort.on('message',async ({op,sql,params,buffer})=>{
     value=null;
    }else if(op==='query'){
     if(!/^\s*SELECT\b/i.test(sql)&&!client)throw Object.assign(Error(),{code:'W9_ESCRITA_SEM_TRANSACAO'});
-    const r=await (client??pool).query(sql,params);
-    value={rows:r.rows,changes:r.rowCount??0};
+    const conexao=client??await adquirir();
+    try{
+     const r=await conexao.query(sql,params);
+     value={rows:r.rows,changes:r.rowCount??0};
+    }finally{if(!client)conexao.release();}
    }else throw Error();
   }
   responder(buffer,{ok:true,value});
