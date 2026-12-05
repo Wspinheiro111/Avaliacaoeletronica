@@ -18,9 +18,13 @@ test('Motor de cálculo da fase 1 intacto (MOTOR.sha256)', () => {
   assert.equal(atual, hash);
 });
 
-test('Nenhum arquivo da fase 1, workflow ou doc existente alterado em relação à base 346b937', t => {
+// Base da fase 1 sobre a qual a fase 2 foi construída. Ao incorporar uma base validada nova, atualize este SHA
+// (ou passe W9_FASE1_BASE) para que o teste continue provando que a fase 2 não altera a fase 1.
+const BASE_FASE1 = process.env.W9_FASE1_BASE || '346b937ff1bf931a5e411a1ea1f8b8b12bec44f6';
+
+test('Nenhum arquivo da fase 1, workflow ou doc existente alterado em relação à base da fase 1', t => {
   let saida;
-  try { saida = execFileSync('git', ['diff', '--name-only', '346b937ff1bf931a5e411a1ea1f8b8b12bec44f6', '--', 'sistema/fase1', '.github', 'src', 'public', 'test', 'package.json'], { cwd: raiz, encoding: 'utf8' }); }
+  try { saida = execFileSync('git', ['diff', '--name-only', BASE_FASE1, '--', 'sistema/fase1', '.github', 'src', 'public', 'test', 'package.json'], { cwd: raiz, encoding: 'utf8' }); }
   catch { return t.skip('git ou base indisponível neste ambiente'); }
   assert.equal(saida.trim(), '');
 });

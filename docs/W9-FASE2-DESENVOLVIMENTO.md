@@ -64,6 +64,7 @@ se uma ficha mudar depois, a liberação deixa de valer.
 | D3 | Reabrir/reassinar ficha devolvida (protocolo de assinatura) | Devolução só bloqueia a liberação; o revisor encerra com "nota mantida" |
 | D4 | `fecharManifesto` respeitar a configuração do evento | Fase 2 só alerta divergência entre manifesto e configuração |
 | D5 | Fluxo oficial de homologação e publicação | Botão "Homologar" fica desabilitado; a fase 2 só mostra prontidão |
+| D6 | Outbox de sincronização (PR #4) aceitar ações da fase 2 | O outbox filtra por `TIPOS`; as ações `f2_*` ficam só no servidor local e não chegam à réplica central |
 
 Outras pendências registradas:
 
@@ -74,6 +75,14 @@ Outras pendências registradas:
 - Ordem de apresentação é da fase 3 (telas 11 e 19); vídeo, telão e recurso são da fase 4.
 - `pré-mirim` não está em `CATEGORIAS` da fase 1.
 - Danças de salão não têm planilha no motor (modalidade exibida, não selecionável).
+
+## Incorporação da base validada da fase 1
+
+Prévia feita em 05/12/2026 contra `w9/fase1-candidato-integrado` (`a03f938`, PR #4), sem alterar a branch:
+merge sem conflito, fase 1 153/153, motor confere, fase 2 23/23 depois de tornar configurável a base do teste
+de isolamento (`W9_FASE1_BASE`). Quando a fase 1 for homologada: merge da base validada nesta branch,
+atualizar `BASE_FASE1` para o SHA validado, rodar as duas suítes e acrescentar um teste que gera ações
+`f2_*` e confirma que o outbox da fase 1 continua íntegro (filtradas, sem quebrar a cadeia).
 
 ## Limites conhecidos
 
