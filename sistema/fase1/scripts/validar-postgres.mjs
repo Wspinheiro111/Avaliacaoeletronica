@@ -14,6 +14,9 @@ import {validarRuntimePostgres} from './validar-runtime-postgres.mjs';
 import {catalogoSintetico} from './catalogo-sintetico.mjs';
 import {bancoDescartavel,papelRuntime,pg} from './postgres-fixture.mjs';
 import {openPostgres} from '../src/postgres-db.js';
+import {execFileSync} from 'node:child_process';
+import {setTimeout as esperar} from 'node:timers/promises';
+import {validarSupervisor} from './validar-supervisor-postgres.mjs';
 
 bancoDescartavel();
 assert.equal(pg('-c',"SELECT count(*) FROM information_schema.schemata WHERE schema_name='w9_avaliacao'"),'0','Schema já existe; não será sobrescrito');
@@ -81,7 +84,32 @@ try{
   assert.match(fk,/^"RI_ConstraintTrigger_[a-z]_[0-9]+"$/);
   deriva('ALTER TABLE w9_avaliacao.sessao DISABLE TRIGGER '+fk,
    'ALTER TABLE w9_avaliacao.sessao ENABLE TRIGGER '+fk,'W9_SCHEMA_GATILHOS_INTERNOS');
-  console.log('Manifesto PostgreSQL v8: sete divergências estruturais e de permissões recusadas');
+  const role=ident(papel.user);
+   deriva(`ALTER ROLE ${role} SET session_replication_role='replica'`,
+    `ALTER ROLE ${role} RESET session_replication_role`,'W9_SCHEMA_SESSAO');
+   const reconectar=openPostgres(dsn);
+   try{
+    assert.equal(reconectar.prepare("SELECT current_setting('session_replication_role') AS papel").get().papel,'origin');
+    pg('-c',`ALTER ROLE ${role} SET session_replication_role='replica'`);
+    await esperar(11500);
+    assert.throws(()=>reconectar.prepare('SELECT 1 AS ok').get(),e=>e.code==='W9_SCHEMA_SESSAO');
+    assert.throws(()=>reconectar.prepare('SELECT 1 AS ok').get(),e=>e.code==='W9_PG_INDISPONIVEL');
+   }finally{
+    reconectar.close();
+    pg('-c',`ALTER ROLE ${role} RESET session_replication_role`);
+   }
+   console.log('Manifesto PostgreSQL v8: oito divergências recusadas; sessão replica também recusada após checkout novo');
   await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados,dsn});
+   await validarSupervisor({dsn,secret,papel:papel.user});
+   // Exercita os entrypoints reais com credenciais do proprietário, sem publicar PIN.
+   const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)
+    &&!['DATABASE_URL','W9_DB','W9_MODO'].includes(k))),
+    W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:admin.href};
+   const cli=(...args)=>JSON.parse(execFileSync(process.execPath,args,{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}));
+   assert.equal(cli('src/vincular-chave.js','demo','a1',key.spki,key.fingerprint).repeticao,true);
+   const pinNovo=cli('src/reemitir-pin.js','demo','a2');
+   assert.match(pinNovo.pin,/^\d{6}$/);
+   assert.ok(pinNovo.sessoes_revogadas>=1);
+   console.log('CLIs administrativas PostgreSQL: vínculo idempotente e reemissão de PIN com revogação aprovados');
  }finally{papel.close();}
 }finally{if(app?.listening)await new Promise(r=>app.close(r));db?.close();rmSync(dir,{recursive:true,force:true});}
