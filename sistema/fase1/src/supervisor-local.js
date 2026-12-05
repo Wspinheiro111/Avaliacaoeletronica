@@ -7,7 +7,8 @@ import {configuracaoRede} from './rede-local.js';
 
 const cfg=configuracaoBanco();
 if(cfg.backend!=='postgresql')throw Error('Supervisor exige o PostgreSQL local explícito');
-configuracaoRede();
+const rede=configuracaoRede();
+if(rede.port===0)throw Error('Supervisor exige PORT fixa para preservar a origem dos tablets');
 let filho=null,parando=false,reinicio=null,sequencia=0,falhas=0;
 let pronto=false,saudavel=false,pendente=null,prazo=0,desde=0,forcar=null;
 const log=(evento,info={})=>console.log('[w9-supervisor] '+JSON.stringify({evento,...info}));
@@ -55,7 +56,8 @@ function verificar(){
  if(!pronto){if(agora>=prazo)terminar('timeout_inicializacao');return;}
  if(pendente!==null){if(agora>=prazo)terminar('timeout_health');return;}
  pendente=++sequencia;prazo=agora+20000;
- try{filho.send({tipo:'w9-health',id:pendente},erro=>{if(erro)terminar('ipc_indisponivel');});}
+ const atual=filho;
+ try{atual.send({tipo:'w9-health',id:pendente},erro=>{if(erro&&filho===atual)terminar('ipc_indisponivel');});}
  catch{terminar('ipc_indisponivel');}
 }
 function parar(){
