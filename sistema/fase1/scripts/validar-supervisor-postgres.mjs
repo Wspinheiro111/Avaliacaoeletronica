@@ -1,7 +1,7 @@
 // Ensaiar somente em PostgreSQL descartável com o papel runtime dedicado.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync,execFileSync} from 'node:child_process';
-import {createServer} from 'node:net';
+import {createServer,connect} from 'node:net';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -22,7 +22,7 @@ export async function validarSupervisor({dsn,secret,papel}){
   W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:dsn,W9_SIGNING_KEY:secret,W9_HOST:'127.0.0.1',PORT:String(porta)};
  const zero=spawnSync(process.execPath,['src/supervisor-local.js'],{env:{...env,PORT:'0'},encoding:'utf8',timeout:5000});
  assert.equal(zero.status,1);assert.match(zero.stderr,/PORT fixa/);
- const browser=(fase,url)=>JSON.parse(execFileSync('python',['scripts/e2e-supervisor-origem.py',fase,url,perfil],{encoding:'utf8',timeout:90000,stdio:['ignore','pipe','pipe']}));
+ const browser=(fase,url)=>JSON.parse(execFileSync('python',['scripts/e2e-supervisor-origem.py',fase,url,perfil],{env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)&&!['DATABASE_URL','W9_DATABASE_URL','W9_SIGNING_KEY'].includes(k))),encoding:'utf8',timeout:90000,stdio:['ignore','pipe','pipe']}));
  const filho=spawn(process.execPath,['src/supervisor-local.js'],{env,stdio:['ignore','pipe','pipe']});
  const eventos=[];
  const linhas=createInterface({input:filho.stdout});
@@ -74,8 +74,13 @@ export async function validarSupervisor({dsn,secret,papel}){
   const saiu=once(filho,'exit');filho.kill('SIGKILL');await saiu;
   let parou=false;
   for(let i=0;i<50;i++){
-   try{await fetch(primeiro.url,{signal:AbortSignal.timeout(500)});}
-   catch{parou=true;break;}
+   parou=await new Promise(resolve=>{
+    const socket=connect(porta,'127.0.0.1');
+    socket.once('connect',()=>{socket.destroy();resolve(false);});
+    socket.once('error',e=>{socket.destroy();resolve(e.code==='ECONNREFUSED');});
+    socket.setTimeout(500,()=>{socket.destroy();resolve(false);});
+   });
+   if(parou)break;
    await esperar(200);
   }
   assert.ok(parou,'Filho permaneceu atendendo após morte do supervisor');
