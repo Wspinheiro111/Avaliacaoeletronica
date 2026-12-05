@@ -13,7 +13,7 @@ const mil=(x,max)=>typeof x==='number'&&Number.isFinite(x)&&x>0&&x<=max&&Math.ab
 const norm=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const outros=s=>/^outros(?:\b|:)/.test(norm(s));
 const keys=(x,list)=>obj(x)&&Object.keys(x).length===list.length&&list.every(k=>Object.hasOwn(x,k));
-export const painelContextual=config=>config?.harmonia ? .origemPainel===PAINEL_CONTEXTUAL;
+export const painelContextual=config=>config?.harmonia?.origemPainel===PAINEL_CONTEXTUAL;
 
 export function faixaHarmonia2026(item,categoria){
  require(categorias.includes(categoria),'Categoria sem regra contextual revisada');
