@@ -16,7 +16,7 @@ python3 scripts/test-sanear-catalogo.py
 Para ensaio local com dados sintéticos, use `node scripts/catalogo-sintetico.mjs /caminho/novo/catalogo.json`.
 Consulte `src/fase1-db.js` para inicialização e `src/configuracao-banco.js` para seleção explícita do backend. Use uma chave de assinatura aleatória e um banco descartável. Nunca publique PINs, chaves, bancos ou catálogos reais.
 
-O workflow raiz `w9-fase1-validacao.yml` contém verificações SQLite, PostgreSQL descartável e navegador. Não foi executado remotamente ainda. O driver pg está fixado, mas o lockfile ainda precisa ser gerado e auditado.
+O workflow raiz `w9-fase1-validacao.yml` contém verificações SQLite, PostgreSQL descartável e navegador. O CI remoto executa essas suítes e o lockfile está versionado. Consulte o CI do SHA em revisão; resultados anteriores não aprovam commits novos.
 
 ## Portões de encerramento
 - Validar runtime PostgreSQL real, schema, privilégios, transações, falhas de COMMIT, carga, backup/restore e concorrência entre processos. Adaptador síncrono atual é experimental.
@@ -30,7 +30,7 @@ As fixtures desta área são sintéticas. Os documentos e testes com dados de re
 
 ## PostgreSQL da Frente A
 
-Use PostgreSQL 16 ou superior em instância de ensaio. Execute `npm ci` com o lockfile.
+Use PostgreSQL 16 em instância de ensaio (somente versões com manifesto aprovado são aceitas). Execute `npm ci` com o lockfile.
 O runtime usa `W9_DB_BACKEND=postgresql`, `W9_PG_DEMO=1` e `W9_DATABASE_URL`.
 Mantenha o proprietário do banco separado do usuário da aplicação. Após importar para um banco novo,
 execute `psql -X -v ON_ERROR_STOP=1 -v runtime_role=<papel> -f sql/permissoes-runtime.sql`
@@ -85,3 +85,9 @@ o processo durante consultas lentas. A espera por lock SQL é limitada a 400 ms,
 a 5 s e a espera de uma operação no canal a 6,5 s. O startup tem prazo de 15 s. O canal expirado
 é descartado e requer reinício supervisionado do processo. O ensaio da Rodada 3 mede esses
 limites em PostgreSQL real e cobre novos envios durante 60 s com 12 avaliadores.
+
+### Durabilidade e supervisão
+
+O runtime e os CLIs PostgreSQL exigem `session_replication_role=origin`, `synchronous_commit=on`, `fsync=on` e `full_page_writes=on`. As conexões são verificadas na inicialização e a cada checkout; antes de COMMIT de escrita a sessão é novamente verificada, com `SET LOCAL synchronous_commit = 'on'` na transação. Divergência encerra o canal, sem repetir escrita nem confirmar sucesso. Não altere configurações de durabilidade durante a operação; administradores e armazenamento confiável continuam no perímetro de confiança. Corte de energia físico permanece portão da ADR 001.
+
+Execute `npm run start:supervisionado` com `PORT` fixa (zero recusado), endereço e certificado estáveis. O supervisor reinicia o filho no mesmo endereço, não altera o banco nem repete gravações. Mantenha o processo supervisor sob o gerenciador de serviços do host; não execute duas instâncias intencionalmente. A origem HTTPS dos tablets e as chaves devem ser preservadas na contingência. Fencing entre equipamentos e RPO/RTO físico são portões separados.
