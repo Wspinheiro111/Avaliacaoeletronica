@@ -71,6 +71,7 @@ export function lerProximoEvento(db,scope,cursor,secret){
   const a=get(db,'SELECT * FROM auditoria WHERE evento_id=? AND id>? AND acao IN ('+filtros+') ORDER BY id LIMIT 1',i.evento,cursor.auditId,...TIPOS);
   if(!a)return null;
   const r=registro(db,a,mac);check(r.regulamento===null||r.regulamento===ev.regulamento_id,'Regulamento diverge da autoridade');
+  if(a.acao==='provisionar_demo'){const d=JSON.parse(a.depois);check(d.org_id===i.org&&d.regulamento_id===ev.regulamento_id&&d.versao===ev.versao,'Provisionamento fora da autoridade');}
   const e={esquema:1,...i,seq:cursor.seq+1,auditId:a.id,anterior:cursor.hash,hashOrigem:auditHash(a),tipo:a.acao,alvo:a.alvo,ator:a.usuario_id,em:a.em,regulamento:ev.regulamento_id,versaoRegulamento:ev.versao,versao:r.versao,antes:a.antes,depois:a.depois,registro:r.registro};
   const corpo=serial(e),hash=sha256(corpo);validarEnvelope({corpo,hash});return {corpo,hash};
  },{leitura:true});
@@ -83,7 +84,7 @@ export function validarEnvelope(envelope){
  check(inteiro(e.seq)&&inteiro(e.auditId)&&hex(e.anterior)&&hex(e.hashOrigem)&&TIPOS.includes(e.tipo)&&id(e.alvo)&&id(e.ator)&&data(e.em)&&id(e.regulamento)&&id(e.versaoRegulamento)&&
   (e.antes===null||typeof e.antes==='string')&&typeof e.depois==='string','Metadados de sincronização inválidos');
  let d;try{d=JSON.parse(e.depois);if(e.antes!==null)JSON.parse(e.antes);}catch{fail('Log inválido');}
- check(obj(d),'Log inválido');
+ check(obj(d)&&e.hashOrigem===sha256(serial([e.auditId,e.evento,e.ator,e.tipo,e.alvo,e.antes,e.depois,e.em])),'Log ou hash de origem inválido');
  const nota=e.tipo==='salvar'||e.tipo==='enviar';
  check(nota?inteiro(e.versao)&&d.versao===e.versao:e.versao===null,'Versão de agregado incompatível');
  const comRegistro=['enviar','fechar_manifesto','classificacao_demo','vincular_chave_local','recuperar_chave_local'].includes(e.tipo);
