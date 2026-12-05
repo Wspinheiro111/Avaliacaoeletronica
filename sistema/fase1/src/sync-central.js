@@ -13,9 +13,9 @@ export async function ingerir(client,envelope){
  try{
   await client.query("SET LOCAL synchronous_commit='on'");
   await verificarDurabilidade(client);
-  const {rows:[a]}=await client.query('SELECT epoca,ativa,bloqueada,seq,audit_id,hash FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user FOR UPDATE',key);
+  const {rows:[a]}=await client.query('SELECT epoca,regulamento,versao_regulamento,ativa,bloqueada,seq,audit_id,hash FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user FOR UPDATE',key);
   // Nenhuma informação sobre outro tenant; autoridade nunca é transferida automaticamente.
-  if(!a||!a.ativa||n(a.epoca)!==e.epoca){await client.query('ROLLBACK');return {status:'negado',codigo:'AUTORIDADE'};}
+  if(!a||!a.ativa||n(a.epoca)!==e.epoca||a.regulamento!==e.regulamento||a.versao_regulamento!==e.versaoRegulamento){await client.query('ROLLBACK');return {status:'negado',codigo:'AUTORIDADE'};}
   const commit=async result=>{await verificarDurabilidade(client);await client.query('COMMIT');return result;};
   const conflito=async codigo=>{
    await client.query('INSERT INTO w9_sync.quarentena(org,evento,epoca,seq,hash,codigo) VALUES($1,$2,$3,$4,$5,$6)',[...ep,e.seq,envelope.hash,codigo]);
