@@ -17,6 +17,7 @@ export function avaliarPesos(quesito,ficha,dados,regra,enviar=false){
  if(!Array.isArray(ficha[quesito])||!dados||!Array.isArray(dados.itens)||dados.itens.length!==ficha[quesito].length||!text(dados.parecer))fail(400,'Ficha ou parecer inválido');
  const itens=dados.itens.map((x,i)=>{
   const item=ficha[quesito][i];
+  if(!Array.isArray(item?.pesos)||Object.hasOwn(item,'pesosPorCategoria'))fail(409,'Painel de pesos ainda não resolvido para a categoria');
   if(!x||!text(x.descritivo)||!['zero','desconto','pendente'].includes(x.estado)||!Array.isArray(x.ocorrencias)||x.ocorrencias.length>100)fail(400,'Item inválido');
   if(x.estado!=='desconto'&&x.ocorrencias.length)fail(400,'Desconto incompatível com estado');
   if(x.estado==='desconto'&&!x.ocorrencias.length)fail(400,'Informe desconto');
