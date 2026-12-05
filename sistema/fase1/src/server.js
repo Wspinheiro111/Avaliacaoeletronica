@@ -40,7 +40,7 @@ export function createApp({db,secret,tls=null}){
  async function body(req){if(req.headers['content-type']?.split(';')[0]!=='application/json')fail(415,'Use JSON');let size=0;const chunks=[];for await(const x of req){size+=x.length;if(size>128000)fail(413,'Dados excessivos');chunks.push(x);}try{return JSON.parse(Buffer.concat(chunks));}catch{fail(400,'JSON inválido');}}
  function send(res,status,data,type='application/json; charset=utf-8'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",'Referrer-Policy':'no-referrer',...(tls?{'Strict-Transport-Security':'max-age=86400'}:{})});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
  const indisponivelPg=e=>e instanceof AggregateError?e.errors.some(indisponivelPg):
-  /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e.code??'');
+  /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|W9_PG_DURABILIDADE|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e.code??'');
  const snapshot=fn=>transaction(db,fn,{leitura:true});
  // Só aguarda de forma assíncrona se o banco recusou o lock antes de executar o callback.
  // Falhas de consulta ou COMMIT nunca são repetidas pelo servidor.
