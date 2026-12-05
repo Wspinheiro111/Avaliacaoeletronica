@@ -47,7 +47,7 @@ function registro(db,a,mac){
  if(a.acao==='classificacao_demo'){
   const r=get(db,'SELECT payload,hash,assinatura FROM classificacao_demo WHERE id=? AND evento_id=?',a.alvo,a.evento_id);
   check(r&&equalHex(r.hash,sha256(r.payload))&&equalHex(r.assinatura,mac(r.payload))&&d.hash===r.hash,'Classificação sem prova íntegra');
-  const s=JSON.parse(r.payload);check(s.evento_id===a.evento_id&&s.id===a.alvo&&s.homologavel===false,'Classificação fora do evento ou indevidamente oficial');
+  const s=JSON.parse(r.payload);check(s.evento_id===a.evento_id&&s.id===a.alvo&&s.usuario_id===a.usuario_id&&s.homologavel===false,'Classificação fora do evento ou indevidamente oficial');
   return {versao:null,regulamento:null,registro:{payload:r.payload,hash:r.hash,assinatura:r.assinatura}};
  }
  // A chave pública é necessária para reconstruir vínculos; não exportar credencial de login.
@@ -91,9 +91,9 @@ export function validarEnvelope(envelope){
  if(comRegistro){
   const r=e.registro;check(obj(r)&&Object.keys(r).length===3&&typeof r.payload==='string'&&hex(r.hash)&&equalHex(r.hash,sha256(r.payload)),'Registro associado inválido');
   let s;try{s=JSON.parse(r.payload);}catch{fail('Registro associado inválido');}
-  if(e.tipo==='enviar')check(hex(r.assinatura)&&r.assinatura===d.assinatura&&d.payload===r.payload&&s.esquema===1&&s.status==='enviada'&&s.versao===e.versao&&s.cabecalho?.id===e.alvo&&s.cabecalho.evento_id===e.evento&&s.cabecalho.regulamento_id===e.regulamento&&s.cabecalho.usuario_id===e.ator&&verificarProvaSnapshot(s),'Assinatura ou vínculo da avaliação inválido');
+  if(e.tipo==='enviar')check(hex(r.assinatura)&&r.assinatura===d.assinatura&&d.payload===r.payload&&s.esquema===1&&s.status==='enviada'&&s.versao===e.versao&&s.cabecalho?.id===e.alvo&&s.cabecalho.evento_id===e.evento&&s.cabecalho.regulamento_id===e.regulamento&&s.cabecalho.usuario_id===e.ator&&d.status==='enviada'&&s.nota===d.nota&&serial(s.dados)===serial(d.dados)&&verificarProvaSnapshot(s),'Assinatura ou vínculo da avaliação inválido');
   if(e.tipo==='fechar_manifesto')check(r.assinatura===null&&s.id===e.alvo&&s.evento_id===e.evento&&s.regulamento_id===e.regulamento&&r.hash===d.hash,'Manifesto incompatível');
-  if(e.tipo==='classificacao_demo')check(hex(r.assinatura)&&s.id===e.alvo&&s.evento_id===e.evento&&s.homologavel===false&&r.hash===d.hash,'Classificação incompatível');
+  if(e.tipo==='classificacao_demo')check(hex(r.assinatura)&&s.id===e.alvo&&s.evento_id===e.evento&&s.usuario_id===e.ator&&s.homologavel===false&&r.hash===d.hash,'Classificação incompatível');
   if(e.tipo.endsWith('_chave_local')||e.tipo==='vincular_chave_local')check(r.assinatura===null&&s.fingerprint===d.fingerprint&&typeof s.spki==='string','Vínculo público incompatível');
  }else check(e.registro===null,'Registro inesperado');
  if(e.tipo==='salvar')check(d.status==='rascunho'&&d.payload===null&&d.assinatura===null&&d.assinado_em===null&&obj(d.dados),'Rascunho incompatível');
