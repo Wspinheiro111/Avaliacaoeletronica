@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix='w9-print-ci-') as td, sync_playwright()
     expect(page.locator('#relatorioRanking')).to_be_visible()
     expect(page.locator('#tabelaRelatorio tbody tr')).to_have_count(3)
     assert page.locator('#tabelaRelatorio .descartada').count()>0
+    assert sorted(page.locator('#tabelaRelatorio tbody tr td:last-child').all_text_contents())==['59,200','60,200','60,200']
     expect(page.locator('#metadadosRelatorio')).to_contain_text(cfg['hash'])
     def render(tipo,name):
         path=pathlib.Path(td)/name
@@ -44,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='w9-print-ci-') as td, sync_playwright()
     dimensions(info,True,1190.55,841.89)
     assert page_count(info)==1,info
     for marker in ['Grupo fictício 0','Grupo fictício 1','Grupo fictício 2','60,200','59,200','não homologado']:
-        assert marker.lower() in text.lower(),marker
+        assert marker.lower() in text.lower(),(marker,text)
     assert 'Entrar no evento' not in text
     # Teste de estresse visual exclusivamente sintético: replica linhas DOM sem publicar ou gravar notas.
     page.evaluate("""()=>{
