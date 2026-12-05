@@ -15,7 +15,7 @@ assert.equal(pg('-c','SHOW ssl'),'on');
 const ca=readFileSync(process.env.W9_TEST_TLS_CA,'utf8');
 let a,b,one,two,schemaCriado=false;
 const conectar=async(role,options={})=>{
- const c=new driver.Client({connectionString:role.dsn().href,ssl:{ca,rejectUnauthorized:true},connectionTimeoutMillis:5000,statement_timeout:5000,...options});
+ const c=new driver.Client({connectionString:role.dsn().href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,statement_timeout:5000,...options});
  try{await c.connect();return c;}catch(e){await c.end().catch(()=>{});throw e;}
 };
 function envelope({org='org-tls-a',evento='evento-tls-a',seq=1,auditId=1,anterior=ZERO,epoca=1}={}){
