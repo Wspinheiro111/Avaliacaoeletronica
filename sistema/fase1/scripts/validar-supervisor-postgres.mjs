@@ -1,6 +1,10 @@
 // Ensaiar somente em PostgreSQL descartável com o papel runtime dedicado.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync,execFileSync} from 'node:child_process';
+import {createServer} from 'node:net';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {setTimeout as esperar} from 'node:timers/promises';
@@ -9,9 +13,16 @@ import {pg,bancoDescartavel} from './postgres-fixture.mjs';
 export async function validarSupervisor({dsn,secret,papel}){
  bancoDescartavel();
  assert.match(papel,/^w9_runtime_[a-f0-9]{16}$/);
+ const porta=await new Promise((resolve,reject)=>{
+  const s=createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(e=>e?reject(e):resolve(p));});
+ });
+ const perfil=mkdtempSync(join(tmpdir(),'w9-supervisor-browser-'));
  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)
   &&!['DATABASE_URL','W9_DB','W9_MODO','W9_TLS_CERT','W9_TLS_KEY'].includes(k))),
-  W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:dsn,W9_SIGNING_KEY:secret,W9_HOST:'127.0.0.1',PORT:'0'};
+  W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:dsn,W9_SIGNING_KEY:secret,W9_HOST:'127.0.0.1',PORT:String(porta)};
+ const zero=spawnSync(process.execPath,['src/supervisor-local.js'],{env:{...env,PORT:'0'},encoding:'utf8',timeout:5000});
+ assert.equal(zero.status,1);assert.match(zero.stderr,/PORT fixa/);
+ const browser=(fase,url)=>JSON.parse(execFileSync('python',['scripts/e2e-supervisor-origem.py',fase,url,perfil],{encoding:'utf8',timeout:90000,stdio:['ignore','pipe','pipe']}));
  const filho=spawn(process.execPath,['src/supervisor-local.js'],{env,stdio:['ignore','pipe','pipe']});
  const eventos=[];
  const linhas=createInterface({input:filho.stdout});
@@ -35,6 +46,14 @@ export async function validarSupervisor({dsn,secret,papel}){
   const {token}=await login.json();
   const listar=async url=>fetch(url+'/api/planilhas',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
   assert.equal((await listar(primeiro.url)).status,200);
+  let chave;
+  if(process.env.W9_PG_BROWSER==='1'){
+   chave=browser('antes',primeiro.url);
+   const admin=new URL(dsn);admin.username=process.env.PGUSER;admin.password=process.env.PGPASSWORD;
+   const resultado=JSON.parse(execFileSync(process.execPath,['src/vincular-chave.js','demo','a2',chave.spki,chave.fingerprint],{
+    env:{...env,W9_DATABASE_URL:admin.href},encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}));
+   assert.equal(resultado.fingerprint,chave.fingerprint);
+  }
   const mortos=Number(pg('-c',`WITH alvos AS MATERIALIZED (SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND usename='${papel}' AND pid<>pg_backend_pid() AND backend_type='client backend' AND application_name='w9-avaliacao-demo') SELECT count(*) FROM alvos WHERE pg_terminate_backend(pid)`));
   assert.ok(mortos>=1,'O ensaio deve encerrar uma conexão real do runtime');
   await aguardar(e=>e.evento==='encerrado'&&e.pid===primeiro.pid);
@@ -42,8 +61,25 @@ export async function validarSupervisor({dsn,secret,papel}){
   await aguardar(e=>e.evento==='saudavel'&&e.pid===segundo.pid);
   assert.ok(eventos.findIndex(e=>e.evento==='encerrado'&&e.pid===primeiro.pid)<
    eventos.findIndex(e=>e.evento==='iniciando'&&e.pid===segundo.pid));
-  assert.equal((await listar(segundo.url)).status,200);
-  console.log('Supervisor PostgreSQL: conexão real encerrada, processo substituído após saída, sessão e leitura recuperadas sem dupla instância');
+  assert.equal(segundo.url,primeiro.url,'Reinício deve preservar a origem dos tablets');
+  assert.equal((await listar(primeiro.url)).status,200);
+  if(chave){
+   const r=browser('depois',primeiro.url);assert.equal(r.fingerprint,chave.fingerprint);
+   assert.match(r.id,/^[a-zA-Z0-9_-]+$/);
+   assert.equal(pg('-c',`SELECT count(*) FROM w9_avaliacao.auditoria WHERE acao='enviar' AND alvo='${r.id}'`),'1');
+   console.log('Chromium supervisor: mesma origem, rascunho cifrado, chave existente e envio idempotente preservados');
+  }
+  console.log('Supervisor PostgreSQL: conexão real encerrada, processo substituído após saída, sessão e leitura recuperadas sem dupla instância e na mesma origem');
+  // Morte do supervisor: o filho deve encerrar pelo evento de desconexão IPC.
+  const saiu=once(filho,'exit');filho.kill('SIGKILL');await saiu;
+  let parou=false;
+  for(let i=0;i<50;i++){
+   try{await fetch(primeiro.url,{signal:AbortSignal.timeout(500)});}
+   catch{parou=true;break;}
+   await esperar(200);
+  }
+  assert.ok(parou,'Filho permaneceu atendendo após morte do supervisor');
+  console.log('Supervisor PostgreSQL: filho deixou de atender após perda do supervisor');
  }finally{
   if(filho.exitCode===null&&filho.signalCode===null){
    const saida=once(filho,'exit');
@@ -51,6 +87,6 @@ export async function validarSupervisor({dsn,secret,papel}){
    const force=setTimeout(()=>filho.kill('SIGKILL'),15000);
    try{await saida;}finally{clearTimeout(force);}
   }
-  linhas.close();
+  linhas.close();rmSync(perfil,{recursive:true,force:true});
  }
 }
