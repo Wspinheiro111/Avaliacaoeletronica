@@ -1,5 +1,5 @@
 """Recupera pesos codificados por coluna, somente em candidato privado não homologado."""
-import copy, hashlib, json, math, re, runpy, sys
+import copy, hashlib, json, math, runpy, sys
 from pathlib import Path
 from collections import defaultdict
 H = runpy.run_path(str(Path(__file__).with_name('conferir-fontes.py')))
@@ -36,8 +36,11 @@ def resolver(catalog, source):
             vals = [legend.get(col) for col,_ in codes]
             if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=3 for v in vals) or len(set(vals))!=len(vals):
                 pending.append({**evidence,'motivo':'legenda numérica inválida ou duplicada'}); continue
-            # Confirma que a coluna é coerente com ao menos uma outra linha numérica de critério da mesma aba.
-            if not all(any(isinstance(r.get('B'),str) and k!=n and k<ln and r.get('X')=='Z' and r.get(col)==v for k,r in rows.items()) for (col,_),v in zip(codes,vals)):
+            # Exige confirmação independente na mesma aba e recusa qualquer divergência numérica.
+            def confirm(col, value):
+                observed = [r[col] for k,r in rows.items() if isinstance(r.get('B'),str) and k!=n and k<ln and r.get('X')=='Z' and type(r.get(col)) in (int,float)]
+                return bool(observed) and all(v==value for v in observed)
+            if not all(confirm(col,v) for (col,_),v in zip(codes,vals)):
                 pending.append({**evidence,'motivo':'legenda sem confirmação por outra linha da mesma aba'}); continue
             item['pesos'] = vals
             corrections.append({**evidence,'pesos_propostos':vals,'evidencias':[{'codigo':code,'celula_codigo':f'{col}{n}','celula_peso':f'{col}{ln}','valor':v} for (col,code),v in zip(codes,vals)]})
