@@ -24,7 +24,7 @@ export async function validarSyncPostgres({dsn,secret}){
  try{
   pg('-f',join(root,'sync-central.sql'));
   for(const r of [a,b])pg('-v','sync_role='+r.user,'-f',join(root,'sync-central-permissoes.sql'));
-  pg('-c', "INSERT INTO w9_sync.autoridade(org,evento,epoca,papel) VALUES('org-demo','demo',1,'"+a.user+"'),('org-outra','outro',1,'"+b.user+"')");
+  pg('-c', "INSERT INTO w9_sync.autoridade(org,evento,epoca,papel,regulamento,versao_regulamento) VALUES('org-demo','demo',1,'"+a.user+"','reg-demo','2026-demo'),('org-outra','outro',1,'"+b.user+"','reg-outro','v1')");
   source=openPostgres(dsn);c1=await client(a);c2=await client(a);other=await client(b);
   cursor=abrirCursor(file,scope,{criar:true});
   const ator=source.prepare("SELECT id,evento_id FROM usuario WHERE evento_id=? AND login=?").get('demo','a1');
