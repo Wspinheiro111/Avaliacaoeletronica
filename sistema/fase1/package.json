@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "test": "node --test",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "start:supervisionado": "node src/supervisor-local.js"
   },
   "engines": {
     "node": ">=22.13"
