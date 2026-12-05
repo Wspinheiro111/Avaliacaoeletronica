@@ -19,7 +19,7 @@ import { backupLocal } from '../src/backup-local.js';
 import { chaveRegistro } from '../src/seguranca-registros.js';
 import { fecharManifesto } from '../src/apuracao.js';
 import { exportarPostgres } from '../src/exportar-postgres.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { iniciarServidorPostgres } from '../scripts/runtime-http-ensaio.mjs';
 import { resumo } from '../scripts/carga-postgres.mjs';
 import {prepararReplicaCompeticao} from '../scripts/replica-competicao.mjs';
@@ -195,6 +195,18 @@ test('Competição sintética HTTP: 3 grupos, 90 assinaturas individuais, descar
   assert.equal((await req('classificacoes-demo/'+ranking.id,'GET',null,other)).status,404);
   const check=postgres?auditarPostgres(db,secret):auditarRegistros(file,secret);assert.equal(check.ok,true,JSON.stringify(check));assert.deepEqual(check.contagens,{enviadas:90,verificadas:90,rascunhos:0,manifestos:3,classificacoes:1});
   if(postgres){
+   if(process.env.W9_PG_BROWSER==='1'){
+    const cred=a.credenciais.find(c=>c.login==='coord');
+    const proof=await ok('planilhas/'+fichas[0].id+'/comprovante','GET',null,coord);
+    await new Promise((resolve,reject)=>{
+     const child=spawn('python',['scripts/e2e-impressao.py'],{stdio:['pipe','inherit','inherit'],env:Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)&&!['W9_SIGNING_KEY','W9_DATABASE_URL','DATABASE_URL'].includes(k)))});
+     const timeout=setTimeout(()=>{child.kill('SIGKILL');reject(Error('Timeout de impressão'));},90000);
+     child.once('error',e=>{clearTimeout(timeout);reject(e);});
+     child.once('close',code=>{clearTimeout(timeout);code===0?resolve():reject(Error('Impressão Chromium reprovada: '+code));});
+     child.stdin.on('error',e=>{clearTimeout(timeout);child.kill();reject(e);});
+     child.stdin.end(JSON.stringify({url:apiLocal().replace(/api\/$/,''),evento:'evento-a',login:cred.login,pin:cred.pin,ranking:ranking.id,hash:ranking.hash,codigo:proof.codigo}));
+    });
+   }
    replica=await prepararReplicaCompeticao(db,secret,dir,ranking);
    const dump=join(dir,'competition-dump.sql');
    execFileSync('pg_dump',['--no-owner','--no-acl','--exclude-table-data=w9_avaliacao.sessao',
