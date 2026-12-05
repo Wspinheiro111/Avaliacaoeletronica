@@ -1,8 +1,9 @@
 // Operador local. Sem servidor HTTP adicional, sem Supabase Auth ou chave no navegador.
 // Execução explícita, limitada e exclusivamente de demonstração até homologação.
 import {openConfiguredDb} from '../src/fase1-db.js';
-import {abrirCursor,sincronizarUm} from '../src/sync-cursor.js';
-import {identidade,lerProximoEvento,cursorInicial,cursorDoEnvelope,validarEnvelope} from '../src/sync-outbox.js';
+import {abrirCursor,reconstruirCursor,sincronizarUm} from '../src/sync-cursor.js';
+import {identidade} from '../src/sync-outbox.js';
+import {reconciliarPrefixo} from '../src/sync-reconciliacao.js';
 import {ingerir} from '../src/sync-central.js';
 const env=process.env;
 let source,cursor;
@@ -16,7 +17,7 @@ function urlCentral(value){
 }
 try{
  if(env.W9_SYNC_DEMO!=='1'||env.W9_DB_BACKEND!=='postgresql'||env.W9_PG_DEMO!=='1')fail('Sincronização experimental: exige W9_SYNC_DEMO=1, PostgreSQL local de demonstração');
- const acao=process.argv[2];if(!['iniciar','drenar','reconciliar'].includes(acao)||process.argv.length!==3)fail('Uso: node scripts/sincronizar-local.mjs iniciar|drenar|reconciliar');
+ const acao=process.argv[2];if(!['iniciar','drenar','reconciliar','reconstruir'].includes(acao)||process.argv.length!==3)fail('Uso: node scripts/sincronizar-local.mjs iniciar|drenar|reconciliar|reconstruir');
  if(!/^[1-9]\d*$/.test(env.W9_SYNC_EPOCA??''))fail('Época explícita obrigatória');
  const scope=identidade({org:env.W9_SYNC_ORG,evento:env.W9_SYNC_EVENTO,epoca:Number(env.W9_SYNC_EPOCA)});
  const local=new URL(env.W9_DATABASE_URL);
@@ -49,27 +50,17 @@ try{
   console.log(JSON.stringify({estado:resultado?.estado,confirmados,...cursor.estado()}));
   if(['quarentena','retry'].includes(resultado?.estado))process.exitCode=2;
  }else{
-  // Comparação somente leitura do prefixo confirmado, nunca destrava nem troca época.
-  const c=await connect();let localCursor=cursorInicial(),total=0;
+  const c=await connect();
   try{
-   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-   const {rows:[a]}=await c.query('SELECT epoca,seq,audit_id,hash,ativa,bloqueada FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user',[scope.org,scope.evento]);
-   if(!a||Number(a.epoca)!==scope.epoca)fail('Autoridade divergente');
-   const esperado=Number(a.seq);if(!Number.isSafeInteger(esperado)||esperado<0||esperado>100000)fail('Reconciliação excede o limite deste CLI');
-   while(total<esperado){
-    const {rows}=await c.query('SELECT seq,audit_id,hash,corpo FROM w9_sync.evento WHERE org=$1 AND evento=$2 AND epoca=$3 AND seq>$4 ORDER BY seq LIMIT 100',[scope.org,scope.evento,scope.epoca,total]);
-    if(!rows.length)fail('Lacuna na réplica central');
-    for(const r of rows){
-     const localEvent=lerProximoEvento(source,scope,localCursor,secret);
-     if(!localEvent||localEvent.hash!==r.hash||localEvent.corpo!==r.corpo||validarEnvelope(localEvent).seq!==Number(r.seq)||validarEnvelope(localEvent).auditId!==Number(r.audit_id))fail('Histórico central diverge da origem');
-     localCursor=cursorDoEnvelope(localEvent);total++;
-    }
+   if(acao==='reconstruir'){
+    if(env.W9_SYNC_RECONSTRUCAO_AUTORIZADA!=='1')fail('Reconstrução exige autorização operacional explícita e novo arquivo');
+    cursor=await reconstruirCursor(env.W9_SYNC_CURSOR,scope,source,secret,c);
+    console.log(JSON.stringify({estado:'checkpoint_reconstruido',...cursor.estado()}));
+   }else{
+    const r=await reconciliarPrefixo(c,source,scope,secret);
+    console.log(JSON.stringify({estado:'prefixo_conferido',total:r.total,hash:r.cursor.hash,pendenciasLocais:r.pendenciasLocais,ativa:r.ativa,bloqueada:r.bloqueada}));
    }
-   if(total!==esperado||localCursor.auditId!==Number(a.audit_id)||localCursor.hash!==a.hash)fail('Cursor central diverge da cadeia de eventos');
-   const faltam=lerProximoEvento(source,scope,localCursor,secret)!==null;
-   await c.query('COMMIT');
-   console.log(JSON.stringify({estado:'prefixo_conferido',total,hash:localCursor.hash,pendenciasLocais:faltam,ativa:a.ativa,bloqueada:a.bloqueada}));
-  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{await c.end();}
+  }finally{await c.end();}
  }
 }catch(e){
  // Erros de driver podem conter DSN, SQL ou dados pessoais. Não imprimir stack/mensagem.
