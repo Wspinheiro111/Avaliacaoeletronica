@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {openDb,seedDemo} from '../src/fase1-db.js';
+import {openDb,seedDemo,transaction} from '../src/fase1-db.js';
 import {createApp} from '../src/server.js';
 import {vincularChave} from '../src/vincular-chave.js';
 import {gerarPar,assinarDesafio} from '../public/assinatura-local.js';
@@ -99,6 +99,65 @@ try{
     pg('-c',`ALTER ROLE ${role} RESET session_replication_role`);
    }
    console.log('Manifesto PostgreSQL v8: oito divergências recusadas; sessão replica também recusada após checkout novo');
+   // Defaults de papel/banco e reconexão não podem produzir COMMIT assíncrono.
+   const banco=ident(process.env.PGDATABASE);
+   deriva(`ALTER ROLE ${role} SET synchronous_commit='off'`,
+    `ALTER ROLE ${role} RESET synchronous_commit`,'W9_PG_DURABILIDADE');
+   pg('-c',`ALTER DATABASE ${banco} SET synchronous_commit='off'`);
+   try{
+    assert.throws(()=>openPostgres(dsn),e=>e.code==='W9_PG_DURABILIDADE');
+    assert.throws(()=>openPostgres(admin.href,{administrativo:true}),e=>e.code==='W9_PG_DURABILIDADE');
+   }finally{pg('-c',`ALTER DATABASE ${banco} RESET synchronous_commit`);}
+   const duravel=openPostgres(dsn);
+   try{
+    assert.equal(duravel.prepare("SELECT current_setting('synchronous_commit') AS valor").get().valor,'on');
+    pg('-c',`ALTER ROLE ${role} SET synchronous_commit='off'`);
+    await esperar(11500);
+    assert.throws(()=>duravel.prepare('SELECT 1 AS ok').get(),e=>e.code==='W9_PG_DURABILIDADE');
+    assert.throws(()=>duravel.prepare('SELECT 1 AS ok').get(),e=>e.code==='W9_PG_INDISPONIVEL');
+   }finally{duravel.close();pg('-c',`ALTER ROLE ${role} RESET synchronous_commit`);}
+   const tentativa=openPostgres(dsn),marcador='durabilidade-'+randomBytes(8).toString('hex');
+   try{
+    assert.throws(()=>transaction(tentativa,()=>{
+     tentativa.prepare('INSERT INTO tentativa_login(chave,desde,quantidade) VALUES(?,?,?)').run(marcador,Date.now(),1);
+     tentativa.prepare("SELECT set_config('synchronous_commit','off',true)").get();
+    }),e=>e.code==='W9_PG_DURABILIDADE'||e instanceof AggregateError&&e.errors.some(x=>x.code==='W9_PG_DURABILIDADE'));
+   }finally{tentativa.close();}
+   const conferir=openPostgres(dsn);
+   try{assert.equal(conferir.prepare('SELECT count(*) AS n FROM tentativa_login WHERE chave=?').get(marcador).n,0);}
+   finally{conferir.close();}
+   // ALTER SYSTEM é restrito ao serviço descartável explicitamente criado pelo CI.
+   if(process.env.W9_PG_CI_CLUSTER_DISPOSABLE==='1'){
+    assert.equal(process.env.GITHUB_ACTIONS,'true');
+    assert.equal(process.env.PGDATABASE,'w9_test_ci');
+    assert.equal(process.env.PGUSER,'w9_ci');
+    async function aguardarGuc(nome,valor){
+     const limite=Date.now()+10000;
+     while(Date.now()<limite){
+      if(pg('-c','SHOW '+nome)===valor)return;
+      await esperar(100);
+     }
+     throw Error('Reload de configuração descartável não confirmado: '+nome);
+    }
+    for(const nome of ['fsync','full_page_writes']){
+     assert.equal(pg('-c','SHOW '+nome),'on');
+     assert.equal(pg('-c',`SELECT count(*) FROM pg_settings WHERE name='${nome}' AND sourcefile LIKE '%postgresql.auto.conf'`),'0');
+     pg('-c',`ALTER SYSTEM SET ${nome}='off'`);
+     try{
+      assert.equal(pg('-c','SELECT pg_reload_conf()'),'t');
+      await aguardarGuc(nome,'off');
+      assert.throws(()=>openPostgres(dsn),e=>e.code==='W9_PG_DURABILIDADE');
+      assert.throws(()=>openPostgres(admin.href,{administrativo:true}),e=>e.code==='W9_PG_DURABILIDADE');
+     }finally{
+      pg('-c','ALTER SYSTEM RESET '+nome);
+      assert.equal(pg('-c','SELECT pg_reload_conf()'),'t');
+      await aguardarGuc(nome,'on');
+     }
+    }
+    console.log('Durabilidade PostgreSQL: fsync e full_page_writes divergentes recusados no cluster isolado');
+   }
+   console.log('Durabilidade PostgreSQL: ROLE, DATABASE, reconexão e rollback antes de COMMIT validados');
+
   await validarRuntimePostgres({secret,key,primeira:a.id,segunda:b.id,tokenAntigo:token,dados,dsn});
    await validarSupervisor({dsn,secret,papel:papel.user});
    // Exercita os entrypoints reais com credenciais do proprietário, sem publicar PIN.
