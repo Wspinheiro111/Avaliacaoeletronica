@@ -52,7 +52,7 @@ jobs:
           node-version: '22.16.0'
       - run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y postgresql-client-16 poppler-utils
           echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
         with:
@@ -69,6 +69,8 @@ jobs:
       - run: node --test --test-name-pattern '^Competição' test/competicao-integrada.test.js
         env:
           W9_PG_COMPETICAO: '1'
+          W9_PG_BROWSER: '1'
+          W9_CHROMIUM: /usr/bin/google-chrome
           PGDATABASE: w9_test_competicao
   navegador:
     runs-on: ubuntu-latest
