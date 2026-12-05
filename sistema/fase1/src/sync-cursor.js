@@ -2,9 +2,10 @@
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync,openSync,closeSync} from 'node:fs';
 import {identidade,cursorInicial,cursorDoEnvelope,validarEnvelope,lerProximoEvento} from './sync-outbox.js';
+import {reconciliarPrefixo} from './sync-reconciliacao.js';
 const fail=m=>{throw Object.assign(Error(m),{code:'W9_SYNC_CURSOR'});};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-export function abrirCursor(path,scope,{criar=false}={}){
+function abrirCursorInterno(path,scope,{criar=false,inicial=cursorInicial()}={}){
  if(typeof path!=='string'||!path||path===':memory:'||path.startsWith('file:')||path.includes('\0'))fail('Arquivo de cursor privado obrigatório');
  const i=identidade(scope),key=JSON.stringify(i);
  if(criar){if(existsSync(path))fail('Cursor existente não será sobrescrito');closeSync(openSync(path,'wx',0o600));}
@@ -14,7 +15,7 @@ export function abrirCursor(path,scope,{criar=false}={}){
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
   if(criar){
    db.exec('CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), identidade TEXT NOT NULL, cursor TEXT NOT NULL, pendente TEXT, tentativas INTEGER NOT NULL DEFAULT 0, proxima INTEGER NOT NULL DEFAULT 0, bloqueio TEXT)');
-   db.prepare('INSERT INTO checkpoint(id,identidade,cursor) VALUES(1,?,?)').run(key,JSON.stringify(cursorInicial()));
+   db.prepare('INSERT INTO checkpoint(id,identidade,cursor) VALUES(1,?,?)').run(key,JSON.stringify(inicial));
   }
   const read=()=>{const row=db.prepare('SELECT * FROM checkpoint WHERE id=1').get();if(!row||row.identidade!==key)fail('Cursor pertence a outra autoridade');return {...row,cursor:JSON.parse(row.cursor),pendente:row.pendente===null?null:JSON.parse(row.pendente)};};
   read();
@@ -42,6 +43,15 @@ export function abrirCursor(path,scope,{criar=false}={}){
    close:()=>db.close()
   };
  }catch(e){db.close();throw e;}
+}
+export function abrirCursor(path,scope,{criar=false}={}){return abrirCursorInterno(path,scope,{criar});}
+// Não sobrescreve checkpoint existente nem troca autoridade: operador cria novo arquivo privado
+// somente após conferir cada evento confirmado contra a origem íntegra.
+export async function reconstruirCursor(path,scope,source,secret,client){
+ if(typeof path!=='string'||!path||existsSync(path))fail('Reconstrução exige novo arquivo de cursor');
+ const r=await reconciliarPrefixo(client,source,scope,secret);
+ if(!r.ativa||r.bloqueada)fail('Autoridade inativa ou em quarentena; reconstrução recusada');
+ return abrirCursorInterno(path,scope,{criar:true,inicial:r.cursor});
 }
 export async function sincronizarUm({source,cursor,secret,ingestao,agora=Date.now()}){
  const e=cursor.reservar(source,secret,agora);if(!e)return {estado:'sem_envio'};
