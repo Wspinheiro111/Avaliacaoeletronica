@@ -5,7 +5,7 @@ CREATE SCHEMA w9_sync;
 REVOKE ALL ON SCHEMA w9_sync FROM PUBLIC;
 CREATE TABLE w9_sync.autoridade(
  org TEXT NOT NULL, evento TEXT NOT NULL, epoca BIGINT NOT NULL CHECK(epoca>0),
- papel NAME NOT NULL UNIQUE, ativa BOOLEAN NOT NULL DEFAULT TRUE,
+ papel NAME NOT NULL UNIQUE, regulamento TEXT NOT NULL, versao_regulamento TEXT NOT NULL, ativa BOOLEAN NOT NULL DEFAULT TRUE,
  bloqueada BOOLEAN NOT NULL DEFAULT FALSE,
  seq BIGINT NOT NULL DEFAULT 0 CHECK(seq>=0), audit_id BIGINT NOT NULL DEFAULT 0 CHECK(audit_id>=0),
  hash TEXT NOT NULL DEFAULT repeat('0',64) CHECK(hash~'^[0-9a-f]{64}$'),
@@ -54,4 +54,18 @@ CREATE POLICY quarentena_propria ON w9_sync.quarentena
  WITH CHECK(EXISTS(SELECT 1 FROM w9_sync.autoridade a WHERE a.org=quarentena.org AND a.evento=quarentena.evento AND a.papel=current_user));
 REVOKE ALL ON ALL TABLES IN SCHEMA w9_sync FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA w9_sync FROM PUBLIC;
+-- Protege inclusive projetos Supabase com privilégios padrão antigos.
+DO $w9$
+DECLARE r text;
+BEGIN
+ FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN
+   EXECUTE format('REVOKE ALL ON SCHEMA w9_sync FROM %I',r);
+   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA w9_sync FROM %I',r);
+   EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA w9_sync FROM %I',r);
+   EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA w9_sync REVOKE ALL ON TABLES FROM %I',r);
+   EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA w9_sync REVOKE ALL ON SEQUENCES FROM %I',r);
+  END IF;
+ END LOOP;
+END $w9$;
 COMMIT;
