@@ -131,7 +131,8 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         expect(other.locator('#msg')).to_contain_text('Reabra a ficha antes de enviar')
         other.once('dialog', lambda d: d.accept())
         other.locator('#descartarLocal').click()
-        expect(other.locator('#estadoLocal')).to_contain_text('outra aba')
+        # Aguarda a resposta do descarte, não o texto anterior do autosave.
+        expect(other.locator('#estadoLocal')).to_have_text('Cópia local alterada em outra aba. Reabra a ficha.')
         expect(other.locator('#estadoLocal')).to_have_attribute('data-codigo', 'W9_RASCUNHO_CONFLITO')
         assert snapshot(other) == vencedora, 'Descarte obsoleto alterou a revisão ou a cifra vencedora'
         fresh = context.new_page()
