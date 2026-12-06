@@ -156,3 +156,35 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
           echo "W9_TEST_TLS_CA=$RUNNER_TEMP/w9-tls/ca.crt" >> "$GITHUB_ENV"
       - run: node scripts/validar-sync-tls17.mjs
+
+  laboratorio-compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      W9_LAB_DB_PORT: '35432'
+      W9_LAB_CONFIRMO: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: npm ci --no-audit --no-fund
+      - name: Preparar segredo efêmero e validar Compose
+        run: |
+          umask 077
+          openssl rand -hex 32 > "$RUNNER_TEMP/lab-admin"
+          echo "W9_LAB_ADMIN_FILE=$RUNNER_TEMP/lab-admin" >> "$GITHUB_ENV"
+          W9_LAB_ADMIN_FILE="$RUNNER_TEMP/lab-admin" docker compose -p w9-avaliacao-lab -f compose.homologacao.yml config --quiet
+      - run: docker compose -p w9-avaliacao-lab -f compose.homologacao.yml up -d --wait
+      - run: node scripts/preparar-laboratorio.mjs "$RUNNER_TEMP/w9-lab-privado"
+      - run: node --env-file="$RUNNER_TEMP/w9-lab-privado/runtime.env" scripts/smoke-laboratorio.mjs "$RUNNER_TEMP/w9-lab-privado"
+      - name: Recusar segunda inicialização
+        run: |
+          if node scripts/preparar-laboratorio.mjs "$RUNNER_TEMP/w9-lab-segundo"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/w9-lab-segundo"
+      - name: Limpeza apenas do projeto descartável do runner
+        if: always()
+        run: |
+          if [ -n "$W9_LAB_ADMIN_FILE" ] && [ -f "$W9_LAB_ADMIN_FILE" ]; then
+            docker compose -p w9-avaliacao-lab -f compose.homologacao.yml down -v
+          fi
