@@ -90,6 +90,48 @@ tela, os timers e o armazenamento; o revisor descarta respostas de uma seleção
 na atualização automática; o relógio do tablado vira "estimado" sem contato do servidor por 20 s; setas de
 movimento expiram em 60 s. O fluxo ao vivo respeita backpressure (encerra cliente lento ou buffer acima de 1 MiB).
 
+## Rodada 3 (reauditoria do SHA 32f534d)
+
+**Liberação (`validarLiberacao`, P2-F2-10).** O hash recalculável não autentica nada. Além do hash, o payload
+(esquema 2) é conferido contra o histórico imutável: conjunto exato de campos; estrutura de objeto (payload
+`null`, lista ou texto são recusados sem exceção); evento, apresentação, quesito, manifesto e autor; configuração
+(`null` só se o evento nunca teve configuração; senão `{versao,hash}` existente em `f2_config_evento`, igual à
+vigente e com revisor ligado no quesito); `versao_painel` em 64 hex; fichas (campos exatos, sem duplicata, conjunto
+exato, autor, hash e `nota` igual à nota assinada); `pendencias_resolvidas` iguais às pendências atuais, cada uma
+com ação `manter` registrada **antes** da liberação; autor com perfil revisor do quesito; e exatamente uma linha
+de auditoria `f2_liberar_quesito` (usuário, hash, quesito, versão do painel). Motivos: `payload com estrutura
+inválida`, `payload com campos inesperados ou ausentes`, `configuração removida`, `configuração divergente`,
+`configuração não é a vigente`, `nota divergente da ficha assinada`, `pendências divergentes`, `pendência sem
+resolução registrada antes da liberação`, `autor sem autorização de revisor do quesito`, `liberação sem trilha
+de auditoria correspondente`. O protocolo de assinatura da fase 1 não foi tocado.
+
+**Painel.** `versao` muda a cada alteração (inclusive comentário) e é a que o servidor confere (409
+`W9_FASE2_PAINEL_DESATUALIZADO`). `versao_decisao` exclui as ações do revisor que não mudam a decisão (comentários)
+e é usada pela tela 08: o rascunho guarda a `versao_decisao` em que o texto foi começado; se ela mudar, o texto é
+mantido, aparece o aviso e **Confirmar** só é liberado depois de o revisor marcar que reconferiu o painel atual.
+
+**Sessão (telas 08, 09, 16).** "Sair" limpa tela, armazenamento e timers na hora e só depois pede a revogação,
+com prazo de 5 s. O resultado é mostrado como é: *revogada no servidor* (HTTP 2xx), *o servidor já não a
+reconhecia* (401) ou *NÃO confirmada* (403, 500, falha de rede, prazo) com botão "Tentar revogar de novo". Toda
+requisição autenticada passa por `api()`, que registra um controle, descarta qualquer resposta de antes do fim da
+sessão (época) e transforma falha causada pelo fim da sessão em "sessão encerrada" (nunca em erro que apague o
+login). A tela 16 consulta a sessão periodicamente (`vigiarSessao`, 15 s).
+
+**Tela 09.** O indicador distingue *conectando*, *reconectando*, *conectado · aguardando painel*, *sem contato do
+servidor* e *ao vivo*; "ao vivo" só depois de um painel válido recebido na conexão atual. Silêncio acima de 30 s
+(sem fechar a conexão) derruba a conexão e reconecta; cada conexão tem um controle liberado ao terminar. Setas
+de movimento: visíveis enquanto `agora − instante < 60 s`; com 60 s exatos já expiraram; somem com a linha.
+
+**Tela 16.** O formulário guarda a versão de origem (imutável). Salvar e duplicar usam essa versão, não a global;
+uma operação por vez (botões desabilitados); leitura mais antiga que outra já aplicada é descartada; conflito com
+outra sessão mantém as edições e exige "Descartar minhas edições e recarregar" antes de salvar.
+
+**Isolamento.** O teste usa `git diff --no-renames --name-only` mais arquivos não rastreados e é exercitado em
+repositório Git real (modificado, adicionado, apagado, renomeado, workflow, não rastreado).
+
+**Ajustes só para teste:** `globalThis.W9_FASE2_AJUSTES` (`semSinalMs`, `silencioMs`, `vigiaMs`) encurta tempos no
+navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, `limiteBuffer` e `esperaMaxMs`.
+
 ## Dependências da fase 1 (não contornadas)
 
 | # | Dependência | Efeito hoje |
@@ -125,13 +167,17 @@ pode existir depois da incorporação, porque o outbox não está na base atual.
 
 - Painel ao vivo custa ~150 ms por ciclo com 20 grupos em SQLite local (medido no teste de carga).
 - Tabelas `f2_` só existem em SQLite até D1.
+- As setas de movimento são testadas com relógio controlado no módulo (`movimento.js`), não no navegador.
+- "Duplicar configuração" não tem teste em navegador (precisa de um segundo evento com configuração); a regra de
+  versão de origem é a mesma de "Salvar", testada no navegador, e `duplicarConfiguracao` é testada no servidor (não a rota HTTP).
+- A revogação remota só é confirmada pelo HTTP do servidor; sem rede a sessão continua válida lá até expirar.
 
 ## Como rodar
 
 ```
 cd sistema/fase2
-npm test                 # 39 testes (inclui isolamento e contrato com a fase 1)
-npm run test:navegador   # 7 testes reais em Chromium (telas 08, 09, 16)
+npm test                 # 49 testes (inclui isolamento e contrato com a fase 1)
+npm run test:navegador   # 18 testes reais em Chromium (telas 08, 09, 16)
 npm run start:demo       # demonstração sintética em http://localhost:8091/fase2/coordenacao
 ```
 

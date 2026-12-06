@@ -19,6 +19,8 @@ const ESTATICOS = {
   '/fase2/revisor.js': ['revisor.js', 'text/javascript; charset=utf-8'],
   '/fase2/coordenacao.js': ['coordenacao.js', 'text/javascript; charset=utf-8'],
   '/fase2/rodeio.js': ['rodeio.js', 'text/javascript; charset=utf-8'],
+  '/fase2/movimento.js': ['movimento.js', 'text/javascript; charset=utf-8'],
+  '/fase2/ligacao.js': ['ligacao.js', 'text/javascript; charset=utf-8'],
   '/fase2/fase2.css': ['fase2.css', 'text/css; charset=utf-8'],
 };
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -45,7 +47,7 @@ export function escritorDeFluxo(res, { limiteBuffer = 1 << 20, esperaMaxMs = 300
   };
 }
 
-export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2000, maxFluxos = 50, limiteBuffer, esperaMaxMs }) {
+export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2000, maxFluxos = 50, limiteBuffer, esperaMaxMs, batidaMs = 15000 }) {
   const verificar = criarVerificador(db, secret);
   const arquivos = Object.fromEntries(Object.entries(ESTATICOS).map(([k, [f, t]]) => [k, [readFileSync(new URL('../public/' + f, import.meta.url)), t]]));
   const fluxos = new Set();
@@ -92,7 +94,7 @@ export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2
       try {
         const painel = leitura(() => { const atual = usuarioDaSessao(db, req); if (atual.id !== u.id || atual.perfil !== 'coordenador') fail(401, 'Sessão alterada'); return painelCompartilhado(atual); });
         if (painel.versao !== fluxo.versao) { if (saida.escrever('event: painel\ndata: ' + JSON.stringify(painel) + '\n\n')) { fluxo.versao = painel.versao; fluxo.batida = 0; } }
-        else if (++fluxo.batida * intervaloMs >= 15000) { saida.escrever(': ativo\n\n'); fluxo.batida = 0; }
+        else if (++fluxo.batida * intervaloMs >= batidaMs) { saida.escrever(': ativo\n\n'); fluxo.batida = 0; }
       } catch (e) {
         saida.escrever('event: erro\ndata: ' + JSON.stringify({ status: e.status ?? 503, erro: e.status ? e.message : 'Servidor local indisponível' }) + '\n\n');
         fluxo.fim('erro');

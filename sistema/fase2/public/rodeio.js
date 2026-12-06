@@ -1,15 +1,25 @@
 // Tela 16 — configurar evento (modo rodeio). A configuração é versionada e trava ao fechar a primeira apresentação.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro } from './comum.js';
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, vigiarSessao } from './comum.js';
 
 const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
 const NOME = { correcao: 'Correção coreográfica', interpretacao: 'Interpretação artística', harmonia: 'Harmonia de conjunto', musica: 'Grupo musical', indumentaria: 'Indumentária', entrada: 'Coreografia de entrada', saida: 'Coreografia de saída' };
-let dados = null, ultimoAviso = null; // aviso de gravação sobrevive ao redesenho que segue o salvar
+// dados: último estado lido do servidor (nunca é alterado pelas edições).
+// form: o que a pessoa está editando, com a versão que o originou. Salvar e duplicar usam ESSA versão,
+// nunca a global, e as edições não são perdidas por uma atualização ou por um conflito (P3-F2-17).
+let dados = null, form = null, mensagem = null, ocupado = false, geracao = 0;
 $('#sair').addEventListener('click', sair);
-exigirLogin(['coordenador'], s => { $('#usuario').textContent = s.nome; carregar(); });
+document.addEventListener('w9-sessao-perdida', () => { dados = null; form = null; mensagem = null; geracao++; });
+exigirLogin(['coordenador'], s => { $('#usuario').textContent = s.nome; carregar(); vigiarSessao(globalThis.W9_FASE2_AJUSTES?.vigiaMs); });
 
 async function carregar() {
-  try { dados = await api('fase2/configuracao'); $('#conexao').textContent = '● carregado'; desenhar(); }
-  catch (e) { if (e.status !== 401 && e.status !== 403) mostrarErro($('#conteudo'), e); }
+  const minha = ++geracao;
+  try {
+    const d = await api('fase2/configuracao');
+    if (minha !== geracao) return; // chegou outra leitura depois: esta é antiga
+    dados = d; $('#conexao').textContent = '● carregado';
+    if (form && form.base !== dados.versao) form.conflito = dados.versao; // outra sessão salvou: mantém as edições e avisa
+    desenhar();
+  } catch (e) { if (!e.descartada && e.status !== 401 && e.status !== 403) mostrarErro($('#conteudo'), e); }
 }
 
 // Ponto de partida quando não há versão: mínimos permitidos, revisor ligado. Tempo fica vazio até ser informado.
@@ -18,10 +28,13 @@ const inicial = () => ({ esquema: 1, tipo: 'rodeio', modalidades: [{ id: 'dancas
   regras: { tempoMinutos: null, notasCegas: true, telao: false, recurso: false, sorteioDancas: 'livre' } });
 
 function desenhar() {
-  const c = structuredClone(dados.config ?? inicial()), impedido = dados.situacao?.estado === 'impedido_sem_configuracao', travada = dados.travada, main = $('#conteudo');
+  if (!dados || !sessao()) return;
+  form ??= { base: dados.versao, config: structuredClone(dados.config ?? inicial()), conflito: null };
+  const c = form.config, impedido = dados.situacao?.estado === 'impedido_sem_configuracao', travada = dados.travada, main = $('#conteudo');
   const dis = travada ? { disabled: true } : {};
-  const msg = h('div', {}, ultimoAviso ? h('div', { class: 'aviso' }, ultimoAviso) : null);
-  ultimoAviso = null;
+  const msg = h('div', {}, mensagem ? h('div', { class: mensagem.tipo, id: 'mensagem' }, mensagem.texto) : null);
+  mensagem = null;
+  const travado = ocupado || travada; // durante salvar/duplicar nada mais é aceito
   const tipo = h('select', { ...dis, onchange: e => { c.tipo = e.target.value; } }, ['rodeio', 'enart'].map(t => h('option', { value: t, selected: c.tipo === t }, t === 'rodeio' ? 'Rodeio' : 'ENART')));
   const modalidades = h('table', {}, h('tr', {}, h('th', {}, 'Modalidade'), h('th', {}, 'Categorias'), h('th', {}, 'Grupos previstos')),
     Object.entries(dados.modalidades).map(([id, m]) => {
@@ -47,14 +60,34 @@ function desenhar() {
     h('label', {}, 'Notas cegas', h('input', { value: 'ligado (garantido pela fase 1)', disabled: true })),
     h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.telao, ...dis, onchange: e => { r.telao = e.target.checked; } }), 'Telão (fase 4)'),
     h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.recurso, ...dis, onchange: e => { r.recurso = e.target.checked; } }), 'Recurso da entidade (fase 4)'));
-  const salvar = h('button', { type: 'button', ...dis, onclick: async () => {
-    try { const x = await api('fase2/configuracao', 'PUT', { versao: dados.versao, config: c }); ultimoAviso = x.repeticao ? 'Sem alterações.' : `Versão ${x.versao} salva.`; await carregar(); }
-    catch (e) { limpar(msg, h('div', { class: 'erro' }, e.message)); } } }, dados.versao ? 'Salvar nova versão →' : impedido ? 'Cadastro bloqueado' : 'Criar configuração →');
+  const salvar = h('button', { type: 'button', id: 'salvar', disabled: travado || form.conflito != null || undefined, onclick: async () => {
+    if (ocupado) return;
+    const f = form; ocupado = true; desenhar();
+    try {
+      const x = await api('fase2/configuracao', 'PUT', { versao: f.base, config: f.config });
+      form = null; mensagem = { tipo: 'aviso', texto: x.repeticao ? 'Sem alterações.' : `Versão ${x.versao} salva.` };
+    } catch (e) {
+      if (e.descartada) return;
+      mensagem = { tipo: 'erro', texto: e.status === 409 && !e.codigo ? 'Outra sessão salvou a configuração. Suas edições foram mantidas; confira e, se quiser, descarte-as e recarregue.' : e.message };
+    } finally { ocupado = false; }
+    await carregar();
+  } }, dados.versao ? 'Salvar nova versão →' : impedido ? 'Cadastro bloqueado' : 'Criar configuração →');
   const duplicar = h('div', { class: 'linha' });
   if (!travada) api('fase2/configuracao/eventos').then(evs => { if (!evs.length) return limpar(duplicar, h('span', { class: 'muted' }, 'Nenhum outro evento da organização com configuração para duplicar.'));
-    const sel = h('select', {}, evs.map(e => h('option', { value: e.id }, `${e.nome} · ${e.cidade} (v${e.versao})`)));
-    limpar(duplicar, sel, h('button', { type: 'button', class: 'sec', onclick: async () => { try { await api('fase2/configuracao/duplicar', 'POST', { origem_evento_id: sel.value, versao: dados.versao }); await carregar(); } catch (e) { limpar(msg, h('div', { class: 'erro' }, e.message)); } } }, 'Duplicar configuração'));
+    const sel = h('select', { disabled: ocupado || undefined }, evs.map(e => h('option', { value: e.id }, `${e.nome} · ${e.cidade} (v${e.versao})`)));
+    limpar(duplicar, sel, h('button', { type: 'button', class: 'sec', id: 'duplicar', disabled: ocupado || undefined, onclick: async () => {
+      if (ocupado) return;
+      const f = form; ocupado = true; desenhar();
+      try { await api('fase2/configuracao/duplicar', 'POST', { origem_evento_id: sel.value, versao: f.base }); form = null; mensagem = { tipo: 'aviso', texto: 'Configuração duplicada.' }; }
+      catch (e) { if (e.descartada) return; mensagem = { tipo: 'erro', texto: e.message }; }
+      finally { ocupado = false; }
+      await carregar();
+    } }, 'Duplicar configuração'));
   }).catch(() => {});
+  const aviso = form.conflito != null
+    ? h('div', { class: 'erro', id: 'conflito' }, `Outra sessão salvou a versão ${form.conflito}. Você está editando a partir da versão ${form.base}; suas edições foram mantidas e salvar será recusado até você descartá-las e recarregar. `,
+        h('button', { type: 'button', class: 'sec', id: 'descartar', onclick: () => { form = null; carregar(); } }, 'Descartar minhas edições e recarregar'))
+    : null;
   const capacidades = dados.capacidades ? h('div', { class: 'card' }, h('h2', {}, 'O que cada opção faz hoje'), h('table', {}, dados.capacidades.map(x => h('tr', {}, h('td', {}, x.opcao), h('td', {}, x.efeito), h('td', {}, x.ativo ? '✓' : h('span', { class: 'muted' }, 'registrado')))))) : null;
   limpar(main,
     dados.situacao?.estado === 'impedido_sem_configuracao'
@@ -65,6 +98,7 @@ function desenhar() {
     h('div', { class: 'card' }, h('h2', {}, 'Regras do evento'), regras),
     h('div', { class: 'card' }, h('h2', {}, 'Servidor local'), h('div', { class: 'muted' }, 'Situação dos tablets e da cópia na nuvem depende da sincronização da fase 1 (PR #3) e não é exibida nesta fase.')),
     capacidades,
+    aviso,
     h('div', { class: 'card' }, msg, h('div', { class: 'linha' }, salvar, h('div', { class: 'grow' }), duplicar)));
 }
-function desenharComo(c) { dados = { ...dados, config: c }; desenhar(); }
+const desenharComo = () => desenhar();

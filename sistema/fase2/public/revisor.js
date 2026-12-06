@@ -118,14 +118,34 @@ function desenharFicha(p, f) {
 // ficam em memória por apresentação e ação, e o foco/cursor é restaurado depois de redesenhar.
 function acaoComTexto(p, ref, rotulo, classe, executar) {
   const chave = p.apresentacao_id + '|' + ref;
+  const rasc = estado.rascunhos.get(chave); // { texto, decisao, reconferida }
   const area = h('textarea', { placeholder: 'Comentário obrigatório', maxlength: 2000, 'data-chave': chave });
-  area.value = estado.rascunhos.get(chave) ?? '';
-  area.addEventListener('input', () => estado.rascunhos.set(chave, area.value));
-  const confirmar = h('button', { type: 'button', class: classe, disabled: !coerente(p), onclick: async () => {
+  area.value = rasc?.texto ?? '';
+  // O rascunho guarda a versão da DECISÃO (fichas, pendências, devoluções) em que o texto foi começado.
+  // Se ela mudar, o texto continua, mas a confirmação exige reconferência explícita (P2-F2-05).
+  const vencido = () => { const r = estado.rascunhos.get(chave); return !!r && !!r.texto.trim() && r.decisao !== p.versao_decisao && r.reconferida !== p.versao_decisao; };
+  const aviso = h('div', { class: 'erro oculto', 'data-reconferir': chave });
+  const marca = h('input', { type: 'checkbox', 'data-reconferir-marca': chave, checked: rasc?.reconferida === p.versao_decisao, onchange: () => { const r = estado.rascunhos.get(chave); if (r) r.reconferida = marca.checked ? p.versao_decisao : null; sincronizar(); } });
+  const confirmar = h('button', { type: 'button', class: classe, onclick: async () => {
+    if (!coerente(p) || vencido()) return;
     if (!area.value.trim()) return area.focus();
     if (await executar(area.value.trim())) { estado.rascunhos.delete(chave); estado.abertos.delete(chave); desenhar(); }
   } }, 'Confirmar');
-  const caixa = h('div', { class: estado.abertos.has(chave) ? '' : 'oculto', style: 'display:grid;gap:6px;margin-top:6px' }, area, confirmar);
+  function sincronizar() {
+    const v = vencido(), r = estado.rascunhos.get(chave);
+    aviso.classList.toggle('oculto', !(r && r.texto.trim() && r.decisao !== p.versao_decisao));
+    confirmar.disabled = !coerente(p) || v;
+  }
+  limpar(aviso, 'O painel mudou depois que você começou este texto (fichas, pendências ou devoluções). O texto foi mantido. Confira o painel atual e marque a caixa para poder confirmar. ',
+    h('label', { class: 'linha' }, marca, 'Reconferi o painel atual e mantenho este texto'));
+  area.addEventListener('input', () => {
+    const t = area.value, r = estado.rascunhos.get(chave);
+    if (!t.trim() && !r?.reconferida) estado.rascunhos.delete(chave);
+    else estado.rascunhos.set(chave, { texto: t, decisao: r?.decisao ?? p.versao_decisao, reconferida: r?.reconferida ?? null });
+    sincronizar();
+  });
+  const caixa = h('div', { class: estado.abertos.has(chave) ? '' : 'oculto', style: 'display:grid;gap:6px;margin-top:6px' }, area, aviso, confirmar);
+  sincronizar();
   return h('div', {}, h('button', { type: 'button', class: classe, onclick: () => { caixa.classList.toggle('oculto'); if (caixa.classList.contains('oculto')) estado.abertos.delete(chave); else estado.abertos.add(chave); } }, rotulo), caixa);
 }
 function capturarFoco() {

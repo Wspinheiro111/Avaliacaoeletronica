@@ -29,43 +29,94 @@ const CHAVE = 'w9-fase2-sessao';
 export const sessao = () => { try { return JSON.parse(sessionStorage.getItem(CHAVE)); } catch { return null; } };
 
 // Atualizações periódicas e requisições em andamento da tela. Ao perder a sessão, tudo para.
+// "epoca" muda quando a sessão é perdida: qualquer resposta de uma requisição iniciada antes é descartada.
 const timers = new Set(), controles = new Set();
-let perfisDaTela = [], sessaoPerdida = false;
+let perfisDaTela = [], sessaoPerdida = false, epoca = 0;
 export function repetir(fn, ms) { const t = setInterval(fn, ms); timers.add(t); return t; }
 export function controle() { const c = new AbortController(); controles.add(c); return c; }
 export const liberarControle = c => controles.delete(c);
 const pararTudo = () => { for (const t of timers) clearInterval(t); timers.clear(); for (const c of controles) c.abort(); controles.clear(); };
+// Diagnóstico para teste: quantos controles e timers continuam vivos (não deve crescer com reconexões).
+globalThis.w9Diag = () => ({ controles: controles.size, timers: timers.size, sessaoPerdida, epoca });
+
+const erroSessao = () => Object.assign(new Error('Sessão encerrada'), { status: 401, descartada: true });
 
 // Perda de autorização (401/403, sessão revogada ou logout): para a atualização, remove da tela
 // tudo o que veio do servidor (notas, pareceres, nomes) e exige novo login (P2-F2-08).
-export function perderSessao(motivo = 'Sessão encerrada') {
+// neutro: motivo informativo (logout voluntário), não é erro.
+export function perderSessao(motivo = 'Sessão encerrada', { neutro = false } = {}) {
   if (sessaoPerdida) return;
-  sessaoPerdida = true;
+  sessaoPerdida = true; epoca++;
   sessionStorage.removeItem(CHAVE);
   pararTudo();
   for (const sel of ['#conteudo', 'main']) { const el = document.querySelector(sel); if (el) el.replaceChildren(); }
   for (const sel of ['#usuario', '#titulo', '#subtitulo']) { const el = document.querySelector(sel); if (el) el.textContent = ''; }
   const con = document.querySelector('#conexao'); if (con) con.textContent = '● ' + motivo;
   document.dispatchEvent(new CustomEvent('w9-sessao-perdida', { detail: motivo }));
-  mostrarLogin(perfisDaTela, motivo);
+  mostrarLogin(perfisDaTela, neutro ? null : motivo);
 }
 
-// Logout real: revoga a sessão no servidor pela rota da fase 1 (/api/logout) e só então limpa a tela (P2-F2-07).
+// Revogação remota: tem prazo e interpreta a resposta HTTP. Nunca é presumida (P2-F2-07).
+//   confirmada      HTTP 2xx: o servidor revogou a sessão
+//   ja_invalida     HTTP 401: o servidor já não reconhecia a sessão (revogada antes ou expirada)
+//   nao_confirmada  qualquer outra resposta, falha de rede ou prazo estourado: a sessão pode continuar válida
+export const PRAZO_REVOGACAO_MS = 5000;
+export async function revogarNoServidor(token, prazoMs = PRAZO_REVOGACAO_MS) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), prazoMs);
+  try {
+    const r = await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, signal: c.signal });
+    if (r.ok) return { estado: 'confirmada' };
+    if (r.status === 401) return { estado: 'ja_invalida' };
+    return { estado: 'nao_confirmada', motivo: 'o servidor respondeu HTTP ' + r.status };
+  } catch (e) {
+    return { estado: 'nao_confirmada', motivo: e.name === 'AbortError' ? 'sem resposta em ' + Math.round(prazoMs / 1000) + ' s' : 'sem comunicação com o servidor' };
+  } finally { clearTimeout(t); }
+}
+
+// Logout: a tela e os dados locais saem NA HORA; a revogação remota vem depois e o resultado é mostrado
+// com exatidão (confirmada, já inválida ou não confirmada, com opção de tentar de novo).
 export async function sair() {
   const s = sessao();
-  if (s) { try { await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + s.token } }); } catch { /* sem rede: a tela é limpa mesmo assim */ } }
-  perderSessao('Sessão encerrada');
+  perderSessao('Sessão encerrada neste aparelho', { neutro: true });
+  if (!s?.token) return { estado: 'sem_sessao' };
+  return concluirRevogacao(s.token);
+}
+async function concluirRevogacao(token) {
+  const area = document.querySelector('#login-aviso');
+  if (area) limpar(area, h('div', { class: 'aviso' }, 'Sessão encerrada neste aparelho. Revogando no servidor…'));
+  const r = await revogarNoServidor(token);
+  const alvo = document.querySelector('#login-aviso');
+  if (alvo) limpar(alvo, r.estado === 'confirmada' ? h('div', { class: 'aviso' }, 'Sessão encerrada neste aparelho e revogada no servidor.')
+    : r.estado === 'ja_invalida' ? h('div', { class: 'aviso' }, 'Sessão encerrada neste aparelho. O servidor já não a reconhecia.')
+    : h('div', { class: 'erro' }, `Sessão encerrada neste aparelho, mas a revogação no servidor NÃO foi confirmada (${r.motivo}). A sessão pode continuar válida até expirar; avise a coordenação.`,
+        h('div', {}, h('button', { type: 'button', class: 'sec', id: 'revogar-de-novo', onclick: () => concluirRevogacao(token) }, 'Tentar revogar de novo'))));
+  return r;
 }
 
 export async function api(caminho, metodo = 'GET', corpo, { sinal } = {}) {
+  const login = caminho === 'login';
+  if (!login && sessaoPerdida) throw erroSessao();
   const s = sessao();
-  if (!s && caminho !== 'login') { perderSessao('Login necessário'); throw Object.assign(new Error('Login necessário'), { status: 401 }); }
-  const r = await fetch('/api/' + caminho, { method: metodo, signal: sinal, headers: { ...(s && caminho !== 'login' ? { Authorization: 'Bearer ' + s.token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
-  const dados = await r.json().catch(() => ({}));
-  if ((r.status === 401 || r.status === 403) && caminho !== 'login') perderSessao(r.status === 401 ? 'Sessão inválida ou revogada' : 'Sem autorização');
-  if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || 'Falha ' + r.status), { status: r.status, codigo: dados.codigo });
-  return dados;
+  if (!s && !login) { perderSessao('Login necessário'); throw erroSessao(); }
+  const minha = epoca, c = controle();
+  if (sinal) { if (sinal.aborted) c.abort(); else sinal.addEventListener('abort', () => c.abort(), { once: true }); }
+  try {
+    const r = await fetch('/api/' + caminho, { method: metodo, signal: c.signal, headers: { ...(s && !login ? { Authorization: 'Bearer ' + s.token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
+    const dados = await r.json().catch(() => ({}));
+    // Resposta de uma requisição iniciada antes de a sessão acabar: nunca chega a quem pediu.
+    if (!login && (minha !== epoca || sessaoPerdida)) throw erroSessao();
+    if ((r.status === 401 || r.status === 403) && !login) { perderSessao(r.status === 401 ? 'Sessão inválida ou revogada' : 'Sem autorização'); throw Object.assign(new Error(dados.erro || dados.error || 'Sem autorização'), { status: r.status, codigo: dados.codigo }); }
+    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || 'Falha ' + r.status), { status: r.status, codigo: dados.codigo });
+    return dados;
+  } catch (e) {
+    // Falha de rede/cancelamento causada pelo fim da sessão: quem pediu recebe "sessão encerrada", nunca um erro que sobrescreva o login.
+    if (!login && !e.status && (minha !== epoca || sessaoPerdida)) throw erroSessao();
+    throw e;
+  } finally { liberarControle(c); }
 }
+
+// Confirma de tempos em tempos que a sessão ainda vale (telas sem fluxo próprio). 401/403 limpa a tela.
+export function vigiarSessao(ms = 15000) { return repetir(() => { api('fase2/configuracao').catch(() => {}); }, ms); }
 
 // Login pela rota da fase 1 (/api/login). Perfis aceitos variam por tela.
 export function exigirLogin(perfis, iniciar) {
@@ -78,8 +129,9 @@ export function exigirLogin(perfis, iniciar) {
 function mostrarLogin(perfis, aviso) {
   const caixa = h('div', { id: 'login', class: 'card' });
   const msg = h('div', { class: aviso ? 'erro' : 'erro oculto' }, aviso ?? '');
+  const detalhe = h('div', { id: 'login-aviso' });
   const form = h('form', {},
-    h('h2', {}, 'Entrar'),
+    h('h2', {}, 'Entrar'), detalhe,
     h('label', {}, 'Evento', h('input', { name: 'evento', required: true, autocomplete: 'off' })),
     h('label', {}, 'Login', h('input', { name: 'login', required: true, autocomplete: 'username' })),
     h('label', {}, 'PIN (6 dígitos)', h('input', { name: 'pin', required: true, inputmode: 'numeric', pattern: '\\d{6}', autocomplete: 'current-password', type: 'password' })),
@@ -101,4 +153,4 @@ function mostrarLogin(perfis, aviso) {
   limpar(document.querySelector('main'), caixa);
 }
 
-export function mostrarErro(alvo, e) { limpar(alvo, h('div', { class: 'erro' }, e.message || String(e))); }
+export function mostrarErro(alvo, e) { if (sessaoPerdida || e?.descartada) return; limpar(alvo, h('div', { class: 'erro' }, e.message || String(e))); }

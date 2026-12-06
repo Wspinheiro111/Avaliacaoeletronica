@@ -3,10 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { passwordHash, transaction } from '../../fase1/src/fase1-db.js';
+import { passwordHash, transaction, digest } from '../../fase1/src/fase1-db.js';
 import { previa } from '../../fase1/src/apuracao.js';
 import { compatibilidadeFicha, criarVerificador, manifestoDoEvento } from '../src/contexto.js';
-import { estadoQuesito, validarLiberacao, fichasDoQuesito, conferirLiberacao } from '../src/revisao.js';
+import { estadoQuesito, validarLiberacao, fichasDoQuesito, conferirLiberacao, contextoLiberacao, liberarQuesito, registrarAcao } from '../src/revisao.js';
 import { etapasDaApresentacao } from '../src/coordenacao.js';
 import { configuracaoVigente } from '../src/rodeio.js';
 import { escritorDeFluxo } from '../src/rotas.js';
@@ -29,7 +29,7 @@ async function liberarTudo(env, m) {
     assert.equal(r.status, 201, q + ': ' + JSON.stringify(r.dados));
   }
 }
-const painel = async env => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados;
+const painelCoord = async env => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados;
 
 test('P2-F2-01: etapas separadas; TPO pendente e REG sem registro nunca indicam prontidão', async t => {
   const env = await iniciar(t);
@@ -38,14 +38,14 @@ test('P2-F2-01: etapas separadas; TPO pendente e REG sem registro nunca indicam 
   const m = await novaApresentacao(env, 'Grupo etapas');
   await enviarTodas(env, m);
   await liberarTudo(env, m);
-  let linha = (await painel(env)).mapa[0];
+  let linha = (await painelCoord(env)).mapa[0];
   assert.equal(linha.revisaoConcluida, true);
   assert.equal(linha.etapas.tpo.ok, false); assert.equal(linha.prontaParaHomologar, false);
 
   // Cronômetro encerrado: TPO apurado. Mesmo assim REG continua sem registro: não fica pronta.
   assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord)).status, 201);
   assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar' }, tokens.coord)).status, 201);
-  const p = await painel(env);
+  const p = await painelCoord(env);
   linha = p.mapa[0];
   assert.equal(linha.etapas.tpo.ok, true); assert.equal(linha.etapas.configuracao.ok, true); assert.equal(linha.etapas.fichas.ok, true);
   assert.equal(linha.etapas.reg.ok, false); assert.equal(linha.apuracaoConcluida, false); assert.equal(linha.prontaParaHomologar, false);
@@ -81,7 +81,7 @@ test('P2-F2-02: manifesto com 3 avaliadores de Interpretação numa configuraç�
   await liberarTudo(env, m);
   await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord);
   await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar' }, tokens.coord);
-  const p = await painel(env), linha = p.mapa[0];
+  const p = await painelCoord(env), linha = p.mapa[0];
   assert.equal(linha.revisaoConcluida, true, 'as três fichas foram verificadas e liberadas');
   assert.deepEqual(linha.divergencias, [{ quesito: 'interpretacao', configurado: 5, manifesto: 3 }]);
   assert.equal(linha.etapas.configuracao.ok, false);
@@ -103,7 +103,7 @@ test('P2-F2-03: evento sem configuração e com manifesto fechado fica explicita
   assert.equal(env.db.prepare('SELECT count(*) n FROM f2_config_evento').get().n, 0, 'nenhuma configuração retroativa gravada');
   await enviarTodas(env, m);
   await liberarTudo(env, m);
-  const p = await painel(env);
+  const p = await painelCoord(env);
   assert.equal(p.impedimento.codigo, 'W9_FASE2_EVENTO_SEM_CONFIGURACAO');
   assert.ok(p.alertas.some(a => a.tipo === 'impedimento'));
   assert.equal(p.mapa[0].prontaParaHomologar, false);
@@ -121,7 +121,7 @@ test('P2-F2-03: com configuração cadastrada antes do manifesto o estado é "vi
   assert.equal(c.situacao.estado, 'vigente');
   const put = await req('/api/fase2/configuracao', 'PUT', { versao: 1, config: configRodeio() }, tokens.coord);
   assert.equal(put.status, 409); assert.equal(put.dados.codigo, 'W9_FASE2_CONFIGURACAO_TRAVADA');
-  assert.equal((await painel(env)).impedimento, null);
+  assert.equal((await painelCoord(env)).impedimento, null);
 });
 
 test('P2-F2-04: devolução retirada fica com autoria do revisor na auditoria; confirmação do avaliador é recusada (D3)', async t => {
@@ -132,6 +132,16 @@ test('P2-F2-04: devolução retirada fica com autoria do revisor na auditoria; c
   await enviarTodas(env, m);
   const url = '/api/fase2/revisao/' + m.id;
   const alvo = m.esperado.find(s => s.quesito === 'interpretacao').id;
+  // Fotografia da ficha assinada ANTES de qualquer ação: registro imutável da fase 1 + hash verificado + nota.
+  const foto = async () => ({
+    registro: db.prepare('SELECT payload, hash, assinatura FROM registro_enviado WHERE escala_id=?').get(alvo),
+    planilha: db.prepare('SELECT * FROM planilha WHERE escala_id=?').get(alvo),
+    verificado: criarVerificador(db, SEGREDO)('demo', alvo).hash,
+    painel: (await req(url, 'GET', null, ri)).dados.unidades.flatMap(u => u.fichas).find(f => f.escala_id === alvo),
+    total: db.prepare('SELECT count(*) n FROM registro_enviado').get().n,
+  });
+  const antes = await foto();
+  assert.ok(antes.registro && antes.verificado && antes.painel.hash === antes.verificado);
   let p = (await req(url, 'GET', null, ri)).dados;
   assert.equal((await req(url + '/acoes', 'POST', { acao: 'devolver', escala_id: alvo, texto: 'Rever', versao: p.versao }, ri)).status, 201);
   p = (await req(url, 'GET', null, ri)).dados;
@@ -143,9 +153,16 @@ test('P2-F2-04: devolução retirada fica com autoria do revisor na auditoria; c
   const aud = JSON.parse(db.prepare("SELECT depois FROM auditoria WHERE acao='f2_revisao_retirar_devolucao'").get().depois);
   assert.equal(aud.autoria, 'revisor');
   assert.equal(db.prepare("SELECT usuario_id FROM auditoria WHERE acao='f2_revisao_retirar_devolucao'").get().usuario_id, 'rev-interpretacao');
-  // A ficha assinada não muda: mesmo hash antes e depois.
-  const v = criarVerificador(db, SEGREDO)('demo', alvo);
-  assert.equal(v.hash, (await req(url, 'GET', null, ri)).dados.unidades.flatMap(u => u.fichas).find(f => f.escala_id === alvo).hash);
+  // A ficha assinada não mudou: o que foi fotografado ANTES da devolução é idêntico DEPOIS da retirada.
+  const depois = await foto();
+  assert.deepEqual(depois.registro, antes.registro);
+  assert.deepEqual(depois.planilha, antes.planilha);
+  assert.equal(depois.verificado, antes.verificado);
+  assert.equal(depois.painel.hash, antes.painel.hash);
+  assert.equal(depois.painel.nota, antes.painel.nota);
+  assert.equal(depois.total, antes.total);
+  const acoesReg = db.prepare("SELECT acao FROM f2_revisao_acao WHERE escala_id=? ORDER BY rowid").all(alvo).map(x => x.acao);
+  assert.deepEqual(acoesReg, ['devolver', 'retirar_devolucao'], 'só as ações do revisor foram gravadas; nenhuma confirmação do avaliador');
 });
 
 test('P2-F2-05/09: ação e liberação com versão desatualizada recebem 409; dois revisores simultâneos não liberam duas vezes', async t => {
@@ -214,6 +231,19 @@ test('P2-F2-06: ficha autenticada mas incompatível com o manifesto bloqueia a l
   const v = transaction(db, () => previa(db, coord, m.id, { tpo: 0, reg: 0, justificativa: 'contrato' }, id => trocado('demo', id)), { leitura: true });
   assert.equal(v.completa, false);
   assert.deepEqual(v.pendencias.filter(p => p.estado === 'snapshot_incompativel').map(p => p.id), [alvo.id], 'fase 1 recusa exatamente a mesma ficha');
+  // A tentativa de liberar, exercitada diretamente com a ficha incompatível: recusada e sem gravação.
+  const rev = db.prepare("SELECT * FROM usuario WHERE id='rev-correcao'").get();
+  const falhou = fn => { try { fn(); } catch (err) { return err; } return null; };
+  const err = falhou(() => transaction(db, () => liberarQuesito(db, rev, trocado, m.id, { manifesto_hash: m.hash, versao: e.versao })));
+  assert.equal(err?.status, 409); assert.match(err.message, /Liberação bloqueada: integridade/);
+  assert.equal(db.prepare('SELECT count(*) n FROM f2_liberacao').get().n, 0, 'nada foi gravado');
+  assert.equal(db.prepare("SELECT count(*) n FROM auditoria WHERE acao='f2_liberar_quesito'").get().n, 0);
+  // Com o verificador íntegro a mesma liberação passa: o bloqueio vinha mesmo da incompatibilidade.
+  const vOk = transaction(db, () => estadoQuesito(db, man, 'correcao', real, config), { leitura: true });
+  for (const x of vOk.pendencias.filter(x => !x.resolvida)) transaction(db, () => registrarAcao(db, rev, real, m.id, { acao: 'manter', pendencia_id: x.id, texto: 'ok', versao: transaction(db, () => estadoQuesito(db, man, 'correcao', real, config), { leitura: true }).versao }));
+  const vFinal = transaction(db, () => estadoQuesito(db, man, 'correcao', real, config), { leitura: true });
+  assert.equal(vFinal.estado, 'pronto');
+  assert.ok(transaction(db, () => liberarQuesito(db, rev, real, m.id, { manifesto_hash: m.hash, versao: vFinal.versao })).id);
 });
 
 test('P2-F2-07: logout pela rota da fase 1 revoga o token; a fase 2 passa a responder 401', async t => {
@@ -226,38 +256,100 @@ test('P2-F2-07: logout pela rota da fase 1 revoga o token; a fase 2 passa a resp
   assert.equal(env.db.prepare("SELECT count(*) n FROM auditoria WHERE acao='logout' AND usuario_id='rev-interpretacao'").get().n, 1);
 });
 
-test('P2-F2-10: verificação única da liberação recusa duplicata, falta, sobra, evento, quesito, manifesto, autor e hash', async t => {
+// Reconstrói um registro de liberação com o payload alterado e o hash RECALCULADO (hash recalculável não é autenticação).
+const forjar = (row, mexer, extra = {}) => { const p = JSON.parse(row.payload); const r = mexer(p); const payload = r === undefined ? JSON.stringify(p) : r; return { ...row, payload, hash: digest(payload), ...extra }; };
+
+async function cenarioLiberado(t) {
   const env = await iniciar(t);
   const { req, tokens, db } = env;
   assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
   const m = await novaApresentacao(env, 'Grupo liberação');
-  await enviarTodas(env, m);
+  await enviarTodas(env, m, s => s.usuario_id === 'i4' ? { interp: 3.5, semDescritivo: [4] } : {});
   await liberarTudo(env, m);
-  const row = db.prepare("SELECT * FROM f2_liberacao WHERE quesito='correcao'").get();
-  const verificar = criarVerificador(db, SEGREDO);
-  const man = manifestoDoEvento(db, 'demo', m.id), atuais = fichasDoQuesito(man, 'correcao', verificar);
-  assert.equal(validarLiberacao(row, man, 'correcao', atuais).valida, true);
-  assert.equal(conferirLiberacao(db, 'demo', verificar, row.id).valida, true);
-  const { digest } = await import('../../fase1/src/fase1-db.js');
-  const variar = (f, extra = {}) => { const p = JSON.parse(row.payload); f(p); const payload = JSON.stringify(p); return { ...row, payload, hash: digest(payload), ...extra }; };
+  const row = db.prepare("SELECT * FROM f2_liberacao WHERE quesito='interpretacao'").get();
+  const verificar = criarVerificador(db, SEGREDO), config = configuracaoVigente(db, 'demo').config;
+  const man = manifestoDoEvento(db, 'demo', m.id);
+  const estado = () => transaction(db, () => estadoQuesito(db, man, 'interpretacao', verificar, config), { leitura: true });
+  const pendencias = estado().pendencias;
+  const atuais = fichasDoQuesito(man, 'interpretacao', verificar);
+  const validar = r => validarLiberacao(r, man, 'interpretacao', atuais, r ? contextoLiberacao(db, man, 'interpretacao', r, pendencias) : undefined);
+  return { env, m, man, row, validar, pendencias, estado, verificar };
+}
+
+test('P2-F2-10: liberação adulterada com hash recalculado é recusada em cada invariante; nunca lança exceção', async t => {
+  const { env, row, validar, pendencias, man } = await cenarioLiberado(t);
+  const { db } = env;
+  assert.ok(pendencias.length >= 1 && pendencias.every(x => x.resolvida), 'cenário com pendências resolvidas');
+  assert.equal(validar(row).valida, true, 'a original passa');
+  assert.equal(conferirLiberacao(db, 'demo', criarVerificador(db, SEGREDO), row.id).valida, true);
   const casos = {
-    'ficha duplicada': variar(p => { p.fichas.push(p.fichas[0]); }),
-    'conjunto de fichas divergente': variar(p => { p.fichas.pop(); }),
-    'avaliador divergente': variar(p => { p.fichas[0].usuario_id = 'a2'; }),
-    'ficha divergente': variar(p => { p.fichas[0].hash = 'f'.repeat(64); }),
-    'evento divergente': variar(p => { p.evento_id = 'outro'; }),
-    'apresentação divergente': variar(p => { p.apresentacao_id = 'outra'; }),
-    'quesito divergente': variar(p => { p.quesito = 'harmonia'; }),
-    'manifesto divergente': variar(p => { p.manifesto_hash = 'x'; }),
-    'autor divergente': variar(p => { p.usuario_id = 'rev-harmonia'; }),
-    'esquema de liberação não suportado': variar(p => { p.esquema = 1; }),
-    'payload adulterado': { ...row, payload: row.payload.replace('"correcao"', '"correcao" ') },
+    'nota divergente da ficha assinada': forjar(row, p => { p.fichas[0].nota = 99; }),
+    'configuração removida': forjar(row, p => { p.configuracao = null; }),
+    'configuração com estrutura inválida': forjar(row, p => { delete p.configuracao.hash; }),
+    'configuração divergente': forjar(row, p => { p.configuracao.versao = 7; }),
+    'configuração divergente ': forjar(row, p => { p.configuracao.hash = 'a'.repeat(64); }),
+    'payload com campos inesperados ou ausentes': forjar(row, p => { delete p.versao_painel; }),
+    'payload com campos inesperados ou ausentes ': forjar(row, p => { p.extra = 1; }),
+    'versão do painel ausente ou inválida': forjar(row, p => { p.versao_painel = 'abc'; }),
+    'pendências divergentes': forjar(row, p => { p.pendencias_resolvidas = []; }),
+    'pendências divergentes ': forjar(row, p => { p.pendencias_resolvidas = [...p.pendencias_resolvidas, 'f'.repeat(64)].sort(); }),
+    'pendências duplicadas ou fora de ordem': forjar(row, p => { p.pendencias_resolvidas = [...p.pendencias_resolvidas, ...p.pendencias_resolvidas]; }),
+    'pendências com estrutura inválida': forjar(row, p => { p.pendencias_resolvidas = [1]; }),
+    'ficha com estrutura inválida': forjar(row, p => { p.fichas[0].extra = true; }),
+    'ficha duplicada': forjar(row, p => { p.fichas.push(p.fichas[0]); }),
+    'conjunto de fichas divergente': forjar(row, p => { p.fichas.pop(); }),
+    'avaliador divergente': forjar(row, p => { p.fichas[0].usuario_id = 'a2'; }),
+    'ficha divergente': forjar(row, p => { p.fichas[0].hash = 'f'.repeat(64); }),
+    'evento divergente': forjar(row, p => { p.evento_id = 'outro'; }),
+    'apresentação divergente': forjar(row, p => { p.apresentacao_id = 'outra'; }),
+    'quesito divergente': forjar(row, p => { p.quesito = 'harmonia'; }),
+    'manifesto divergente': forjar(row, p => { p.manifesto_hash = 'x'; }),
+    'autor divergente': forjar(row, p => { p.usuario_id = 'rev-harmonia'; }),
+    'esquema de liberação não suportado': forjar(row, p => { p.esquema = 1; }),
+    'payload com estrutura inválida': forjar(row, () => 'null'),
+    'payload com estrutura inválida ': forjar(row, () => '[]'),
+    'payload com estrutura inválida  ': forjar(row, () => '"x"'),
+    'payload ilegível': forjar(row, () => '{não é json'),
+    'payload adulterado': { ...row, payload: row.payload.replace('"interpretacao"', '"interpretacao" ') },
+    // Autor consistente entre registro e payload, mas sem autorização ou sem trilha de auditoria.
+    'autor sem autorização de revisor do quesito': forjar(row, p => { p.usuario_id = 'rev-harmonia'; }, { usuario_id: 'rev-harmonia' }),
+    'autor sem autorização de revisor do quesito ': forjar(row, p => { p.usuario_id = 'coord'; }, { usuario_id: 'coord' }),
+    'autor sem autorização de revisor do quesito  ': forjar(row, p => { p.usuario_id = 'i1'; }, { usuario_id: 'i1' }),
+    'autor sem autorização de revisor do quesito   ': forjar(row, p => { p.usuario_id = 'fantasma'; }, { usuario_id: 'fantasma' }),
   };
-  for (const [motivo, r] of Object.entries(casos)) assert.equal(validarLiberacao(r, man, 'correcao', atuais).motivo, motivo, motivo);
-  // Sobra: uma ficha a mais, de outro quesito.
-  const sobra = variar(p => { const s = m.esperado.find(x => x.quesito === 'harmonia'); p.fichas.push({ escala_id: s.id, usuario_id: s.usuario_id, hash: 'h' }); });
-  assert.equal(validarLiberacao(sobra, man, 'correcao', atuais).motivo, 'conjunto de fichas divergente');
-  assert.equal(conferirLiberacao(db, 'demo', verificar, 'nao-existe').valida, false);
+  db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)').run('rev-int-2', 'demo', 'Revisor interpretação 2', 'rev-int-2', passwordHash(PIN_EXTRA), 'revisor', 'interpretacao');
+  casos['liberação sem trilha de auditoria correspondente'] = forjar(row, p => { p.usuario_id = 'rev-int-2'; }, { usuario_id: 'rev-int-2' });
+  casos['liberação sem trilha de auditoria correspondente '] = forjar(row, p => { p.versao_painel = '0'.repeat(64); });
+  casos['pendência sem resolução registrada antes da liberação'] = { ...row, em: '2000-01-01T00:00:00.000Z' };
+  for (const [motivo, r] of Object.entries(casos)) {
+    let v; assert.doesNotThrow(() => { v = validar(r); }, motivo);
+    assert.equal(v.valida, false, motivo);
+    assert.equal(v.motivo, motivo.trim(), motivo);
+  }
+  assert.equal(validar(undefined).motivo, 'inexistente');
+  assert.equal(validarLiberacao(row, man, 'interpretacao', [], undefined).valida, false, 'sem contexto não valida');
+});
+
+test('P2-F2-10: liberação forjada inserida direto no banco não conta como liberada (estado, conferirLiberacao e coordenação)', async t => {
+  const { env, row } = await cenarioLiberado(t);
+  const { req, tokens, db } = env;
+  const m2 = await novaApresentacao(env, 'Grupo forjado');
+  await enviarTodas(env, m2);
+  const url = '/api/fase2/revisao/' + m2.id, tk = tokens['rev-interpretacao'];
+  assert.equal((await req(url, 'GET', null, tk)).dados.estado, 'pronto');
+  const p = JSON.parse(row.payload);
+  const forj = JSON.stringify({ ...p, apresentacao_id: m2.id, manifesto_hash: m2.hash, fichas: m2.esperado.filter(s => s.quesito === 'interpretacao').map(s => ({ escala_id: s.id, usuario_id: s.usuario_id, hash: 'f'.repeat(64), nota: 99 })), pendencias_resolvidas: [] });
+  db.prepare('INSERT INTO f2_liberacao VALUES(?,?,?,?,?,?,?,?,?)').run('forjada', 'demo', m2.id, 'interpretacao', 'revisor', forj, digest(forj), 'rev-interpretacao', new Date().toISOString());
+  const painel = (await req(url, 'GET', null, tk)).dados;
+  assert.equal(painel.estado, 'integridade');
+  assert.equal(painel.liberacao.valida, false);
+  assert.equal(conferirLiberacao(db, 'demo', criarVerificador(db, SEGREDO), 'forjada').valida, false);
+  const linha = (await painelCoord(env)).mapa.find(x => x.apresentacao_id === m2.id);
+  assert.equal(linha.quesitos.interpretacao.estado, 'integridade');
+  assert.equal(linha.revisaoConcluida, false);
+  // E a rota de liberar não permite "sobrescrever" a forjada: já existe registro (UNIQUE) e o estado não é "pronto".
+  const r = await req(url + '/liberar', 'POST', { manifesto_hash: m2.hash, versao: painel.versao }, tk);
+  assert.equal(r.status, 409);
 });
 
 test('Isolamento entre eventos: revisor de outro evento não vê nem age em apresentações do evento demo', async t => {
@@ -339,4 +431,87 @@ test('Banco com esquema da rodada 1 (sem retirar_devolucao) é recusado com cód
   const { db } = criarBanco(t);
   db.exec("CREATE TABLE f2_revisao_acao(id TEXT PRIMARY KEY, acao TEXT CHECK(acao IN ('comentar','manter','devolver','encerrar_devolucao')))");
   assert.throws(() => instalarFase2(db), e => e.code === 'W9_FASE2_ESQUEMA_ANTERIOR' || e.codigo === 'W9_FASE2_ESQUEMA_ANTERIOR' || /esquema anterior/.test(e.message));
+});
+
+// Cliente HTTP realmente lento: socket TCP real que envia a requisição e nunca lê a resposta.
+test('P3-F2-13: cliente TCP que não lê é desconectado pelo escritor do fluxo (backpressure real do kernel)', async t => {
+  const http = await import('node:http'), net = await import('node:net');
+  const eventos = [];
+  let escritas = 0;
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    let timer;
+    const w = escritorDeFluxo(res, { limiteBuffer: 64 << 20, esperaMaxMs: 400 }, motivo => { eventos.push(motivo); clearInterval(timer); res.destroy(); });
+    const bloco = 'data: ' + 'x'.repeat(256 * 1024) + '\n\n';
+    timer = setInterval(() => { if (w.escrever(bloco)) escritas++; }, 10);
+    res.on('close', () => clearInterval(timer));
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  t.after(() => { srv.closeAllConnections?.(); srv.close(); });
+  const lento = net.connect(srv.address().port, '127.0.0.1');
+  t.after(() => lento.destroy());
+  await new Promise(r => lento.once('connect', r));
+  lento.pause(); // nunca consome
+  lento.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n');
+  for (let i = 0; i < 100 && !eventos.length; i++) await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(eventos, ['cliente lento'], 'o servidor encerrou o fluxo do cliente que não drena');
+  const antes = escritas;
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(escritas, antes, 'depois de encerrado não há mais escrita nem timer vivo');
+  assert.equal(eventos.length, 1, 'encerrado uma única vez');
+});
+
+test('P3-F2-13: fluxo ao vivo do app encerra por buffer excedido e libera o fluxo; cliente rápido segue recebendo', async t => {
+  const env = await iniciar(t, { limiteBuffer: 50 }); // qualquer painel passa de 50 bytes
+  const r = await fetch(env.base + '/api/fase2/coordenacao/ao-vivo', { headers: { Authorization: 'Bearer ' + env.tokens.coord } });
+  assert.equal(r.status, 200);
+  const rd = r.body.getReader();
+  const fim = await Promise.race([rd.read().then(x => x.done ? 'fim' : 'dados'), new Promise(res => setTimeout(() => res('pendente'), 3000))]);
+  assert.equal(fim, 'fim', 'a conexão foi encerrada pelo servidor');
+  for (let i = 0; i < 50 && env.f2.fluxos.size; i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(env.f2.fluxos.size, 0);
+  // Controle: com o limite normal o mesmo cliente recebe o painel e a conexão permanece aberta.
+  const env2 = await iniciar(t);
+  const r2 = await fetch(env2.base + '/api/fase2/coordenacao/ao-vivo', { headers: { Authorization: 'Bearer ' + env2.tokens.coord } });
+  const rd2 = r2.body.pipeThrough(new TextDecoderStream()).getReader();
+  assert.match((await rd2.read()).value, /^event: painel/);
+  assert.equal(env2.f2.fluxos.size, 1); await rd2.cancel();
+});
+
+test('P2-F2-05: versao_decisao ignora comentários e muda com devolução e retirada; versao muda sempre', async t => {
+  const env = await iniciar(t);
+  const { req, tokens } = env, ri = tokens['rev-interpretacao'];
+  assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
+  const m = await novaApresentacao(env, 'Grupo versão da decisão');
+  await enviarTodas(env, m, s => s.usuario_id === 'i1' ? { interp: 4 } : {});
+  const url = '/api/fase2/revisao/' + m.id;
+  const ler = async () => (await req(url, 'GET', null, ri)).dados;
+  const alvo = m.esperado.find(s => s.quesito === 'interpretacao').id;
+  const p0 = await ler();
+  assert.match(p0.versao, /^[0-9a-f]{64}$/); assert.match(p0.versao_decisao, /^[0-9a-f]{64}$/);
+  assert.notEqual(p0.versao, p0.versao_decisao);
+  assert.deepEqual((await ler()).versao_decisao, p0.versao_decisao, 'leitura repetida não muda nada');
+
+  // Comentário: o painel (versao) muda, a decisão não.
+  assert.equal((await req(url + '/acoes', 'POST', { acao: 'comentar', escala_id: alvo, texto: 'Anotação', versao: p0.versao }, ri)).status, 201);
+  const p1 = await ler();
+  assert.notEqual(p1.versao, p0.versao);
+  assert.equal(p1.versao_decisao, p0.versao_decisao, 'comentar não altera o contexto da decisão');
+
+  // Devolução: muda a decisão.
+  assert.equal((await req(url + '/acoes', 'POST', { acao: 'devolver', escala_id: alvo, texto: 'Rever', versao: p1.versao }, ri)).status, 201);
+  const p2 = await ler();
+  assert.notEqual(p2.versao_decisao, p1.versao_decisao);
+  assert.notEqual(p2.versao, p1.versao);
+
+  // Retirada da devolução: muda de novo em relação ao estado devolvido.
+  assert.equal((await req(url + '/acoes', 'POST', { acao: 'retirar_devolucao', escala_id: alvo, texto: 'Retirar', versao: p2.versao }, ri)).status, 201);
+  const p3 = await ler();
+  assert.notEqual(p3.versao_decisao, p2.versao_decisao);
+
+  // Ação com a versão anterior à devolução é recusada e não grava nada.
+  const antes = env.db.prepare('SELECT count(*) n FROM f2_revisao_acao').get().n;
+  const velha = await req(url + '/acoes', 'POST', { acao: 'comentar', escala_id: alvo, texto: 'Decisão antiga', versao: p1.versao }, ri);
+  assert.equal(velha.status, 409); assert.equal(velha.dados.codigo, 'W9_FASE2_PAINEL_DESATUALIZADO');
+  assert.equal(env.db.prepare('SELECT count(*) n FROM f2_revisao_acao').get().n, antes);
 });

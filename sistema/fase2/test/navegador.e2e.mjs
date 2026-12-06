@@ -22,22 +22,26 @@ let navegador;
 test.before(async () => { navegador = await chromium.launch(process.env.W9_CHROMIUM ? { executablePath: process.env.W9_CHROMIUM } : {}); registro('chromium ' + navegador.version() + ' · evidências em ' + EVID); });
 test.after(() => navegador?.close());
 
-async function abrir(env, tela, login, pin) {
+// ajustes: encurta tempos da tela no navegador de teste (globalThis.W9_FASE2_AJUSTES); esperar:false só envia o login.
+async function abrir(env, tela, login, pin, { ajustes, esperar = true, pronto } = {}) {
   const ctx = await navegador.newContext({ viewport: { width: 1366, height: 900 } });
+  if (ajustes) await ctx.addInitScript(a => { globalThis.W9_FASE2_AJUSTES = a; }, ajustes);
   const page = await ctx.newPage();
   page.on('pageerror', e => registro(`[${tela}] erro de página: ${e.message}`));
+  const erros = []; page.on('pageerror', e => erros.push(e.message));
+  if (pronto) await pronto(page);
   await page.goto(env.base + '/fase2/' + tela);
   await page.fill('input[name=evento]', 'demo');
   await page.fill('input[name=login]', login);
   await page.fill('input[name=pin]', pin);
   await page.click('#login button[type=submit]');
-  await page.waitForFunction(() => !document.querySelector('#login') && document.querySelector('#conteudo')?.children.length > 0);
-  return { ctx, page, token: () => page.evaluate(() => JSON.parse(sessionStorage.getItem('w9-fase2-sessao'))?.token) };
+  if (esperar) await page.waitForFunction(() => !document.querySelector('#login') && document.querySelector('#conteudo')?.children.length > 0);
+  return { ctx, page, erros, token: () => page.evaluate(() => JSON.parse(sessionStorage.getItem('w9-fase2-sessao'))?.token) };
 }
 const foto = (page, nome) => page.screenshot({ path: join(EVID, nome + '.png'), fullPage: true });
 
-async function cenario(t) {
-  const env = await iniciar(t, { intervaloMs: 500 });
+async function cenario(t, opcoes = {}) {
+  const env = await iniciar(t, { intervaloMs: 500, ...opcoes });
   assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
   const a = await novaApresentacao(env, 'CTG Alfa (fictício)');
   const b = await novaApresentacao(env, 'CTG Beta (fictício)');
@@ -65,36 +69,341 @@ test('Tela 08: troca rápida de grupo descarta resposta atrasada e nunca mistura
   await page.unroute('**/api/fase2/revisao/' + b.id);
 });
 
-test('Tela 08: rascunho sobrevive à atualização automática; versão velha recebe 409 na tela', async t => {
+// Segura a PRIMEIRA resposta que casa: busca no servidor na hora (dados válidos) e só entrega à página em liberar().
+// Serve para provar que uma resposta atrasada, chegando depois do fim da sessão, não repovoa a tela.
+async function reter(page, casa) {
+  let liberar; const portao = new Promise(r => { liberar = r; });
+  let pegou; const pronto = new Promise(r => { pegou = r; });
+  let usada = false;
+  const tratador = async route => {
+    const req = route.request();
+    if (usada || !casa(new URL(req.url()), req)) return route.fallback();
+    usada = true;
+    const resp = await route.fetch();
+    pegou(resp.status());
+    await portao;
+    await route.fulfill({ response: resp }).catch(() => {});
+  };
+  await page.route('**/api/**', tratador);
+  return { pronto, liberar, desligar: () => page.unroute('**/api/**', tratador) };
+}
+// Chama a API pelo mesmo módulo da tela (mesma sessão, mesma época): usado para provocar 401/403 sem esperar o ciclo de atualização.
+const chamarApi = (page, caminho) => page.evaluate(c => import('/fase2/comum.js').then(m => m.api(c).then(() => 'ok', e => e.status)), caminho);
+const soLogin = page => page.locator('#conteudo').evaluate(el => [...el.children].map(c => c.id));
+const semDadosNaTela = async (page, ...proibidos) => {
+  assert.deepEqual(await soLogin(page), ['login'], 'só o formulário de login');
+  const texto = await page.locator('body').textContent();
+  for (const p of proibidos) assert.doesNotMatch(texto, p, 'dado da sessão encerrada reapareceu: ' + p);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('w9-fase2-sessao')), null);
+};
+
+test('Tela 08 (P2-F2-05): atualização automática sem bloquear GET mantém o rascunho; mudança relevante exige reconferência', async t => {
   const { env, a } = await cenario(t);
-  const { ctx, page } = await abrir(env, 'revisor', 'rev-interpretacao', PIN_EXTRA);
+  const { ctx, page, erros } = await abrir(env, 'revisor', 'rev-interpretacao', PIN_EXTRA);
   t.after(() => ctx.close());
+  const posts = [], dialogos = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/revisao/')) posts.push(r.url()); });
+  page.on('dialog', async d => { dialogos.push(d.message()); await d.dismiss(); });
   await page.locator('tr.celula', { hasText: 'CTG Alfa' }).click();
   await page.waitForSelector('text=Revisão · Interpretação');
   await page.locator('#conteudo tr.celula', { hasText: 'Av.' }).first().click().catch(() => {});
   await page.getByRole('button', { name: 'Comentar', exact: true }).click();
   const area = page.locator('textarea[data-chave*="|comentar|"]');
+  const confirmar = page.locator('textarea[data-chave*="|comentar|"] ~ button');
+  const aviso = page.locator('[data-reconferir*="|comentar|"]');
+  const marca = page.locator('[data-reconferir-marca*="|comentar|"]');
   await area.fill('Conferir item 4 com o vídeo');
-  await espera(6000); // atualização automática a cada 5 s redesenha a tela
-  assert.equal(await area.inputValue(), 'Conferir item 4 com o vídeo');
-  assert.equal(await area.isVisible(), true);
-  assert.equal(await area.evaluate(el => document.activeElement === el), true, 'foco restaurado');
-  registro('[08] rascunho preservado após atualização automática');
-  await foto(page, '08-rascunho-preservado');
-
-  // Outra sessão do revisor age; a tela ainda não atualizou (consultas GET retidas) e tenta comentar com a versão velha.
   const outro = (await env.req('/api/login', 'POST', { evento: 'demo', login: 'rev-interpretacao', pin: PIN_EXTRA })).dados.token;
-  await page.route('**/api/fase2/revisao**', r => r.request().method() === 'GET' ? r.abort() : r.continue());
-  const v = (await env.req('/api/fase2/revisao/' + a.id, 'GET', null, outro)).dados.versao;
-  assert.equal((await env.req('/api/fase2/revisao/' + a.id + '/acoes', 'POST', { acao: 'comentar', texto: 'Outra sessão', versao: v }, outro)).status, 201);
-  const alerta = new Promise(r => page.once('dialog', async d => { r(d.message()); await d.dismiss(); }));
-  await page.locator('textarea[data-chave*="|comentar|"] + button').click();
-  const msg = await alerta;
-  registro('[08] ação com versão velha: ' + msg);
-  assert.match(msg, /painel mudou/);
-  await page.unroute('**/api/fase2/revisao**');
-  const hist = env.db.prepare("SELECT count(*) n FROM f2_revisao_acao WHERE acao='comentar'").get().n;
-  assert.equal(hist, 1, 'só o comentário da outra sessão foi gravado');
+  const url = '/api/fase2/revisao/' + a.id;
+  const p0 = (await env.req(url, 'GET', null, outro)).dados;
+  const fichas = p0.unidades.flatMap(u => u.fichas).filter(f => f.estado === 'verificado');
+  const comentarios = () => env.db.prepare("SELECT count(*) n FROM f2_revisao_acao WHERE acao='comentar'").get().n;
+
+  // 1) Outra sessão só COMENTA: o painel muda (versão), a decisão não. A atualização automática chega livre (sem bloquear GET).
+  assert.equal((await env.req(url + '/acoes', 'POST', { acao: 'comentar', escala_id: fichas[0].escala_id, texto: 'Outra sessão', versao: p0.versao }, outro)).status, 201);
+  await page.waitForFunction(() => document.body.textContent.includes('Outra sessão'), null, { timeout: 12000 });
+  assert.equal(await area.inputValue(), 'Conferir item 4 com o vídeo', 'texto mantido após a atualização');
+  assert.equal(await aviso.evaluate(el => el.classList.contains('oculto')), true, 'sem aviso: a decisão não mudou');
+  assert.equal(await confirmar.isDisabled(), false);
+  await confirmar.click();
+  await page.waitForFunction(t => [...document.querySelectorAll('td')].some(td => td.textContent === t), 'Conferir item 4 com o vídeo', { timeout: 8000 });
+  assert.equal(comentarios(), 2, 'comentário gravado sem falso conflito');
+  assert.equal(posts.length, 1);
+  registro('[08] atualização automática livre: rascunho mantido e confirmação aceita (decisão inalterada)');
+
+  // 2) Outra sessão DEVOLVE uma ficha enquanto o revisor digita outra decisão: o texto fica, a confirmação exige reconferência.
+  await page.getByRole('button', { name: 'Comentar', exact: true }).click();
+  await area.fill('Segunda decisão do revisor');
+  const p1 = (await env.req(url, 'GET', null, outro)).dados;
+  const alvo = fichas.find(f => f.estado === 'verificado').escala_id;
+  assert.equal((await env.req(url + '/acoes', 'POST', { acao: 'devolver', escala_id: alvo, texto: 'Rever ficha', versao: p1.versao }, outro)).status, 201);
+  await page.waitForSelector('[data-reconferir*="|comentar|"]:not(.oculto)', { timeout: 12000 });
+  await foto(page, '08-reconferencia-exigida');
+  assert.equal(await area.inputValue(), 'Segunda decisão do revisor', 'texto não é apagado nem bloqueado');
+  assert.equal(await confirmar.isDisabled(), true, 'confirmar bloqueado até reconferir');
+  await confirmar.click({ force: true, timeout: 2000 }).catch(() => {});
+  assert.equal(posts.length, 1, 'nenhuma requisição de gravação foi enviada');
+  assert.equal(comentarios(), 2);
+  // A decisão antiga, enviada com a versão antiga, é recusada pelo servidor (e nada é gravado).
+  const velha = await env.req(url + '/acoes', 'POST', { acao: 'comentar', escala_id: alvo, texto: 'Segunda decisão do revisor', versao: p1.versao }, outro);
+  assert.equal(velha.status, 409); assert.equal(velha.dados.codigo, 'W9_FASE2_PAINEL_DESATUALIZADO');
+  assert.equal(comentarios(), 2);
+  await marca.check();
+  assert.equal(await confirmar.isDisabled(), false, 'reconferido: confirmação liberada');
+  await confirmar.click();
+  await page.waitForFunction(t => [...document.querySelectorAll('td')].some(td => td.textContent === t), 'Segunda decisão do revisor', { timeout: 8000 });
+  assert.equal(comentarios(), 3);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(dialogos, [], 'nenhum alerta de erro durante todo o fluxo');
+  assert.deepEqual(erros, []);
+  registro('[08] mudança relevante: aviso, texto preservado, confirmação bloqueada até reconferir; versão velha recusada 409');
+});
+
+// Resultados possíveis do logout remoto (P2-F2-07). A tela e os dados locais saem na hora em todos os casos.
+const CASOS_LOGOUT = [
+  { nome: 'HTTP 200', rota: r => r.continue(), aviso: /revogada no servidor/, confirmada: true, botao: false },
+  { nome: 'HTTP 401', rota: r => r.fulfill({ status: 401, contentType: 'application/json', body: '{"erro":"Sessão inválida"}' }), aviso: /já não a reconhecia/, confirmada: false, botao: false },
+  { nome: 'HTTP 403', rota: r => r.fulfill({ status: 403, contentType: 'application/json', body: '{"erro":"Proibido"}' }), aviso: /NÃO foi confirmada.*HTTP 403/, confirmada: false, botao: true },
+  { nome: 'HTTP 500', rota: r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"erro":"Erro interno"}' }), aviso: /NÃO foi confirmada.*HTTP 500/, confirmada: false, botao: true },
+  { nome: 'desconexão', rota: r => r.abort('connectionreset'), aviso: /NÃO foi confirmada.*sem comunicação/, confirmada: false, botao: true },
+  { nome: 'sem resposta (prazo)', rota: () => new Promise(() => {}), aviso: /NÃO foi confirmada.*sem resposta em 5 s/, confirmada: false, botao: true, lento: true },
+];
+for (const c of CASOS_LOGOUT) {
+  test('Tela 08 (P2-F2-07): logout com ' + c.nome + ' limpa a tela na hora e informa o estado real da revogação', async t => {
+    const { env } = await cenario(t);
+    const { ctx, page, token } = await abrir(env, 'revisor', 'rev-interpretacao', PIN_EXTRA);
+    t.after(() => ctx.close());
+    const tk = await token();
+    await page.locator('tr.celula', { hasText: 'CTG Alfa' }).click();
+    await page.waitForSelector('text=Revisão · Interpretação');
+    let pedidos = 0;
+    const tratador = async r => { pedidos++; return c.rota(r); };
+    await page.route('**/api/logout', tratador);
+    await page.click('#sair');
+    // Imediatamente (com a revogação ainda pendente no caso "sem resposta"): nada da sessão fica na tela nem no armazenamento.
+    await page.waitForSelector('#login');
+    await semDadosNaTela(page, /CTG Alfa/, /CTG Beta/, /Revisor interpretacao/i);
+    assert.equal(await page.locator('#usuario').textContent(), '');
+    const area = page.locator('#login-aviso');
+    await area.waitFor();
+    await page.waitForFunction(re => new RegExp(re).test(document.querySelector('#login-aviso')?.textContent ?? ''), c.aviso.source, { timeout: c.lento ? 9000 : 4000 });
+    registro(`[08] logout ${c.nome}: ` + (await area.textContent()));
+    assert.equal(await page.locator('#revogar-de-novo').count(), c.botao ? 1 : 0);
+    assert.equal(pedidos, 1);
+    const noServidor = (await env.req('/api/fase2/revisao', 'GET', null, tk)).status;
+    // Só o 200 chega ao servidor de verdade: nos demais a sessão continua válida lá, e a mensagem diz isso (não presume).
+    assert.equal(noServidor, c.confirmada ? 401 : 200, 'estado real no servidor');
+    await foto(page, '08-logout-' + c.nome.replace(/\W+/g, '-'));
+    if (c.botao) {
+      await page.unroute('**/api/logout', tratador);
+      await page.click('#revogar-de-novo');
+      await page.waitForFunction(() => /revogada no servidor/.test(document.querySelector('#login-aviso')?.textContent ?? ''), null, { timeout: 4000 });
+      assert.equal((await env.req('/api/fase2/revisao', 'GET', null, tk)).status, 401, 'nova tentativa revogou de fato');
+    }
+  });
+}
+
+test('Telas 08, 09 e 16 (P2-F2-08): resposta atrasada após logout, revogação, 401 ou 403 não repovoa a tela', async t => {
+  const { env, a } = await cenario(t);
+  const casos = [
+    ['logout', async (page) => { await page.click('#sair'); }],
+    ['revogação', async (page, tk) => { assert.equal((await env.req('/api/logout', 'POST', null, tk)).status, 200); assert.equal(await chamarApi(page, 'fase2/revisao'), 401); }],
+    ['403', async (page) => { await page.route(u => u.pathname === '/api/fase2/revisao', r => r.fulfill({ status: 403, contentType: 'application/json', body: '{"erro":"Sem autorização"}' })); assert.equal(await chamarApi(page, 'fase2/revisao'), 403); }],
+  ];
+  // Duas camadas: (1) a perda da sessão cancela as requisições em voo; (2) se o cancelamento falhar, a resposta que
+  // chegar mesmo assim é descartada pela época da sessão. O 2º modo neutraliza AbortController.abort para provar a camada 2.
+  for (const semCancelamento of [false, true]) for (const [nome, gatilho] of casos) {
+    const rotulo = nome + (semCancelamento ? ' (cancelamento neutralizado)' : '');
+    const { ctx, page, token, erros } = await abrir(env, 'revisor', 'rev-interpretacao', PIN_EXTRA, { pronto: semCancelamento ? pg => pg.addInitScript(() => { AbortController.prototype.abort = function () {}; }) : undefined });
+    const ret = await reter(page, (u, r) => r.method() === 'GET' && u.pathname === '/api/fase2/revisao/' + a.id);
+    const entregues = [], canceladas = [];
+    page.on('response', r => { if (new URL(r.url()).pathname === '/api/fase2/revisao/' + a.id) entregues.push(r.status()); });
+    page.on('requestfailed', r => { if (new URL(r.url()).pathname === '/api/fase2/revisao/' + a.id) canceladas.push(r.failure()?.errorText); });
+    await page.locator('tr.celula', { hasText: 'CTG Alfa' }).click();
+    assert.equal(await ret.pronto, 200, 'o servidor respondeu 200 com dados da apresentação');
+    const tk = await token();
+    await gatilho(page, tk);
+    await page.waitForSelector('#login');
+    await semDadosNaTela(page, /CTG Alfa/, /CTG Beta/);
+    ret.liberar();
+    await espera(1200);
+    if (semCancelamento) assert.deepEqual(entregues, [200], 'sem cancelamento a resposta chega à página e é descartada pela época');
+    else assert.ok(entregues.length + canceladas.length >= 1, 'a requisição foi cancelada ou a resposta chegou');
+    await semDadosNaTela(page, /CTG Alfa/, /CTG Beta/, /Revisão · Interpretação/);
+    if (!semCancelamento) assert.equal(await page.evaluate(() => globalThis.w9Diag().controles), 0, 'nenhuma requisição pendente');
+    assert.deepEqual(erros, []);
+    registro(`[08] resposta atrasada após ${rotulo}: entregues=${JSON.stringify(entregues)} canceladas=${JSON.stringify(canceladas)}; tela só com o login`);
+    await ctx.close();
+  }
+
+  // Tela 16: leitura da configuração segurada; sai-se antes de ela chegar.
+  let ret16;
+  const r16 = await abrir(env, 'rodeio', 'coord', PIN_COORD, { esperar: false, pronto: async pg => { ret16 = await reter(pg, (u, r) => r.method() === 'GET' && u.pathname === '/api/fase2/configuracao'); } });
+  t.after(() => r16.ctx.close());
+  assert.equal(await ret16.pronto, 200);
+  await r16.page.click('#sair');
+  await r16.page.waitForSelector('#login');
+  ret16.liberar(); await espera(1000);
+  await semDadosNaTela(r16.page, /Organização do evento/, /Quesitos/);
+  assert.equal(await r16.page.evaluate(() => globalThis.w9Diag().controles), 0);
+  registro('[16] leitura atrasada após logout descartada');
+
+  // Tela 09: fluxo ao vivo indisponível; a consulta de reserva é segurada e a pessoa sai antes de ela chegar.
+  let ret09;
+  const r09 = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { esperar: false, pronto: async pg => {
+    await pg.route('**/api/fase2/coordenacao/ao-vivo', r => r.abort('connectionreset'));
+    ret09 = await reter(pg, (u, r) => r.method() === 'GET' && u.pathname === '/api/fase2/coordenacao');
+  } });
+  t.after(() => r09.ctx.close());
+  assert.equal(await ret09.pronto, 200);
+  const depois = []; let saiu = false;
+  r09.page.on('request', r => { if (saiu && new URL(r.url()).pathname.startsWith('/api/') && !r.url().endsWith('/api/logout')) depois.push(r.url()); });
+  await r09.page.click('#sair'); saiu = true;
+  await r09.page.waitForSelector('#login');
+  ret09.liberar(); await espera(3000);
+  await semDadosNaTela(r09.page, /CTG Alfa/, /CTG Beta/);
+  assert.deepEqual(depois, [], 'nenhuma requisição autenticada depois do logout (sem reconexão)');
+  registro('[09] consulta atrasada após logout descartada e sem reconexão');
+});
+
+test('Tela 16 (P2-F2-08): sessão perdida é detectada sem ação do usuário (verificação periódica) com 401 e 403', async t => {
+  const env = await iniciar(t, { intervaloMs: 500 });
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  for (const [nome, motivo] of [['401 (sessão revogada)', /Sessão inválida ou revogada/], ['403', /Sem autorização/]]) {
+    const { ctx, page, token, erros } = await abrir(env, 'rodeio', 'coord', PIN_COORD, { ajustes: { vigiaMs: 500 } });
+    t.after(() => ctx.close());
+    assert.match(await page.locator('#conteudo').textContent(), /Organização do evento/);
+    if (nome.startsWith('401')) assert.equal((await env.req('/api/logout', 'POST', null, await token())).status, 200);
+    else await page.route(u => u.pathname === '/api/fase2/configuracao', r => r.fulfill({ status: 403, contentType: 'application/json', body: '{"erro":"Sem autorização"}' }));
+    await page.waitForSelector('#login', { timeout: 6000 });
+    await semDadosNaTela(page, /Organização do evento/, /Quesitos/);
+    assert.match(await page.locator('#login .erro').textContent(), motivo);
+    assert.deepEqual(await page.evaluate(() => { const d = globalThis.w9Diag(); return [d.timers, d.controles, d.sessaoPerdida]; }), [0, 0, true]);
+    assert.deepEqual(erros, []);
+    registro('[16] sessão perdida detectada pela verificação periódica: ' + nome);
+    await foto(page, '16-sessao-perdida-' + nome.slice(0, 3));
+  }
+});
+
+test('Tela 16 (P3-F2-17): formulário com versão de origem imutável, operação única, edições preservadas e leitura antiga descartada', async t => {
+  const env = await iniciar(t, { intervaloMs: 500 });
+  const { ctx, page, erros } = await abrir(env, 'rodeio', 'coord', PIN_COORD, { ajustes: { vigiaMs: 600000 } });
+  t.after(() => ctx.close());
+  const tempo = page.getByLabel('Tempo por grupo (min)');
+  const versoes = () => env.db.prepare('SELECT versao FROM f2_config_evento ORDER BY versao').all().map(x => x.versao);
+  await tempo.fill('20'); await tempo.dispatchEvent('change');
+  await page.getByRole('button', { name: 'Criar configuração →' }).click();
+  await page.waitForSelector('text=Versão 1 salva.');
+  assert.deepEqual(versoes(), [1]);
+  // Edição local (não salva) a partir da versão 1; outra sessão salva a versão 2 por baixo.
+  await tempo.fill('25'); await tempo.dispatchEvent('change');
+  const cfg1 = (await env.req('/api/fase2/configuracao', 'GET', null, env.tokens.coord)).dados;
+  const outra = structuredClone(cfg1.config); outra.regras.tempoMinutos = 30;
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 1, config: outra }, env.tokens.coord)).status, 200);
+  assert.deepEqual(versoes(), [1, 2]);
+  // Salvar: a requisição fica pendente; durante ela o botão está desabilitado e um segundo clique não envia nada.
+  const puts = []; let soltar; const porta = new Promise(r => { soltar = r; });
+  await page.route('**/api/fase2/configuracao', async r => { if (r.request().method() === 'PUT') { puts.push(JSON.parse(r.request().postData())); await porta; } await r.continue(); });
+  await page.click('#salvar');
+  await page.waitForFunction(() => document.querySelector('#salvar')?.disabled === true);
+  await page.click('#salvar', { force: true, timeout: 1500 }).catch(() => {});
+  await espera(300);
+  assert.equal(puts.length, 1, 'uma única gravação em andamento');
+  assert.equal(puts[0].versao, 1, 'usa a versão que originou o formulário, não a global');
+  soltar();
+  await page.waitForSelector('#conflito');
+  assert.match(await page.locator('#mensagem').textContent(), /Outra sessão salvou/);
+  assert.equal(await tempo.inputValue(), '25', 'edições do usuário mantidas');
+  assert.equal(await page.locator('#salvar').isDisabled(), true, 'salvar recusado até descartar');
+  assert.deepEqual(versoes(), [1, 2], 'nada foi gravado pelo conflito');
+  await foto(page, '16-conflito');
+  await page.unroute('**/api/fase2/configuracao');
+
+  // Leitura antiga: a 1ª leitura (versão 2) fica retida; a outra sessão salva a 3; um segundo "descartar" lê a 3 primeiro.
+  const ret = await reter(page, (u, r) => r.method() === 'GET' && u.pathname === '/api/fase2/configuracao');
+  await page.click('#descartar');
+  assert.equal(await ret.pronto, 200);
+  const outra3 = structuredClone(outra); outra3.regras.tempoMinutos = 35;
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 2, config: outra3 }, env.tokens.coord)).status, 200);
+  await page.click('#descartar');
+  await page.waitForFunction(() => /versão 3/.test(document.body.textContent), null, { timeout: 6000 });
+  ret.liberar(); await espera(800);
+  assert.match(await page.locator('#conteudo').textContent(), /versão 3/);
+  assert.equal(await tempo.inputValue(), '35', 'a leitura antiga (versão 2) foi descartada');
+  assert.equal(await page.locator('#conflito').count(), 0);
+  assert.deepEqual(erros, []);
+  registro('[16] formulário: versão de origem imutável, conflito sem perda, leitura antiga descartada');
+});
+
+// Indicador do topo da tela 09 registrado a cada mudança, para provar o que a pessoa chegou a ver.
+const registrarIndicador = page => page.addInitScript(() => {
+  globalThis.__ind = [];
+  const reg = () => { const t = document.querySelector('#conexao')?.textContent; if (t && globalThis.__ind.at(-1) !== t) globalThis.__ind.push(t); };
+  new MutationObserver(reg).observe(document, { subtree: true, childList: true, characterData: true });
+});
+
+test('Tela 09 (P3-F2-12): silêncio sem fechar a conexão derruba e reconecta; "ao vivo" só com painel válido', async t => {
+  const { env, a } = await cenario(t, { batidaMs: 1000 });
+  assert.equal((await env.req('/api/fase2/tablado/' + a.id, 'POST', { acao: 'iniciar' }, env.tokens.coord)).status, 201);
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: { semSinalMs: 2000, silencioMs: 4000 }, pronto: registrarIndicador });
+  t.after(() => ctx.close());
+  await page.waitForSelector('text=ao vivo');
+  const indicador = () => page.locator('#conexao').textContent();
+  assert.equal(env.f2.fluxos.size, 1);
+  const antigo = [...env.f2.fluxos][0];
+  // O servidor para de enviar, mas a conexão TCP continua aberta (nem batida nem painel).
+  clearInterval(antigo.timer);
+  await page.waitForFunction(() => /sem contato do servidor/.test(document.querySelector('#conexao')?.textContent ?? ''), null, { timeout: 8000 });
+  registro('[09] silêncio: ' + await indicador());
+  assert.equal(await page.locator('#relogio').evaluate(el => el.classList.contains('desatualizado')), true, 'relógio marcado como estimado');
+  // O vigia (4 s) derruba a conexão pendurada; o servidor vê o cliente sair e há uma conexão nova.
+  await page.waitForFunction(() => /ao vivo/.test(document.querySelector('#conexao')?.textContent ?? ''), null, { timeout: 20000 });
+  assert.equal(env.f2.fluxos.size, 1);
+  assert.notEqual([...env.f2.fluxos][0], antigo, 'a conexão antiga foi encerrada e outra foi aberta');
+  assert.equal(antigo.motivo, 'cliente desconectou');
+  assert.equal(await page.locator('#relogio').evaluate(el => el.classList.contains('desatualizado')), false, 'relógio volta a ser oficial após o painel novo');
+  const vistos = await page.evaluate(() => globalThis.__ind);
+  registro('[09] indicadores vistos: ' + JSON.stringify(vistos));
+  assert.ok(vistos.some(x => /sem contato do servidor/.test(x)) && vistos.some(x => /reconectando|conectando/.test(x)));
+  assert.deepEqual(erros, []);
+  await foto(page, '09-recuperado');
+});
+
+test('Tela 09 (P3-F2-12 e P3-F2-18): conexão sem painel válido nunca mostra "ao vivo"; reconexões não acumulam controles', async t => {
+  const { env } = await cenario(t, { batidaMs: 1000 });
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: { semSinalMs: 2000, silencioMs: 4000 }, esperar: false, pronto: async pg => {
+    await registrarIndicador(pg);
+    // Cabeçalhos 200 e batida, depois um "painel" inválido: a conexão foi estabelecida, mas não há painel de verdade.
+    await pg.route('**/api/fase2/coordenacao/ao-vivo', r => r.fulfill({ status: 200, contentType: 'text/event-stream', body: ': ativo\n\nevent: painel\ndata: {"versao":"x"}\n\n' }));
+  } });
+  t.after(() => ctx.close());
+  let conexoes = 0; page.on('request', r => { if (r.url().endsWith('/ao-vivo')) conexoes++; });
+  await page.waitForFunction(() => document.querySelector('#conexao'));
+  const amostras = [];
+  for (let i = 0; i < 12; i++) { await espera(500); amostras.push(await page.evaluate(() => globalThis.w9Diag().controles)); }
+  const vistos = await page.evaluate(() => globalThis.__ind);
+  registro('[09] sem painel válido, indicadores: ' + JSON.stringify(vistos) + ' · conexões: ' + conexoes + ' · controles: ' + amostras);
+  assert.ok(conexoes >= 3, 'houve reconexões repetidas: ' + conexoes);
+  assert.ok(!vistos.some(x => /ao vivo/.test(x)), 'nunca mostrou "ao vivo" sem painel válido');
+  assert.ok(vistos.some(x => /aguardando painel/.test(x)), 'mostrou "conectado · aguardando painel"');
+  assert.ok(Math.max(...amostras) <= 3, 'controles não acumulam: ' + amostras);
+  await page.unroute('**/api/fase2/coordenacao/ao-vivo');
+  await page.waitForFunction(() => /ao vivo/.test(document.querySelector('#conexao')?.textContent ?? ''), null, { timeout: 20000 });
+
+  // Reconexões reais repetidas (o servidor derruba cada fluxo): sem crescimento de controles nem de fluxos.
+  const base = await page.evaluate(() => globalThis.w9Diag().controles);
+  const serie = [base];
+  for (let i = 0; i < 6; i++) {
+    const antes = [...env.f2.fluxos][0];
+    antes.fim('teste de reconexão');
+    await page.waitForFunction(() => /ao vivo/.test(document.querySelector('#conexao')?.textContent ?? ''), null, { timeout: 15000 });
+    for (let k = 0; k < 40 && ([...env.f2.fluxos][0] === antes || !env.f2.fluxos.size); k++) await espera(100);
+    serie.push(await page.evaluate(() => globalThis.w9Diag().controles));
+    assert.equal(env.f2.fluxos.size, 1, 'no servidor há um único fluxo');
+  }
+  registro('[09] controles durante 6 reconexões reais: ' + serie);
+  assert.ok(Math.max(...serie) <= base + 1 && serie.at(-1) === base, 'sem crescimento: ' + serie);
+  assert.deepEqual(erros, []);
 });
 
 test('Tela 08: sessão revogada limpa a tela; "Sair" revoga o token no servidor', async t => {

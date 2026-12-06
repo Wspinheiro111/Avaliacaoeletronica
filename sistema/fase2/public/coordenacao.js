@@ -1,13 +1,18 @@
 // Tela 09 — coordenação geral em tempo real.
 // Recebe o painel por streaming HTTP do servidor local; se cair, reconecta e, no intervalo, consulta.
-import { $, h, limpar, n3, mmss, hora, tag, api, exigirLogin, sair, sessao, perderSessao, repetir, controle } from './comum.js';
+import { $, h, limpar, n3, mmss, hora, tag, api, exigirLogin, sair, sessao, perderSessao, repetir, controle, liberarControle } from './comum.js';
+import { criarMovimentos } from './movimento.js';
+import { painelValido, estadoLigacao, silencioExcessivo, SEM_SINAL_MS, SILENCIO_MS } from './ligacao.js';
 
 const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
 const CURTO = { correcao: 'Correção', interpretacao: 'Interpretação', harmonia: 'Harmonia', musica: 'Música', indumentaria: 'Indument.', entrada: 'Entrada', saida: 'Saída' };
-const MOVIMENTO_MS = 60000, SEM_CONTATO_MS = 20000;
-let painel = null, posicoesAnteriores = new Map(), movimento = new Map(), recebidoEm = 0, ultimoContato = 0, aoVivo = false, selecionada = null, ativo = true;
+// Ajustes opcionais para teste (o navegador de teste encurta os tempos); em produção valem os padrões.
+const AJ = globalThis.W9_FASE2_AJUSTES ?? {};
+const SEM_SINAL = AJ.semSinalMs ?? SEM_SINAL_MS, SILENCIO = AJ.silencioMs ?? SILENCIO_MS;
+const movimentos = criarMovimentos();
+let painel = null, recebidoEm = 0, ultimoSinal = 0, aberta = false, tentando = false, painelNaConexao = false, conexaoAtual = null, selecionada = null, ativo = true;
 $('#sair').addEventListener('click', sair);
-document.addEventListener('w9-sessao-perdida', () => { ativo = false; painel = null; posicoesAnteriores.clear(); movimento.clear(); });
+document.addEventListener('w9-sessao-perdida', () => { ativo = false; painel = null; movimentos.limpar(); conexaoAtual?.abort(); });
 
 exigirLogin(['coordenador'], s => {
   $('#usuario').textContent = s.nome;
@@ -16,33 +21,40 @@ exigirLogin(['coordenador'], s => {
 });
 
 function status(t) { $('#conexao').textContent = '● ' + t; }
+function semSinalMs() { return Date.now() - ultimoSinal; }
+function atualizarIndicador() { status(estadoLigacao({ aberta, painelNaConexao, semSinalMs: semSinalMs(), tentando }, SEM_SINAL)); }
 
+// Uma conexão por laço. Cada conexão tem o próprio controle, liberado em finally (sem acúmulo, P3-F2-18),
+// e um vigia: silêncio acima de SILENCIO derruba a conexão pendurada e o laço reconecta.
 async function conectar() {
   for (let espera = 1000; ativo; espera = Math.min(espera * 2, 15000)) {
     const c = controle();
+    conexaoAtual = c;
+    aberta = false; painelNaConexao = false; tentando = true; atualizarIndicador();
     try {
-      status('conectando');
       const s = sessao(); if (!s) return perderSessao('Login necessário');
       const r = await fetch('/api/fase2/coordenacao/ao-vivo', { headers: { Authorization: 'Bearer ' + s.token }, signal: c.signal });
       if (r.status === 401 || r.status === 403) return perderSessao('Sessão inválida ou revogada');
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      aoVivo = true; status('ao vivo'); ultimoContato = Date.now();
+      aberta = true; tentando = false; ultimoSinal = Date.now(); atualizarIndicador(); // cabeçalhos recebidos: ainda não é "ao vivo"
       espera = 1000;
       const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = '';
       for (;;) {
         const { value, done } = await leitor.read();
         if (done) break;
-        ultimoContato = Date.now(); // painel ou batida ": ativo" do servidor
+        ultimoSinal = Date.now(); // painel ou batida ": ativo" do servidor
         buf += value;
         let i;
         while ((i = buf.indexOf('\n\n')) >= 0) { tratarEvento(buf.slice(0, i)); buf = buf.slice(i + 2); }
+        atualizarIndicador();
       }
     } catch (e) { /* reconecta abaixo */ }
-    aoVivo = false;
+    finally { liberarControle(c); if (conexaoAtual === c) conexaoAtual = null; }
+    aberta = false; tentando = false;
     if (!ativo) return;
-    status('reconectando');
-    try { receber(await api('fase2/coordenacao')); } catch (e) { if (e.status === 401 || e.status === 403) return; }
+    atualizarIndicador();
+    try { const p = await api('fase2/coordenacao'); receber(p, false); } catch (e) { if (e.status === 401 || e.status === 403) return; }
     await new Promise(r => setTimeout(r, espera));
   }
 }
@@ -50,42 +62,37 @@ async function conectar() {
 function tratarEvento(bloco) {
   const ev = bloco.match(/^event: (.+)$/m)?.[1], dados = bloco.match(/^data: (.+)$/m)?.[1];
   if (!ev || !dados) return;
-  const x = JSON.parse(dados);
-  if (ev === 'painel') receber(x);
+  let x; try { x = JSON.parse(dados); } catch { return; }
+  if (ev === 'painel') { if (painelValido(x)) receber(x, true); else status('painel inválido recebido'); }
   if (ev === 'erro') { if (x.status === 401 || x.status === 403) return perderSessao('Sessão inválida ou revogada'); status(x.erro); }
 }
 
-// Movimento de classificação: só entre dois rankings distintos e por tempo limitado (P3-F2-16).
-function receber(p) {
-  if (!ativo) return;
-  const agora = Date.now(), vistos = new Set();
-  for (const c of p.classificacao) for (const r of c.ranking) {
-    const k = c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, antes = posicoesAnteriores.get(k);
-    vistos.add(k);
-    if (antes != null && antes !== r.posicao) movimento.set(k, { delta: antes - r.posicao, em: agora });
-    posicoesAnteriores.set(k, r.posicao);
-  }
-  for (const k of [...posicoesAnteriores.keys()]) if (!vistos.has(k)) { posicoesAnteriores.delete(k); movimento.delete(k); }
-  painel = p; recebidoEm = agora; ultimoContato = agora; desenhar();
+// Movimento de classificação: só entre dois rankings distintos e por tempo limitado (P3-F2-16, ver movimento.js).
+// "doFluxo": o painel chegou pela conexão ao vivo (só então a tela pode dizer "ao vivo").
+function receber(p, doFluxo) {
+  if (!ativo || !painelValido(p)) return;
+  const agora = Date.now();
+  movimentos.atualizar(p.classificacao.flatMap(c => c.ranking.map(r => ({ chave: c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, posicao: r.posicao }))), agora);
+  painel = p; recebidoEm = agora;
+  if (doFluxo) { ultimoSinal = agora; painelNaConexao = true; atualizarIndicador(); }
+  desenhar();
 }
 
-// Cronômetro local entre atualizações. O servidor é a referência: sem contato recente,
-// o tempo aparece como estimado e desatualizado (P3-F2-12).
+// Cronômetro local entre atualizações. O servidor é a referência: sem sinal recente o tempo aparece
+// como estimado; com silêncio excessivo a conexão é derrubada e refeita (P3-F2-12).
 function tique() {
-  if (!painel) return;
-  let expirou = false;
-  for (const [k, m] of movimento) if (Date.now() - m.em > MOVIMENTO_MS) { movimento.delete(k); expirou = true; }
-  if (expirou) return desenhar();
-  const semContato = Date.now() - ultimoContato;
-  const desatualizado = !aoVivo || semContato > SEM_CONTATO_MS;
-  if (aoVivo) status(desatualizado ? 'sem contato do servidor' : 'ao vivo'); // o indicador do topo não afirma "ao vivo" sem contato
+  if (!painel || !ativo) return;
+  if (aberta && silencioExcessivo(semSinalMs(), SILENCIO)) { status('silêncio do servidor: reconectando'); conexaoAtual?.abort(); }
+  else atualizarIndicador();
+  if (movimentos.expirar(Date.now())) return desenhar();
   const el = $('#relogio'), aviso = $('#relogio-aviso');
   if (!el || !painel.tablado) return;
+  const desatualizado = !aberta || !painelNaConexao || semSinalMs() > SEM_SINAL;
   const s = painel.tablado.segundos + Math.floor((Date.now() - recebidoEm) / 1000);
   el.textContent = mmss(s);
   el.classList.toggle('excedido', painel.tablado.limiteSegundos != null && s > painel.tablado.limiteSegundos);
   el.classList.toggle('desatualizado', desatualizado);
-  if (aviso) aviso.textContent = desatualizado ? `estimado · sem confirmação do servidor há ${Math.round(semContato / 1000)} s` : '';
+  if (aviso) aviso.textContent = desatualizado ? `estimado · sem confirmação do servidor há ${Math.round(semSinalMs() / 1000)} s` : '';
 }
 
 function desenhar() {
@@ -108,7 +115,7 @@ function desenhar() {
         h('td', {}, x.tablado.estado === 'encerrado' ? `${mmss(x.tablado.segundos)}${x.tablado.tpo ? ' · TPO −' + n3(x.tablado.tpo) : ''}` : tag(x.tablado.estado))))));
   const classificacao = p.classificacao.map(c => h('div', { class: 'card' }, h('h2', {}, `Classificação ao vivo · ${c.etapa} · ${c.categoria}`), h('div', { class: 'aviso' }, tag('demonstrativo'), ' ' + c.aviso),
     h('table', {}, h('tr', {}, h('th', {}, 'Clas.'), h('th', {}, 'Entidade'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Situação'), h('th', {}, 'Mov.')),
-      c.ranking.map(r => { const mv = movimento.get(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id)?.delta; return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), r.tpoApurado ? '' : h('span', { class: 'muted' }, ' TPO pendente'), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
+      c.ranking.map(r => { const mv = movimentos.seta(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, Date.now()); return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), r.tpoApurado ? '' : h('span', { class: 'muted' }, ' TPO pendente'), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
     c.aguardando.length ? h('div', { class: 'muted' }, 'Aguardando: ' + c.aguardando.map(a => `${a.grupo} (${a.motivo})`).join('; ')) : null));
   const t = p.tablado;
   const sel = p.mapa.find(x => x.apresentacao_id === selecionada);

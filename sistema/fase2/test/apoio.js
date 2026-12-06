@@ -17,10 +17,10 @@ export const PIN_EXTRA = '135790';
 
 // Banco SQLite da fase 1 com 5 avaliadores de Interpretação e revisores (contas inseridas
 // diretamente: o provisionamento de revisor ainda não existe na fase 1 — dependência D2).
-export function criarBanco(t) {
+export function criarBanco(t, { fecharAoFinal = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'w9-fase2-'));
   const db = openDb(join(dir, 'db.sqlite'));
-  t.after(() => { if (db.isOpen) db.close(); rmSync(dir, { recursive: true, force: true }); });
+  if (fecharAoFinal) t.after(() => { if (db.isOpen) db.close(); rmSync(dir, { recursive: true, force: true }); });
   seedDemo(db, catalogo, pins);
   const add = db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)');
   for (let i = 2; i <= 5; i++) add.run('i' + i, 'demo', 'Avaliador Interpretação ' + i, 'i' + i, passwordHash(PIN_EXTRA), 'avaliador', 'interpretacao');
@@ -28,12 +28,13 @@ export function criarBanco(t) {
   return { db, dir };
 }
 
-export async function iniciar(t, { intervaloMs = 40 } = {}) {
-  const { db, dir } = criarBanco(t);
+export async function iniciar(t, { intervaloMs = 40, ...opcoesF2 } = {}) {
+  const { db, dir } = criarBanco(t, { fecharAoFinal: false });
   const app = createApp({ db, secret: SEGREDO });
-  const f2 = montarFase2(app, { db, secret: SEGREDO, intervaloMs });
+  const f2 = montarFase2(app, { db, secret: SEGREDO, intervaloMs, ...opcoesF2 });
   await new Promise(r => app.listen(0, '127.0.0.1', r));
-  t.after(() => new Promise(r => app.close(r)));
+  // Encerramento em ordem: primeiro o servidor (e os fluxos ao vivo), só depois o banco; evita ciclos tardios sobre banco fechado.
+  t.after(async () => { await new Promise(r => app.close(r)); if (db.isOpen) db.close(); rmSync(dir, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + app.address().port;
   const req = async (caminho, metodo = 'GET', corpo, token) => {
     const r = await fetch(base + caminho, { method: metodo, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
