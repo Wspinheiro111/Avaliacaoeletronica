@@ -2,18 +2,18 @@
 // Recebe o painel por streaming HTTP do servidor local; se cair, reconecta e, no intervalo, consulta.
 import { $, h, limpar, n3, mmss, hora, tag, api, exigirLogin, sair, sessao, perderSessao, repetir, controle, liberarControle } from './comum.js';
 import { criarMovimentos } from './movimento.js';
-import { painelValido, estadoLigacao, motivoDeDerrubar, SEM_SINAL_MS, SILENCIO_MS, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS } from './ligacao.js';
+import { painelValido, estadoLigacao, motivoDeDerrubar, comPrazo, SEM_SINAL_MS, SILENCIO_MS, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS, PRAZO_RESERVA_MS } from './ligacao.js';
 
 const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
 const CURTO = { correcao: 'Correção', interpretacao: 'Interpretação', harmonia: 'Harmonia', musica: 'Música', indumentaria: 'Indument.', entrada: 'Entrada', saida: 'Saída' };
 // Ajustes opcionais para teste (o navegador de teste encurta os tempos); em produção valem os padrões.
 const AJ = globalThis.W9_FASE2_AJUSTES ?? {};
 const SEM_SINAL = AJ.semSinalMs ?? SEM_SINAL_MS, SILENCIO = AJ.silencioMs ?? SILENCIO_MS;
-const LIMITES = { silencio: SILENCIO, cabecalhos: AJ.cabecalhosMs ?? PRAZO_CABECALHOS_MS, painel: AJ.primeiroPainelMs ?? PRAZO_PAINEL_MS };
+const LIMITES = { silencio: SILENCIO, cabecalhos: AJ.cabecalhosMs ?? PRAZO_CABECALHOS_MS, painel: AJ.primeiroPainelMs ?? PRAZO_PAINEL_MS, reserva: AJ.reservaMs ?? PRAZO_RESERVA_MS };
 const movimentos = criarMovimentos();
-let painel = null, recebidoEm = 0, ultimoSinal = 0, aberta = false, tentando = false, painelNaConexao = false, conexaoAtual = null, selecionada = null, ativo = true, inicioConexao = 0, cabecalhosEm = 0, cancelarEspera = null;
+let painel = null, recebidoEm = 0, ultimoSinal = 0, aberta = false, tentando = false, painelNaConexao = false, conexaoAtual = null, selecionada = null, ativo = true, inicioConexao = 0, cabecalhosEm = 0, cancelarEspera = null, reservaAtual = null;
 $('#sair').addEventListener('click', sair);
-document.addEventListener('w9-sessao-perdida', () => { ativo = false; painel = null; movimentos.limpar(); conexaoAtual?.abort(); cancelarEspera?.(); });
+document.addEventListener('w9-sessao-perdida', () => { ativo = false; painel = null; movimentos.limpar(); conexaoAtual?.abort(); reservaAtual?.abort(); cancelarEspera?.(); });
 
 exigirLogin(['coordenador'], s => {
   $('#usuario').textContent = s.nome;
@@ -55,10 +55,25 @@ async function conectar() {
     aberta = false; tentando = false;
     if (!ativo) return;
     atualizarIndicador();
-    try { const p = await api('fase2/coordenacao'); receber(p, false); } catch (e) { if (e.status === 401 || e.status === 403) return; }
-    await new Promise(r => { const t = setTimeout(r, espera); cancelarEspera = () => { clearTimeout(t); r(); }; });
-    cancelarEspera = null;
+    // Consulta de reserva com prazo cancelável (P2-F2-19): se não responder, é abortada e a reconexão segue.
+    if (!(await consultaDeReserva())) return;
+    // Sessão conferida antes de esperar: sem sessão não há espera nem nova conexão.
+    if (!ativo) return;
+    if (!sessao()) return perderSessao('Login necessário');
+    await new Promise(r => { const t = setTimeout(() => { cancelarEspera = null; r(); }, espera); cancelarEspera = () => { clearTimeout(t); cancelarEspera = null; r(); }; });
   }
+}
+
+// Devolve false quando a tela deve parar (sessão perdida); true para seguir reconectando, tenha a consulta
+// respondido, falhado ou estourado o prazo. Controle e temporizador são sempre liberados.
+async function consultaDeReserva() {
+  const c = controle(); reservaAtual = c;
+  try {
+    const r = await comPrazo(sinal => api('fase2/coordenacao', 'GET', undefined, { sinal }), LIMITES.reserva, c);
+    if (r.ok) receber(r.valor, false);
+    else if (r.erro?.status === 401 || r.erro?.status === 403 || r.erro?.descartada) return false;
+  } finally { liberarControle(c); if (reservaAtual === c) reservaAtual = null; }
+  return ativo;
 }
 
 function tratarEvento(bloco) {
@@ -73,13 +88,14 @@ function tratarEvento(bloco) {
 // "doFluxo": o painel chegou pela conexão ao vivo (só então a tela pode dizer "ao vivo").
 function receber(p, doFluxo) {
   if (!ativo || !painelValido(p)) return;
-  const agora = Date.now(), anterior = painel, recebidoAntes = recebidoEm;
-  movimentos.atualizar(p.classificacao.flatMap(c => c.ranking.map(r => ({ chave: c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, posicao: r.posicao }))), agora);
+  // Só depois de validado o painel toca em indicadores, tela e histórico de movimentos; se não puder ser
+  // desenhado, tudo volta ao estado anterior, inclusive os movimentos (P3-F2-21).
+  const agora = Date.now(), anterior = painel, recebidoAntes = recebidoEm, movAntes = movimentos.copiar();
   const pnAntes = painelNaConexao, sinalAntes = ultimoSinal;
+  movimentos.atualizar(p.classificacao.flatMap(c => c.ranking.map(r => ({ chave: c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, posicao: r.posicao }))), agora);
   painel = p; recebidoEm = agora;
   if (doFluxo) { ultimoSinal = agora; painelNaConexao = true; }
-  // O painel só vale (e só então "ao vivo") se for desenhado de verdade; falha de desenho devolve o painel anterior.
-  try { desenhar(); } catch (e) { painel = anterior; recebidoEm = recebidoAntes; painelNaConexao = pnAntes; ultimoSinal = sinalAntes; status('painel recebido não pôde ser exibido'); return; }
+  try { desenhar(); } catch (e) { painel = anterior; recebidoEm = recebidoAntes; painelNaConexao = pnAntes; ultimoSinal = sinalAntes; movimentos.restaurar(movAntes); status('painel recebido não pôde ser exibido'); return; }
   if (doFluxo) atualizarIndicador();
 }
 

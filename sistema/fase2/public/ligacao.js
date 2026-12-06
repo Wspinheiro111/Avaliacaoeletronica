@@ -3,31 +3,47 @@
 export const SEM_SINAL_MS = 20000;   // acima disso o relógio vira "estimado" e o indicador avisa
 export const SILENCIO_MS = 30000;    // acima disso a conexão é considerada morta e é refeita (2 batidas de 15 s perdidas)
 
-// Painel válido (P3-F2-21): TUDO o que desenhar() lê precisa existir com o tipo certo. Uma resposta incompleta
-// é descartada antes de ser aceita; "ao vivo" só vale depois de o painel ser aceito e desenhado.
+// Painel válido (P3-F2-21): TUDO o que desenhar() lê precisa existir com o tipo certo, conforme o contrato real
+// do servidor (src/coordenacao.js). Uma resposta incompleta é descartada antes de ser aceita; "ao vivo" só vale
+// depois de o painel ser aceito e desenhado. Nulos só são aceitos onde o servidor de fato envia null:
+//   configuracao (evento sem configuração), tablado (ninguém no tablado), impedimento, numeros.gruposPrevistos,
+//   limiteSegundos e tpo do cronômetro (tempo por grupo não configurado).
 const obj = x => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const lista = x => Array.isArray(x);
 const texto = x => typeof x === 'string';
 const num = x => typeof x === 'number' && Number.isFinite(x);
+const contagem = x => Number.isInteger(x) && x >= 0;
+const bool = x => typeof x === 'boolean';
+const ouNulo = (x, f) => x === null || f(x);
 const NUMEROS = ['apresentacoes', 'dancaram', 'revisaoConcluida', 'prontasParaHomologar', 'pendenciasRevisao', 'avaliadoresComSessao', 'avaliadores'];
 const QUESITOS = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
-const mapaOk = x => obj(x) && texto(x.apresentacao_id) && texto(x.grupo) && texto(x.etapa) && texto(x.categoria) && lista(x.bloqueios) && lista(x.divergencias)
-  && obj(x.tablado) && texto(x.tablado.estado) && obj(x.quesitos)
-  && QUESITOS.every(q => obj(x.quesitos[q]) && texto(x.quesitos[q].estado) && num(x.quesitos[q].recebidas) && num(x.quesitos[q].esperadas));
-const rankingOk = r => obj(r) && texto(r.apresentacao_id) && texto(r.grupo) && num(r.posicao) && obj(r.resultado) && num(r.resultado.total) && texto(r.situacao);
+export const GRAVIDADES = ['urgente', 'aberto', 'em_curso', 'ok'];
+const TIPOS = ['rodeio', 'enart'];
+// Cronômetro: sem tempo medido ("aguardando"/"cancelado") só há o estado; com tempo medido ("em_curso"/"encerrado")
+// a tela lê segundos, limiteSegundos e tpo.
+const medido = t => contagem(t.segundos) && ouNulo(t.limiteSegundos, x => contagem(x) && x > 0) && ouNulo(t.tpo, x => num(x) && x >= 0);
+const cronometroOk = t => obj(t) && (['aguardando', 'cancelado'].includes(t.estado) || (['em_curso', 'encerrado'].includes(t.estado) && medido(t)));
+const mapaOk = x => obj(x) && texto(x.apresentacao_id) && texto(x.grupo) && texto(x.etapa) && texto(x.categoria) && lista(x.bloqueios) && x.bloqueios.every(texto) && lista(x.divergencias)
+  && cronometroOk(x.tablado) && obj(x.quesitos)
+  && QUESITOS.every(q => obj(x.quesitos[q]) && texto(x.quesitos[q].estado) && contagem(x.quesitos[q].recebidas) && contagem(x.quesitos[q].esperadas));
+const rankingOk = r => obj(r) && texto(r.apresentacao_id) && texto(r.grupo) && contagem(r.posicao) && r.posicao >= 1 && bool(r.empate) && obj(r.resultado) && num(r.resultado.total) && texto(r.situacao)
+  && bool(r.tpoApurado) && bool(r.regRegistrado);
 const classOk = c => obj(c) && texto(c.etapa) && texto(c.categoria) && texto(c.aviso) && lista(c.ranking) && c.ranking.every(rankingOk)
   && lista(c.aguardando) && c.aguardando.every(a => obj(a) && texto(a.grupo) && texto(a.motivo));
-const revisorOk = r => obj(r) && texto(r.nome) && lista(r.revisores) && r.revisores.every(texto) && typeof r.revisorLigado === 'boolean';
+const revisorOk = r => obj(r) && texto(r.nome) && lista(r.revisores) && r.revisores.every(texto) && bool(r.revisorLigado) && contagem(r.abertas) && contagem(r.aguardandoLiberacao);
+const alertaOk = a => obj(a) && texto(a.texto) && GRAVIDADES.includes(a.gravidade) && (a.minutos === undefined || contagem(a.minutos));
+const configuracaoOk = c => obj(c) && Number.isInteger(c.versao) && c.versao >= 1 && TIPOS.includes(c.tipo) && Number.isInteger(c.tempoMinutos) && c.tempoMinutos > 0;
+const noTabladoOk = t => obj(t) && texto(t.apresentacao_id) && texto(t.grupo) && t.estado === 'em_curso' && medido(t);
 export function painelValido(p) {
   return obj(p) && texto(p.versao) && lista(p.mapa) && p.mapa.every(mapaOk) && lista(p.classificacao) && p.classificacao.every(classOk)
-    && lista(p.alertas) && p.alertas.every(a => obj(a) && texto(a.texto))
-    && obj(p.numeros) && NUMEROS.every(k => num(p.numeros[k]))
+    && lista(p.alertas) && p.alertas.every(alertaOk)
+    && obj(p.numeros) && NUMEROS.every(k => contagem(p.numeros[k])) && ouNulo(p.numeros.gruposPrevistos, contagem)
     && lista(p.revisores) && p.revisores.every(revisorOk)
     && obj(p.proximo) && texto(p.proximo.motivo)
-    && obj(p.homologacao) && num(p.homologacao.revisadas) && num(p.homologacao.total) && num(p.homologacao.prontas) && texto(p.homologacao.motivo)
-    && (p.tablado == null || (obj(p.tablado) && texto(p.tablado.apresentacao_id) && texto(p.tablado.grupo) && num(p.tablado.segundos)))
-    && (p.impedimento == null || (obj(p.impedimento) && texto(p.impedimento.texto)))
-    && (p.configuracao == null || obj(p.configuracao));
+    && obj(p.homologacao) && contagem(p.homologacao.revisadas) && contagem(p.homologacao.total) && contagem(p.homologacao.prontas) && texto(p.homologacao.motivo)
+    && ouNulo(p.tablado, noTabladoOk)
+    && ouNulo(p.impedimento, i => obj(i) && texto(i.texto))
+    && ouNulo(p.configuracao, configuracaoOk);
 }
 
 // s: { aberta, painelNaConexao, semSinalMs, tentando }
@@ -50,3 +66,21 @@ export function motivoDeDerrubar(c, l = {}) {
   return null;
 }
 export const silencioExcessivo = (semSinalMs, limite = SILENCIO_MS) => semSinalMs > limite;
+
+// Consulta de reserva (P2-F2-19, rodada 5): depois que o fluxo cai, a tela consulta o painel uma vez antes de
+// reconectar. Essa consulta tem prazo máximo e é cancelável: se não responder, é abortada e a reconexão segue.
+export const PRAZO_RESERVA_MS = 8000;
+// Executa fazer(sinal) com prazo. Sempre termina: no prazo (ou no cancelamento externo de "c") o sinal é abortado
+// e o resultado sai como { ok: false, expirou }, mesmo que "fazer" ignore o sinal. O temporizador é sempre liberado.
+export async function comPrazo(fazer, prazoMs, c = new AbortController(), relogio = { agendar: (f, ms) => setTimeout(f, ms), cancelar: t => clearTimeout(t) }) {
+  let expirou = false, aoAbortar;
+  const t = relogio.agendar(() => { expirou = true; c.abort(); }, prazoMs);
+  const aborto = new Promise((_, rej) => {
+    aoAbortar = () => rej(Object.assign(new Error('consulta cancelada'), { name: 'AbortError' }));
+    if (c.signal.aborted) aoAbortar(); else c.signal.addEventListener('abort', aoAbortar, { once: true });
+  });
+  aborto.catch(() => {});
+  try { return { ok: true, valor: await Promise.race([Promise.resolve().then(() => fazer(c.signal)), aborto]) }; }
+  catch (erro) { return { ok: false, erro, expirou }; }
+  finally { relogio.cancelar(t); c.signal.removeEventListener('abort', aoAbortar); }
+}

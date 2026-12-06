@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
 import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins } from './apoio.js';
+import { transaction } from '../../fase1/src/fase1-db.js';
+import { salvarConfiguracao } from '../src/rodeio.js';
 
 // Playwright vem do ambiente ("playwright" ou "playwright-core"); W9_CHROMIUM aponta outro Chromium (ex.: CI).
 const exigir = createRequire(import.meta.url);
@@ -510,21 +512,46 @@ test('Telas 16 e 09: evento com manifesto e sem configuração aparece impedido'
 // mantido sem cabeçalhos, com cabeçalhos e sem painel, ou com painel incompleto (falhas de rede e de servidor).
 async function criarProxy(t, env) {
   const alvo = new URL(env.base);
-  const est = { modo: 'normal', conexoes: 0, pendentes: new Set() };
-  const segurar = (req, res) => { est.pendentes.add(res); req.on('close', () => est.pendentes.delete(res)); };
-  const srv = http.createServer((req, res) => {
-    if (req.url.startsWith('/api/fase2/coordenacao/ao-vivo')) {
+  // Rodada 5: "recusar" corta o fluxo na hora; reserva "pendurada" segura a consulta GET /api/fase2/coordenacao sem
+  // responder; "adulterar" entrega (no fluxo e na consulta) o painel real do servidor modificado por uma função.
+  const est = { modo: 'normal', conexoes: 0, pendentes: new Set(), reserva: 'normal', reservas: 0, reservasPendentes: new Set(), reservasCanceladas: 0, fluxos: new Set(), adulterar: null };
+  const segurar = (req, res) => { est.pendentes.add(res); res.on('close', () => est.pendentes.delete(res)); };
+  const painelReal = req => new Promise((ok, falha) => http.get({ host: alvo.hostname, port: alvo.port, path: '/api/fase2/coordenacao', headers: { authorization: req.headers.authorization ?? '' } },
+    r => { let b = ''; r.setEncoding('utf8'); r.on('data', d => { b += d; }); r.on('end', () => ok({ status: r.statusCode, corpo: b })); }).on('error', falha));
+  est.cortar = () => { for (const r of est.fluxos) r.destroy(); };
+  const srv = http.createServer(async (req, res) => {
+    const caminho = req.url.split('?')[0];
+    if (caminho === '/api/fase2/coordenacao/ao-vivo') {
       est.conexoes++;
       const cab = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' };
+      if (est.modo === 'recusar') return res.destroy();
       if (est.modo === 'sem-cabecalhos') return segurar(req, res);
       if (est.modo === 'sem-painel') { res.writeHead(200, cab); res.flushHeaders(); return segurar(req, res); }
       if (est.modo === 'painel-incompleto') { res.writeHead(200, cab); res.write('event: painel\ndata: ' + JSON.stringify({ versao: 'x', mapa: [], classificacao: [], alertas: [], numeros: {} }) + '\n\n'); return segurar(req, res); }
+      if (est.adulterar) {
+        const real = await painelReal(req).catch(() => null);
+        if (!real || real.status !== 200) return res.destroy();
+        res.writeHead(200, cab); res.write('event: painel\ndata: ' + JSON.stringify(est.adulterar(JSON.parse(real.corpo))) + '\n\n');
+        est.fluxos.add(res); res.on('close', () => est.fluxos.delete(res));
+        return segurar(req, res);
+      }
+      est.fluxos.add(res); res.on('close', () => est.fluxos.delete(res));
+    }
+    if (caminho === '/api/fase2/coordenacao' && req.method === 'GET') {
+      est.reservas++;
+      if (est.reserva === 'pendurada') { est.reservasPendentes.add(res); res.on('close', () => { if (est.reservasPendentes.delete(res)) est.reservasCanceladas++; }); return; }
+      if (est.adulterar) {
+        const real = await painelReal(req).catch(() => null);
+        if (!real) return res.destroy();
+        res.writeHead(real.status, { 'Content-Type': 'application/json' });
+        return res.end(real.status === 200 ? JSON.stringify(est.adulterar(JSON.parse(real.corpo))) : real.corpo);
+      }
     }
     const up = http.request({ host: alvo.hostname, port: alvo.port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
     req.pipe(up); up.on('error', () => res.destroy()); res.on('close', () => up.destroy());
   });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  t.after(() => { for (const r of est.pendentes) r.destroy(); srv.closeAllConnections?.(); srv.close(); });
+  t.after(() => { for (const r of [...est.pendentes, ...est.reservasPendentes, ...est.fluxos]) r.destroy(); srv.closeAllConnections?.(); srv.close(); });
   est.base = 'http://127.0.0.1:' + srv.address().port;
   return est;
 }
@@ -641,4 +668,232 @@ test('Tela 16 (P2-F2-20): campos congelados durante o salvamento; edição poste
   assert.deepEqual(erros, []);
   registro('[16] congelamento durante o salvamento e preservação de edição posterior');
   await foto(page, '16-salvamento-congelado');
+});
+
+// ===== Rodada 5 =====
+
+const AJ5 = { ...AJ09, reservaMs: 1500 };
+const indicador = page => page.locator('#conexao').textContent();
+
+test('Tela 09 (P2-F2-19, rodada 5): fluxo interrompido com a consulta de reserva pendurada continua reconectando e recupera', async t => {
+  const { env } = await cenario(t, { batidaMs: 1000 });
+  const px = await criarProxy(t, env);
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: AJ5, esperar: false, base: px.base, pronto: registrarIndicador });
+  t.after(() => ctx.close());
+  await aoVivo(page);
+  const base = await diag(page);
+  // Falha: o fluxo é cortado, as novas tentativas são recusadas e a consulta de reserva NUNCA responde.
+  px.reserva = 'pendurada'; px.modo = 'recusar';
+  const c0 = px.conexoes, r0 = px.reservas;
+  await page.evaluate(() => { globalThis.__ind.length = 0; });
+  px.cortar();
+  const amostras = [];
+  for (let i = 0; i < 18; i++) { await espera(500); amostras.push({ ...(await diag(page)), pend: px.reservasPendentes.size }); }
+  const vistos = await page.evaluate(() => [...globalThis.__ind]);
+  registro(`[09] reserva pendurada: novas conexões=${px.conexoes - c0} consultas=${px.reservas - r0} canceladas pelo prazo=${px.reservasCanceladas} indicadores=${JSON.stringify(vistos)} controles=${amostras.map(a => a.controles)} timers=${amostras.map(a => a.timers)}`);
+  assert.ok(px.reservas - r0 >= 2, 'a consulta de reserva foi tentada mais de uma vez: ' + (px.reservas - r0));
+  assert.ok(px.reservasCanceladas >= 2, 'cada consulta pendurada foi cancelada pelo prazo: ' + px.reservasCanceladas);
+  assert.ok(px.conexoes - c0 >= 2, 'a reconexão continuou mesmo sem resposta da consulta de reserva: ' + (px.conexoes - c0));
+  assert.ok(!vistos.some(x => /ao vivo/.test(x)), 'nunca "ao vivo" durante a falha: ' + JSON.stringify(vistos));
+  assert.ok(vistos.some(x => /reconectando|conectando/.test(x)));
+  assert.ok(Math.max(...amostras.map(a => a.controles)) <= 2, 'controles não acumulam (no máximo a conexão ou a consulta, mais uma chamada)');
+  assert.ok(Math.max(...amostras.map(a => a.pend)) <= 1, 'nunca há duas consultas de reserva penduradas ao mesmo tempo');
+  assert.equal(new Set(amostras.map(a => a.timers)).size, 1, 'timers constantes');
+  assert.equal(amostras[0].timers, base.timers);
+  await foto(page, '09-reserva-pendurada');
+  // Recuperação 1: o fluxo volta, a consulta de reserva continua pendurada. A tela volta a "ao vivo" assim mesmo.
+  px.modo = 'normal';
+  await aoVivo(page);
+  registro('[09] reserva pendurada: fluxo recuperado com a consulta ainda sem resposta → ao vivo');
+  // Recuperação 2: tudo volta; novo corte usa a consulta de reserva normalmente e retorna a "ao vivo".
+  px.reserva = 'normal';
+  const r1 = px.reservas; px.cortar();
+  for (let i = 0; i < 80 && px.reservas === r1; i++) await espera(100);
+  assert.ok(px.reservas > r1, 'a consulta de reserva volta a ser usada');
+  await aoVivo(page);
+  await espera(1200);
+  const fim = await diag(page);
+  assert.ok(fim.controles <= 1, 'só o controle da conexão ao vivo permanece: ' + fim.controles);
+  assert.equal(fim.timers, base.timers);
+  assert.equal(px.reservasPendentes.size, 0);
+  assert.deepEqual(erros, []);
+  await foto(page, '09-reserva-recuperada');
+});
+
+for (const [caso, acao] of [['logout', page => page.click('#sair')], ['sessão removida do aparelho', page => page.evaluate(() => sessionStorage.removeItem('w9-fase2-sessao'))]]) {
+  test(`Tela 09 (P2-F2-19, rodada 5): ${caso} com a consulta de reserva pendurada cancela tudo, sem espera nem nova conexão`, async t => {
+    const { env } = await cenario(t, { batidaMs: 1000 });
+    const px = await criarProxy(t, env);
+    // Prazo longo de propósito no logout: o cancelamento tem de vir do logout, não do prazo.
+    const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: { ...AJ09, reservaMs: caso === 'logout' ? 60000 : 1500 }, esperar: false, base: px.base });
+    t.after(() => ctx.close());
+    await aoVivo(page);
+    px.reserva = 'pendurada'; px.modo = 'recusar';
+    px.cortar();
+    for (let i = 0; i < 80 && px.reservasPendentes.size === 0; i++) await espera(100);
+    assert.equal(px.reservasPendentes.size, 1, 'a consulta de reserva está pendurada');
+    const conexoes = px.conexoes, reservas = px.reservas;
+    await acao(page);
+    await page.waitForSelector('#login', { timeout: 5000 });
+    for (let i = 0; i < 30 && px.reservasPendentes.size; i++) await espera(100);
+    assert.equal(px.reservasPendentes.size, 0, 'a consulta pendurada foi cancelada');
+    assert.deepEqual(await page.evaluate(() => { const d = globalThis.w9Diag(); return [d.controles, d.timers, d.sessaoPerdida]; }), [0, 0, true]);
+    await espera(5000); // maior que qualquer espera de reconexão pendente
+    assert.equal(px.conexoes, conexoes, 'nenhuma nova conexão');
+    assert.equal(px.reservas, reservas, 'nenhuma nova consulta de reserva');
+    await semDadosNaTela(page, /CTG Alfa/, /CTG Beta/);
+    assert.deepEqual(erros, []);
+    registro(`[09] ${caso} com a consulta de reserva pendurada: tudo cancelado, sem novas conexões`);
+  });
+}
+
+test('Tela 09 (P3-F2-21, rodada 5): painéis com campos lidos pela tela ausentes (configuracao: {} e outros) nunca são aceitos', async t => {
+  const { env, a } = await cenario(t, { batidaMs: 1000 });
+  assert.equal((await env.req('/api/fase2/tablado/' + a.id, 'POST', { acao: 'iniciar' }, env.tokens.coord)).status, 201);
+  const px = await criarProxy(t, env);
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: AJ09, esperar: false, base: px.base, pronto: registrarIndicador });
+  t.after(() => ctx.close());
+  await aoVivo(page);
+  const linhas = () => page.locator('#conteudo table').nth(1).locator('tr').evaluateAll(trs => trs.slice(1).map(tr => [...tr.children].map(td => td.textContent)));
+  const antes = await linhas();
+  assert.ok(antes.length >= 2, 'há classificação com pelo menos dois grupos');
+  const subtitulo = await page.locator('#subtitulo').textContent();
+  assert.match(subtitulo, /Configuração v1 · rodeio · \d+ min por grupo/);
+  // Todos os painéis adulterados também invertem a classificação: se algum fosse aceito, apareceriam setas de movimento.
+  const inverter = p => { for (const c of p.classificacao) { const n = c.ranking.length; c.ranking.forEach((r, i) => { r.posicao = n - i; }); } return p; };
+  const casos = [
+    ['configuracao: {}', p => { p.configuracao = {}; }],
+    ['configuração sem tempo', p => { delete p.configuracao.tempoMinutos; }],
+    ['alerta sem gravidade', p => { p.alertas.push({ tipo: 'x', texto: 'alerta adulterado' }); }],
+    ['revisor sem contadores', p => { delete p.revisores[0].abertas; delete p.revisores[0].aguardandoLiberacao; }],
+    ['classificação sem indicadores de TPO e REG', p => { for (const c of p.classificacao) for (const r of c.ranking) { delete r.tpoApurado; delete r.regRegistrado; } }],
+    ['cronômetro sem limite', p => { delete p.tablado.limiteSegundos; }],
+    ['cronômetro do mapa sem tempo medido', p => { for (const x of p.mapa) if (x.tablado.estado === 'em_curso') delete x.tablado.segundos; }],
+  ];
+  for (const [nome, mudar] of casos) {
+    let aplicados = 0;
+    px.adulterar = p => { mudar(p); aplicados++; return inverter(p); };
+    await page.evaluate(() => { globalThis.__ind.length = 0; });
+    px.cortar();
+    for (let i = 0; i < 200 && aplicados < 2; i++) await espera(100); // consulta de reserva + nova conexão do fluxo
+    await espera(800);
+    const vistos = await page.evaluate(() => [...globalThis.__ind]);
+    assert.ok(aplicados >= 2, nome + ': o painel adulterado chegou pela consulta de reserva e pelo fluxo');
+    assert.ok(!vistos.some(x => /ao vivo/.test(x)), nome + ': nunca "ao vivo": ' + JSON.stringify(vistos));
+    assert.equal(await page.locator('#subtitulo').textContent(), subtitulo, nome + ': o cabeçalho não mudou');
+    assert.deepEqual(await linhas(), antes, nome + ': a classificação exibida continua a do último painel válido');
+    assert.equal(await page.locator('text=alerta adulterado').count(), 0);
+    assert.doesNotMatch(await page.locator('#conteudo').textContent(), /undefined|NaN|null min/);
+    registro(`[09] painel adulterado recusado (${nome}): ${JSON.stringify(vistos)}`);
+  }
+  await foto(page, '09-painel-adulterado-recusado');
+  px.adulterar = null; px.cortar();
+  await aoVivo(page);
+  const depois = await linhas();
+  assert.deepEqual(depois.map(l => l.slice(0, 2)), antes.map(l => l.slice(0, 2)), 'mesma classificação real');
+  assert.ok(depois.every(l => l.at(-1) === '—'), 'nenhum movimento registrado a partir dos painéis recusados: ' + JSON.stringify(depois.map(l => l.at(-1))));
+  assert.deepEqual(erros, []);
+});
+
+test('Tela 16 (P3-F2-22): outra sessão salva entre o PUT e a leitura seguinte; a edição mantida acusa conflito e não sobrescreve', async t => {
+  const env = await iniciar(t, { intervaloMs: 500 });
+  const { ctx, page, erros } = await abrir(env, 'rodeio', 'coord', PIN_COORD, { ajustes: { vigiaMs: 600000 } });
+  t.after(() => ctx.close());
+  const tempo = page.getByLabel('Tempo por grupo (min)');
+  const banco = () => env.db.prepare('SELECT versao, payload FROM f2_config_evento ORDER BY versao').all().map(x => { const c = JSON.parse(x.payload); return (c.regras ?? c.config.regras).tempoMinutos; });
+  await tempo.fill('20'); await tempo.dispatchEvent('change');
+  await page.click('#salvar');
+  await page.waitForSelector('text=Versão 1 salva.');
+  // Sessão A (navegador) salva 22 → versão 2. Enquanto o PUT está pendente, uma edição escapa do congelamento (25).
+  // Sessão B (outro login, token próprio) salva 30 → versão 3 DEPOIS do PUT de A e ANTES da leitura de atualização de A.
+  let soltar; const porta = new Promise(r => { soltar = r; });
+  let fase = 'put', concorrente = null; const pedidos = [];
+  const tratador = async r => {
+    const m = r.request().method(); pedidos.push(m);
+    if (m === 'PUT' && fase === 'put') { await porta; fase = 'get'; return r.continue(); }
+    if (m === 'GET' && fase === 'get') {
+      fase = 'fim';
+      concorrente = await env.req('/api/fase2/configuracao', 'PUT', { versao: 2, config: { ...configRodeio(), regras: { ...configRodeio().regras, tempoMinutos: 30 } } }, env.tokens.coord);
+    }
+    return r.continue();
+  };
+  await tempo.fill('22'); await tempo.dispatchEvent('change');
+  await page.route('**/api/fase2/configuracao', tratador);
+  await page.click('#salvar');
+  await page.waitForFunction(() => document.querySelector('#salvar')?.disabled === true);
+  await page.evaluate(() => { const i = [...document.querySelectorAll('input[type=number]')].find(x => x.min === '5'); i.disabled = false; i.value = '25'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+  soltar();
+  await page.waitForSelector('#conflito', { timeout: 10000 });
+  assert.equal(concorrente?.status, 200, 'a outra sessão salvou a versão 3 entre o PUT e a leitura');
+  assert.equal(concorrente.dados.versao, 3);
+  assert.deepEqual(banco(), [20, 22, 30]);
+  // Conflito explícito, com a versão do PUT (2) como referência da edição mantida, nunca a versão lida depois (3).
+  const texto = await page.locator('#conflito').textContent();
+  assert.match(texto, /Outra sessão salvou a versão 3/); assert.match(texto, /a partir da versão 2/);
+  assert.equal(await tempo.inputValue(), '25', 'a edição local foi preservada');
+  assert.equal(await page.locator('#salvar').isDisabled(), true, 'salvar bloqueado sobre a configuração concorrente');
+  assert.match(await page.locator('#mensagem').textContent(), /Versão 2 salva\..*foram mantidas e ainda não foram salvas/);
+  await foto(page, '16-conflito-entre-put-e-leitura');
+  // Mesmo forçando o clique, nada é enviado e a versão 3 da outra sessão permanece intacta.
+  const antes = pedidos.filter(m => m === 'PUT').length;
+  await page.evaluate(() => document.querySelector('#salvar').click());
+  await page.locator('#salvar').click({ force: true, timeout: 1000 }).catch(() => {});
+  await espera(700);
+  assert.equal(pedidos.filter(m => m === 'PUT').length, antes, 'nenhum PUT sobre a versão concorrente');
+  assert.deepEqual(banco(), [20, 22, 30], 'a alteração da outra sessão não foi sobrescrita');
+  // E se a tela enviasse a edição com a versão do PUT, o servidor também recusaria (versão 2 já não é a atual).
+  const direto = await env.req('/api/fase2/configuracao', 'PUT', { versao: 2, config: { ...configRodeio(), regras: { ...configRodeio().regras, tempoMinutos: 25 } } }, env.tokens.coord);
+  assert.equal(direto.status, 409);
+  // Saída explícita: descartar as edições e recarregar mostra a versão 3 da outra sessão.
+  await page.click('#descartar');
+  await page.waitForFunction(() => !document.querySelector('#conflito'));
+  assert.equal(await tempo.inputValue(), '30');
+  assert.equal(await page.locator('#salvar').isDisabled(), false);
+  assert.deepEqual(banco(), [20, 22, 30]);
+  assert.deepEqual(erros, []);
+  registro('[16] P3-F2-22: gravação concorrente entre o PUT e a leitura → conflito explícito, edição preservada, salvar bloqueado');
+});
+
+test('Tela 16 (P2-F2-20, rodada 5): duplicar de um segundo evento configurado congela os campos durante a operação', async t => {
+  const env = await iniciar(t, { intervaloMs: 500 });
+  // Segundo evento (fictício) da mesma organização, com configuração própria (15 min).
+  env.db.exec(`INSERT INTO evento VALUES('ev2','org-demo','reg-demo','Rodeio anterior (fictício)','Promotora fictícia','Cidade fictícia','RT','RS','truncar');
+    INSERT INTO usuario VALUES('coord2','ev2','Coord 2 (fictício)','coord2','x','coordenador',NULL);`);
+  const origem = { ...configRodeio(), regras: { ...configRodeio().regras, tempoMinutos: 15 } };
+  transaction(env.db, () => salvarConfiguracao(env.db, env.db.prepare("SELECT * FROM usuario WHERE id='coord2'").get(), origem, { versaoEsperada: 0 }));
+  const { ctx, page, erros } = await abrir(env, 'rodeio', 'coord', PIN_COORD, { ajustes: { vigiaMs: 600000 } });
+  t.after(() => ctx.close());
+  const tempo = page.getByLabel('Tempo por grupo (min)');
+  const habilitados = () => page.locator('#conteudo input:not([disabled]), #conteudo select:not([disabled]), #conteudo button:not([disabled])').count();
+  const registros = () => env.db.prepare("SELECT versao, origem_evento_id, payload FROM f2_config_evento WHERE evento_id='demo' ORDER BY versao").all();
+  await page.waitForSelector('#duplicar');
+  assert.match(await page.locator('#conteudo select').last().textContent(), /Rodeio anterior \(fictício\) · Cidade fictícia \(v1\)/);
+  await tempo.fill('33'); await tempo.dispatchEvent('change'); // edição local antes de duplicar
+  assert.ok(await habilitados() > 0);
+  let soltar; const porta = new Promise(r => { soltar = r; });
+  const envios = [];
+  const tratador = async r => { envios.push(JSON.parse(r.request().postData())); await porta; await r.continue(); };
+  await page.route('**/api/fase2/configuracao/duplicar', tratador);
+  await page.click('#duplicar');
+  await page.waitForFunction(() => document.querySelector('#salvar')?.disabled === true && document.querySelector('#duplicar')?.disabled === true);
+  // Congelamento: campos, seletor do evento de origem, salvar e duplicar ficam todos desabilitados.
+  assert.equal(await habilitados(), 0, 'nada é editável nem acionável durante a duplicação');
+  await assert.rejects(tempo.fill('40', { timeout: 800 }));
+  await page.evaluate(() => { document.querySelector('#duplicar').click(); document.querySelector('#salvar').click(); });
+  await espera(500);
+  assert.equal(envios.length, 1, 'uma única duplicação enviada');
+  assert.deepEqual(envios[0], { origem_evento_id: 'ev2', versao: 0 });
+  assert.deepEqual(registros(), [], 'nada gravado enquanto a operação está pendente');
+  await foto(page, '16-duplicacao-congelada');
+  soltar();
+  await page.waitForSelector('text=Configuração duplicada.');
+  assert.equal(await tempo.inputValue(), '15', 'a tela mostra a configuração duplicada do segundo evento');
+  assert.ok(await habilitados() > 0, 'campos voltam a ser editáveis');
+  const r = registros();
+  assert.equal(r.length, 1); assert.equal(r[0].versao, 1); assert.equal(r[0].origem_evento_id, 'ev2');
+  assert.equal(await page.locator('#conflito').count(), 0);
+  // A configuração do evento de origem não foi tocada.
+  assert.equal(env.db.prepare("SELECT count(*) n FROM f2_config_evento WHERE evento_id='ev2'").get().n, 1);
+  assert.deepEqual(erros, []);
+  registro('[16] duplicação de segundo evento configurado: campos congelados, envio único, origem intacta');
 });

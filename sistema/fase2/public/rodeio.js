@@ -65,19 +65,19 @@ function desenhar() {
     if (ocupado) return;
     const f = form, enviado = structuredClone(f.config), marca = JSON.stringify(enviado); // snapshot imutável do que foi enviado
     ocupado = true; desenhar();
-    let posterior = null;
     try {
       const x = await api('fase2/configuracao', 'PUT', { versao: f.base, config: enviado });
       // Defesa: se algo foi editado depois do envio (campos estão congelados, mas não se presume), a edição é mantida, nunca descartada.
-      if (JSON.stringify(f.config) !== marca) posterior = structuredClone(f.config);
-      form = null; mensagem = { tipo: 'aviso', texto: x.repeticao ? 'Sem alterações.' : `Versão ${x.versao} salva.` + (posterior ? ' Suas edições feitas durante o salvamento foram mantidas e ainda não foram salvas.' : '') };
+      // A edição mantida fica presa à versão DEVOLVIDA PELO PUT (P3-F2-22), nunca à versão que a leitura seguinte encontrar:
+      // se outra sessão salvar entre o PUT e a leitura, carregar() acusa conflito e salvar fica bloqueado.
+      const posterior = JSON.stringify(f.config) !== marca ? structuredClone(f.config) : null;
+      form = posterior ? { base: x.versao, config: posterior, conflito: null } : null;
+      mensagem = { tipo: 'aviso', texto: (x.repeticao ? 'Sem alterações.' : `Versão ${x.versao} salva.`) + (posterior ? ' Suas edições feitas durante o salvamento foram mantidas e ainda não foram salvas.' : '') };
     } catch (e) {
       if (e.descartada) return;
       mensagem = { tipo: 'erro', texto: e.status === 409 && !e.codigo ? 'Outra sessão salvou a configuração. Suas edições foram mantidas; confira e, se quiser, descarte-as e recarregue.' : e.message };
     } finally { ocupado = false; }
-    const aviso = mensagem;
     await carregar();
-    if (posterior && form) { form.config = posterior; mensagem = aviso; desenhar(); }
   } }, dados.versao ? 'Salvar nova versão →' : impedido ? 'Cadastro bloqueado' : 'Criar configuração →');
   const duplicar = h('div', { class: 'linha' });
   if (!travada) api('fase2/configuracao/eventos').then(evs => { if (!evs.length) return limpar(duplicar, h('span', { class: 'muted' }, 'Nenhum outro evento da organização com configuração para duplicar.'));

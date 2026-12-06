@@ -26,6 +26,9 @@ export function criarMovimentos(validadeMs = VALIDADE_MS) {
     },
     seta(chave, agora) { const s = setas.get(chave); return s && agora - s.em < validadeMs ? s.delta : null; },
     limpar() { posicoes.clear(); setas.clear(); },
+    // Cópia do histórico e restauração: um painel que não pôde ser exibido não deixa rastro nos movimentos (P3-F2-21).
+    copiar: () => ({ posicoes: new Map(posicoes), setas: new Map(setas) }),
+    restaurar(c) { posicoes.clear(); setas.clear(); for (const [k, v] of c.posicoes) posicoes.set(k, v); for (const [k, v] of c.setas) setas.set(k, v); },
     tamanho: () => ({ posicoes: posicoes.size, setas: setas.size }),
   };
 }

@@ -148,6 +148,27 @@ navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, 
   (`structuredClone`) da configuração. Se, mesmo assim, algo for editado depois do envio, a edição é mantida na
   tela como não salva (sobre a versão nova) e a mensagem avisa; nunca é descartada.
 
+## Rodada 5 (reauditoria do SHA 5cd7925)
+
+- **Consulta de reserva da tela 09 (P2-F2-19).** Depois que o fluxo cai, a consulta `GET /api/fase2/coordenacao`
+  roda por `comPrazo` (em `ligacao.js`) com controle próprio e prazo de 8 s (`PRAZO_RESERVA_MS`). Sem resposta, é
+  abortada e o laço segue para a reconexão; a chamada sempre termina, mesmo que a requisição ignore o cancelamento.
+  O logout aborta a consulta em andamento. Antes de iniciar a espera de reconexão a tela confere `ativo` e a sessão;
+  sem sessão não há espera nem nova conexão. Controle e temporizador são liberados em `finally`. Ajuste de teste:
+  `W9_FASE2_AJUSTES.reservaMs`.
+- **Validação do painel (P3-F2-21).** `painelValido` passou a exigir, conforme o contrato de `src/coordenacao.js`:
+  configuração com `versao` (inteiro >= 1), `tipo` (`rodeio` ou `enart`) e `tempoMinutos` (inteiro > 0);
+  `gravidade` dos alertas entre `urgente`, `aberto`, `em_curso` e `ok` (e `minutos` inteiro quando presente);
+  `abertas` e `aguardandoLiberacao` dos revisores; `tpoApurado`, `regRegistrado` e `empate` booleanos na
+  classificação; cronômetro com `estado` conhecido e, quando há tempo medido (`em_curso`/`encerrado`), `segundos`,
+  `limiteSegundos` e `tpo`. Nulos aceitos só onde o servidor envia `null`: `configuracao`, `tablado`,
+  `impedimento`, `numeros.gruposPrevistos`, `limiteSegundos` e `tpo` (tempo não configurado). `configuracao: {}` é
+  recusado. A validação vem antes de qualquer efeito; se o desenho falhar, o histórico de movimentos também é
+  restaurado (`movimentos.copiar`/`restaurar`).
+- **Tela 16 (P3-F2-22).** A edição mantida depois de um salvamento fica presa à versão devolvida pelo PUT. Se a
+  leitura seguinte encontrar outra versão (outra sessão salvou no intervalo), a tela mantém as edições, mostra o
+  conflito e bloqueia o salvar; a configuração da outra sessão não é sobrescrita.
+
 ## Dependências da fase 1 (não contornadas)
 
 | # | Dependência | Efeito hoje |
@@ -192,8 +213,8 @@ pode existir depois da incorporação, porque o outbox não está na base atual.
 
 ```
 cd sistema/fase2
-npm test                 # 52 testes (inclui isolamento e contrato com a fase 1)
-npm run test:navegador   # 23 testes reais em Chromium (telas 08, 09, 16); leva cerca de 3 a 4 minutos
+npm test                 # 57 testes (inclui isolamento e contrato com a fase 1)
+npm run test:navegador   # 29 testes reais em Chromium (telas 08, 09, 16); leva cerca de 5 minutos
 npm run start:demo       # demonstração sintética em http://localhost:8091/fase2/coordenacao
 ```
 
