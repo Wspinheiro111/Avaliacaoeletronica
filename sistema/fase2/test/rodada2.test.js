@@ -515,3 +515,30 @@ test('P2-F2-05: versao_decisao ignora comentários e muda com devolução e reti
   assert.equal(velha.status, 409); assert.equal(velha.dados.codigo, 'W9_FASE2_PAINEL_DESATUALIZADO');
   assert.equal(env.db.prepare('SELECT count(*) n FROM f2_revisao_acao').get().n, antes);
 });
+
+test('P3-F2-21: o painel real do servidor passa na validação do cliente em todos os estados e a validação continua exigente', async t => {
+  const { painelValido } = await import('../public/ligacao.js');
+  const env = await iniciar(t);
+  const { req, tokens } = env;
+  const painel = async () => (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
+  assert.equal(painelValido(await painel()), true, 'evento vazio e sem configuração');
+  assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
+  assert.equal(painelValido(await painel()), true, 'com configuração, sem apresentações');
+  const m = await novaApresentacao(env, 'Grupo painel real');
+  assert.equal(painelValido(await painel()), true, 'com manifesto, sem fichas');
+  await enviarTodas(env, m);
+  assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord)).status, 201);
+  const p = await painel();
+  assert.equal(painelValido(p), true, 'com fichas e cronômetro em curso');
+  assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar' }, tokens.coord)).status, 201);
+  assert.equal(painelValido(await painel()), true, 'com cronômetro encerrado');
+  for (const k of ['revisores', 'proximo', 'homologacao', 'numeros', 'mapa', 'classificacao', 'alertas', 'versao']) {
+    const q = structuredClone(p); delete q[k];
+    assert.equal(painelValido(q), false, 'sem ' + k);
+  }
+  const env2 = await iniciar(t);
+  await novaApresentacao(env2, 'Grupo impedido');
+  const imp = (await env2.req('/api/fase2/coordenacao', 'GET', null, env2.tokens.coord)).dados;
+  assert.ok(imp.impedimento);
+  assert.equal(painelValido(imp), true, 'evento impedido');
+});

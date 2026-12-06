@@ -132,6 +132,22 @@ repositório Git real (modificado, adicionado, apagado, renomeado, workflow, nã
 **Ajustes só para teste:** `globalThis.W9_FASE2_AJUSTES` (`semSinalMs`, `silencioMs`, `vigiaMs`) encurta tempos no
 navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, `limiteBuffer` e `esperaMaxMs`.
 
+## Rodada 4 (reauditoria do SHA 4362ec3)
+
+- **Vigia da tela 09 (P2-F2-19).** `tique()` não depende mais de existir um painel. `motivoDeDerrubar` (em `ligacao.js`)
+  decide por prazo: sem cabeçalhos HTTP em 10 s, sem primeiro painel válido em 15 s depois dos cabeçalhos, ou silêncio
+  acima de 30 s. A conexão é abortada e o laço reconecta (um controle por conexão, liberado em `finally`; um único
+  timer de 1 s). O logout cancela a conexão em curso e também a espera de reconexão. Ajustes de teste:
+  `W9_FASE2_AJUSTES.cabecalhosMs` e `primeiroPainelMs`.
+- **Validação do painel (P3-F2-21).** `painelValido` exige tudo o que `desenhar()` lê (números, mapa com quesitos,
+  classificação com ranking, revisores, `proximo`, `homologacao`, e `tablado`, `impedimento` e `configuracao` quando
+  presentes). O painel só é aceito, e só então vale "ao vivo", depois de ser desenhado; falha de desenho restaura o
+  painel anterior. O painel real do servidor é aceito em todos os estados (evento vazio, com configuração, com
+  manifesto, com fichas, cronômetro em curso e encerrado, impedido).
+- **Tela 16 (P2-F2-20).** Durante salvar e duplicar todos os campos ficam desabilitados e o envio usa um snapshot
+  (`structuredClone`) da configuração. Se, mesmo assim, algo for editado depois do envio, a edição é mantida na
+  tela como não salva (sobre a versão nova) e a mensagem avisa; nunca é descartada.
+
 ## Dependências da fase 1 (não contornadas)
 
 | # | Dependência | Efeito hoje |
@@ -176,8 +192,8 @@ pode existir depois da incorporação, porque o outbox não está na base atual.
 
 ```
 cd sistema/fase2
-npm test                 # 49 testes (inclui isolamento e contrato com a fase 1)
-npm run test:navegador   # 18 testes reais em Chromium (telas 08, 09, 16)
+npm test                 # 52 testes (inclui isolamento e contrato com a fase 1)
+npm run test:navegador   # 23 testes reais em Chromium (telas 08, 09, 16); leva cerca de 3 a 4 minutos
 npm run start:demo       # demonstração sintética em http://localhost:8091/fase2/coordenacao
 ```
 

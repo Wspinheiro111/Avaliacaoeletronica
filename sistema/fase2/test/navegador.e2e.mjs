@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import http from 'node:http';
 import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins } from './apoio.js';
 
 // Playwright vem do ambiente ("playwright" ou "playwright-core"); W9_CHROMIUM aponta outro Chromium (ex.: CI).
@@ -23,14 +24,14 @@ test.before(async () => { navegador = await chromium.launch(process.env.W9_CHROM
 test.after(() => navegador?.close());
 
 // ajustes: encurta tempos da tela no navegador de teste (globalThis.W9_FASE2_AJUSTES); esperar:false só envia o login.
-async function abrir(env, tela, login, pin, { ajustes, esperar = true, pronto } = {}) {
+async function abrir(env, tela, login, pin, { ajustes, esperar = true, pronto, base = env.base } = {}) {
   const ctx = await navegador.newContext({ viewport: { width: 1366, height: 900 } });
   if (ajustes) await ctx.addInitScript(a => { globalThis.W9_FASE2_AJUSTES = a; }, ajustes);
   const page = await ctx.newPage();
   page.on('pageerror', e => registro(`[${tela}] erro de página: ${e.message}`));
   const erros = []; page.on('pageerror', e => erros.push(e.message));
   if (pronto) await pronto(page);
-  await page.goto(env.base + '/fase2/' + tela);
+  await page.goto(base + '/fase2/' + tela);
   await page.fill('input[name=evento]', 'demo');
   await page.fill('input[name=login]', login);
   await page.fill('input[name=pin]', pin);
@@ -501,4 +502,143 @@ test('Telas 16 e 09: evento com manifesto e sem configuração aparece impedido'
   assert.match(await c.page.locator('#impedimento').textContent(), /configura/i);
   registro('[16/09] impedimento exibido nas duas telas');
   await foto(c.page, '09-impedido');
+});
+
+// ===== Rodada 4 =====
+
+// Proxy de mesma origem para a página: repassa tudo ao servidor real, exceto o fluxo ao vivo, que pode ser
+// mantido sem cabeçalhos, com cabeçalhos e sem painel, ou com painel incompleto (falhas de rede e de servidor).
+async function criarProxy(t, env) {
+  const alvo = new URL(env.base);
+  const est = { modo: 'normal', conexoes: 0, pendentes: new Set() };
+  const segurar = (req, res) => { est.pendentes.add(res); req.on('close', () => est.pendentes.delete(res)); };
+  const srv = http.createServer((req, res) => {
+    if (req.url.startsWith('/api/fase2/coordenacao/ao-vivo')) {
+      est.conexoes++;
+      const cab = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' };
+      if (est.modo === 'sem-cabecalhos') return segurar(req, res);
+      if (est.modo === 'sem-painel') { res.writeHead(200, cab); res.flushHeaders(); return segurar(req, res); }
+      if (est.modo === 'painel-incompleto') { res.writeHead(200, cab); res.write('event: painel\ndata: ' + JSON.stringify({ versao: 'x', mapa: [], classificacao: [], alertas: [], numeros: {} }) + '\n\n'); return segurar(req, res); }
+    }
+    const up = http.request({ host: alvo.hostname, port: alvo.port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    req.pipe(up); up.on('error', () => res.destroy()); res.on('close', () => up.destroy());
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  t.after(() => { for (const r of est.pendentes) r.destroy(); srv.closeAllConnections?.(); srv.close(); });
+  est.base = 'http://127.0.0.1:' + srv.address().port;
+  return est;
+}
+const AJ09 = { cabecalhosMs: 1500, primeiroPainelMs: 2000, silencioMs: 4000, semSinalMs: 2000 };
+const aoVivo = page => page.waitForFunction(() => /ao vivo/.test(document.querySelector('#conexao')?.textContent ?? ''), null, { timeout: 25000 });
+const diag = page => page.evaluate(() => globalThis.w9Diag());
+
+for (const [modo, rotulo, esperado, minimo] of [['sem-cabecalhos', 'conexão pendurada antes dos cabeçalhos', /conectando|reconectando/, 3], ['sem-painel', 'conexão aberta sem primeiro painel', /aguardando painel|reconectando/, 2]]) {
+  test(`Tela 09 (P2-F2-19): ${rotulo} é derrubada pelo vigia, reconecta sem acumular e recupera`, async t => {
+    const { env } = await cenario(t, { batidaMs: 1000 });
+    const px = await criarProxy(t, env);
+    px.modo = modo;
+    const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: AJ09, esperar: false, base: px.base, pronto: registrarIndicador });
+    t.after(() => ctx.close());
+    // Sem nenhum painel recebido: o vigia precisa agir mesmo assim.
+    const amostras = [];
+    for (let i = 0; i < 14; i++) { await espera(500); amostras.push(await diag(page)); }
+    const vistos = await page.evaluate(() => globalThis.__ind);
+    registro(`[09] ${rotulo}: conexões=${px.conexoes} indicadores=${JSON.stringify(vistos)} controles=${amostras.map(a => a.controles)} timers=${amostras.map(a => a.timers)}`);
+    assert.ok(px.conexoes >= minimo, 'o vigia derrubou e refez a conexão repetidamente: ' + px.conexoes);
+    assert.ok(!vistos.some(x => /ao vivo/.test(x)), 'nunca "ao vivo" sem painel');
+    assert.ok(vistos.some(x => esperado.test(x)));
+    assert.ok(Math.max(...amostras.map(a => a.controles)) <= 3, 'controles não acumulam');
+    assert.equal(new Set(amostras.map(a => a.timers)).size, 1, 'timers constantes');
+    assert.equal(await page.locator('#conteudo .card').count() > 0, true, 'a consulta de reserva já mostra os dados (sem dizer "ao vivo")');
+    px.modo = 'normal';
+    await aoVivo(page);
+    assert.deepEqual(erros, []);
+    registro('[09] recuperação posterior: ao vivo');
+    await foto(page, '09-recuperacao-' + modo);
+  });
+}
+
+test('Tela 09 (P2-F2-19): logout durante a reconexão (conectando e em espera) cancela tudo, sem novas conexões', async t => {
+  const { env } = await cenario(t, { batidaMs: 1000 });
+  const px = await criarProxy(t, env);
+  px.modo = 'sem-cabecalhos';
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: AJ09, esperar: false, base: px.base });
+  t.after(() => ctx.close());
+  await page.waitForFunction(() => document.querySelector('#conexao'));
+  for (let i = 0; i < 80 && px.conexoes < 2; i++) await espera(100);
+  assert.ok(px.conexoes >= 2, 'já reconectou ao menos uma vez');
+  await page.click('#sair');
+  await page.waitForSelector('#login');
+  const aposLogout = px.conexoes;
+  await espera(5000); // maior que a espera de reconexão pendente
+  assert.equal(px.conexoes, aposLogout, 'nenhuma nova conexão depois do logout');
+  assert.deepEqual(await page.evaluate(() => { const d = globalThis.w9Diag(); return [d.controles, d.timers]; }), [0, 0]);
+  await semDadosNaTela(page, /CTG Alfa/, /CTG Beta/);
+  assert.deepEqual(erros, []);
+});
+
+test('Tela 09 (P3-F2-21): painel incompleto (só os campos antigos) não vale "ao vivo" nem quebra a tela', async t => {
+  const { env } = await cenario(t, { batidaMs: 1000 });
+  const px = await criarProxy(t, env);
+  px.modo = 'painel-incompleto';
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: AJ09, esperar: false, base: px.base, pronto: registrarIndicador });
+  t.after(() => ctx.close());
+  await espera(5000);
+  const vistos = await page.evaluate(() => globalThis.__ind);
+  registro('[09] painel incompleto, indicadores: ' + JSON.stringify(vistos));
+  assert.ok(!vistos.some(x => /ao vivo/.test(x)), 'nunca "ao vivo" com painel incompleto');
+  assert.deepEqual(erros, [], 'nenhum erro de renderização na página');
+  px.modo = 'normal';
+  await aoVivo(page);
+  assert.deepEqual(erros, []);
+});
+
+test('Tela 16 (P2-F2-20): campos congelados durante o salvamento; edição posterior nunca é perdida', async t => {
+  const env = await iniciar(t, { intervaloMs: 500 });
+  const { ctx, page, erros } = await abrir(env, 'rodeio', 'coord', PIN_COORD, { ajustes: { vigiaMs: 600000 } });
+  t.after(() => ctx.close());
+  const tempo = page.getByLabel('Tempo por grupo (min)');
+  const tempoBanco = () => env.db.prepare('SELECT payload FROM f2_config_evento ORDER BY versao').all().map(x => JSON.parse(x.payload).regras?.tempoMinutos ?? JSON.parse(x.payload).config?.regras?.tempoMinutos);
+  const habilitados = () => page.locator('#conteudo input:not([disabled]), #conteudo select:not([disabled])').count();
+  await tempo.fill('20'); await tempo.dispatchEvent('change');
+  assert.ok(await habilitados() > 0, 'antes de salvar há campos editáveis');
+  let soltar; const porta = new Promise(r => { soltar = r; });
+  const puts = [];
+  const tratador = async r => { if (r.request().method() === 'PUT') { puts.push(JSON.parse(r.request().postData())); await porta; } await r.continue(); };
+  await page.route('**/api/fase2/configuracao', tratador);
+  await page.click('#salvar');
+  await page.waitForFunction(() => document.querySelector('#salvar')?.disabled === true);
+  // 1) Congelamento: nenhum campo aceita edição enquanto a gravação está pendente.
+  assert.equal(await habilitados(), 0, 'todos os campos desabilitados durante o salvamento');
+  await assert.rejects(tempo.fill('25', { timeout: 800 }));
+  assert.equal(await tempo.inputValue(), '20');
+  assert.equal(puts.length, 1); assert.equal(puts[0].config.regras.tempoMinutos, 20, 'snapshot enviado');
+  soltar();
+  await page.waitForSelector('text=Versão 1 salva.');
+  assert.equal(await tempo.inputValue(), '20', 'o que foi gravado é o que aparece');
+  assert.equal(await habilitados() > 0, true, 'campos voltam a ser editáveis');
+  assert.deepEqual(tempoBanco(), [20]);
+  await page.unroute('**/api/fase2/configuracao', tratador);
+
+  // 2) Defesa em profundidade: mesmo que algo seja editado por fora do congelamento, a edição é mantida e não é descartada.
+  let soltar2; const porta2 = new Promise(r => { soltar2 = r; });
+  const tratador2 = async r => { if (r.request().method() === 'PUT') await porta2; await r.continue(); };
+  await tempo.fill('22'); await tempo.dispatchEvent('change');
+  await page.route('**/api/fase2/configuracao', tratador2);
+  await page.click('#salvar');
+  await page.waitForFunction(() => document.querySelector('#salvar')?.disabled === true);
+  await page.evaluate(() => { const i = [...document.querySelectorAll('input[type=number]')].find(x => x.min === '5'); i.disabled = false; i.value = '25'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+  soltar2();
+  await page.waitForSelector('text=Versão 2 salva.');
+  assert.match(await page.locator('#mensagem').textContent(), /foram mantidas e ainda não foram salvas/);
+  assert.equal(await tempo.inputValue(), '25', 'edição posterior preservada na tela');
+  assert.deepEqual(tempoBanco(), [20, 22], 'o servidor tem só o que foi enviado');
+  assert.equal(await page.locator('#conflito').count(), 0);
+  await page.unroute('**/api/fase2/configuracao', tratador2);
+  await page.click('#salvar');
+  await page.waitForSelector('text=Versão 3 salva.');
+  assert.deepEqual(tempoBanco(), [20, 22, 25], 'a edição preservada pode ser salva depois');
+  assert.deepEqual(erros, []);
+  registro('[16] congelamento durante o salvamento e preservação de edição posterior');
+  await foto(page, '16-salvamento-congelado');
 });

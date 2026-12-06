@@ -31,7 +31,8 @@ function desenhar() {
   if (!dados || !sessao()) return;
   form ??= { base: dados.versao, config: structuredClone(dados.config ?? inicial()), conflito: null };
   const c = form.config, impedido = dados.situacao?.estado === 'impedido_sem_configuracao', travada = dados.travada, main = $('#conteudo');
-  const dis = travada ? { disabled: true } : {};
+  // Campos congelados enquanto há gravação ou duplicação em andamento (P2-F2-20): nada é digitado depois do envio.
+  const dis = travada || ocupado ? { disabled: true } : {};
   const msg = h('div', {}, mensagem ? h('div', { class: mensagem.tipo, id: 'mensagem' }, mensagem.texto) : null);
   mensagem = null;
   const travado = ocupado || travada; // durante salvar/duplicar nada mais é aceito
@@ -62,23 +63,29 @@ function desenhar() {
     h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.recurso, ...dis, onchange: e => { r.recurso = e.target.checked; } }), 'Recurso da entidade (fase 4)'));
   const salvar = h('button', { type: 'button', id: 'salvar', disabled: travado || form.conflito != null || undefined, onclick: async () => {
     if (ocupado) return;
-    const f = form; ocupado = true; desenhar();
+    const f = form, enviado = structuredClone(f.config), marca = JSON.stringify(enviado); // snapshot imutável do que foi enviado
+    ocupado = true; desenhar();
+    let posterior = null;
     try {
-      const x = await api('fase2/configuracao', 'PUT', { versao: f.base, config: f.config });
-      form = null; mensagem = { tipo: 'aviso', texto: x.repeticao ? 'Sem alterações.' : `Versão ${x.versao} salva.` };
+      const x = await api('fase2/configuracao', 'PUT', { versao: f.base, config: enviado });
+      // Defesa: se algo foi editado depois do envio (campos estão congelados, mas não se presume), a edição é mantida, nunca descartada.
+      if (JSON.stringify(f.config) !== marca) posterior = structuredClone(f.config);
+      form = null; mensagem = { tipo: 'aviso', texto: x.repeticao ? 'Sem alterações.' : `Versão ${x.versao} salva.` + (posterior ? ' Suas edições feitas durante o salvamento foram mantidas e ainda não foram salvas.' : '') };
     } catch (e) {
       if (e.descartada) return;
       mensagem = { tipo: 'erro', texto: e.status === 409 && !e.codigo ? 'Outra sessão salvou a configuração. Suas edições foram mantidas; confira e, se quiser, descarte-as e recarregue.' : e.message };
     } finally { ocupado = false; }
+    const aviso = mensagem;
     await carregar();
+    if (posterior && form) { form.config = posterior; mensagem = aviso; desenhar(); }
   } }, dados.versao ? 'Salvar nova versão →' : impedido ? 'Cadastro bloqueado' : 'Criar configuração →');
   const duplicar = h('div', { class: 'linha' });
   if (!travada) api('fase2/configuracao/eventos').then(evs => { if (!evs.length) return limpar(duplicar, h('span', { class: 'muted' }, 'Nenhum outro evento da organização com configuração para duplicar.'));
     const sel = h('select', { disabled: ocupado || undefined }, evs.map(e => h('option', { value: e.id }, `${e.nome} · ${e.cidade} (v${e.versao})`)));
     limpar(duplicar, sel, h('button', { type: 'button', class: 'sec', id: 'duplicar', disabled: ocupado || undefined, onclick: async () => {
       if (ocupado) return;
-      const f = form; ocupado = true; desenhar();
-      try { await api('fase2/configuracao/duplicar', 'POST', { origem_evento_id: sel.value, versao: f.base }); form = null; mensagem = { tipo: 'aviso', texto: 'Configuração duplicada.' }; }
+      const f = form, origem = sel.value; ocupado = true; desenhar();
+      try { await api('fase2/configuracao/duplicar', 'POST', { origem_evento_id: origem, versao: f.base }); form = null; mensagem = { tipo: 'aviso', texto: 'Configuração duplicada.' }; }
       catch (e) { if (e.descartada) return; mensagem = { tipo: 'erro', texto: e.message }; }
       finally { ocupado = false; }
       await carregar();

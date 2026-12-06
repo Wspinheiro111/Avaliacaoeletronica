@@ -74,8 +74,52 @@ test('P3-F2-12: "ao vivo" exige conexão, painel válido nesta conexão e sinal 
 });
 
 test('P3-F2-12: painel inválido nunca é aceito como atualização', () => {
-  const ok = { versao: 'v', mapa: [], classificacao: [], alertas: [], numeros: {} };
+  const ok = { versao: 'v', mapa: [], classificacao: [], alertas: [], numeros: { apresentacoes: 0, dancaram: 0, revisaoConcluida: 0, prontasParaHomologar: 0, pendenciasRevisao: 0, avaliadoresComSessao: 0, avaliadores: 0 },
+    revisores: [], proximo: { motivo: 'm' }, homologacao: { revisadas: 0, total: 0, prontas: 0, motivo: 'm' }, tablado: null, impedimento: null, configuracao: null };
   assert.equal(painelValido(ok), true);
   for (const x of [null, undefined, 1, 'x', [], {}, { ...ok, versao: 1 }, { ...ok, mapa: null }, { ...ok, classificacao: {} }, { ...ok, alertas: undefined }, { ...ok, numeros: null }])
     assert.equal(painelValido(x), false, JSON.stringify(x));
+});
+
+test('P2-F2-19: vigia decide por prazo antes do primeiro painel (cabeçalhos, primeiro painel e silêncio)', async () => {
+  const { motivoDeDerrubar, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS } = await import('../public/ligacao.js');
+  const L = { cabecalhos: 1000, painel: 2000, silencio: 4000 };
+  const base = { aberta: false, tentando: true, painelNaConexao: false, desdeInicioMs: 0, desdeCabecalhosMs: 0, semSinalMs: 0 };
+  assert.ok(PRAZO_CABECALHOS_MS > 0 && PRAZO_PAINEL_MS > 0);
+  // Antes dos cabeçalhos: 1000 ms ainda vale, 1001 derruba.
+  assert.equal(motivoDeDerrubar({ ...base, desdeInicioMs: 1000 }, L), null);
+  assert.equal(motivoDeDerrubar({ ...base, desdeInicioMs: 1001 }, L), 'sem cabeçalhos');
+  assert.equal(motivoDeDerrubar({ ...base, tentando: false, desdeInicioMs: 99999 }, L), null, 'entre conexões não há o que derrubar');
+  // Cabeçalhos sem painel: 2000 ainda vale, 2001 derruba.
+  const aberta = { ...base, aberta: true, tentando: false };
+  assert.equal(motivoDeDerrubar({ ...aberta, desdeCabecalhosMs: 2000 }, L), null);
+  assert.equal(motivoDeDerrubar({ ...aberta, desdeCabecalhosMs: 2001 }, L), 'sem primeiro painel');
+  // Com painel, vale o silêncio.
+  const comPainel = { ...aberta, painelNaConexao: true, desdeCabecalhosMs: 99999 };
+  assert.equal(motivoDeDerrubar({ ...comPainel, semSinalMs: 4000 }, L), null);
+  assert.equal(motivoDeDerrubar({ ...comPainel, semSinalMs: 4001 }, L), 'silêncio');
+});
+
+test('P3-F2-21: painelValido exige tudo o que a tela desenha (exemplo da reauditoria é recusado)', () => {
+  const antigo = { versao: 'x', mapa: [], classificacao: [], alertas: [], numeros: {} };
+  assert.equal(painelValido(antigo), false, 'o objeto da reauditoria deixou de ser aceito');
+  const num = { apresentacoes: 1, dancaram: 0, revisaoConcluida: 0, prontasParaHomologar: 0, pendenciasRevisao: 0, avaliadoresComSessao: 0, avaliadores: 3 };
+  const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
+  const completo = () => ({
+    versao: 'v', mapa: [{ apresentacao_id: 'a', grupo: 'G', etapa: 'Final', categoria: 'adulta', bloqueios: [], divergencias: [], tablado: { estado: 'nao_iniciada' },
+      quesitos: Object.fromEntries(Q.map(q => [q, { estado: 'avaliando', recebidas: 0, esperadas: 1 }])) }],
+    classificacao: [{ etapa: 'Final', categoria: 'adulta', aviso: 'demonstrativo', ranking: [{ apresentacao_id: 'a', grupo: 'G', posicao: 1, resultado: { total: 9.5 }, situacao: 'em_revisao' }], aguardando: [] }],
+    alertas: [{ texto: 'x' }], numeros: { ...num }, revisores: [{ nome: 'R', revisorLigado: true, revisores: ['r1'] }], proximo: { motivo: 'm' },
+    homologacao: { revisadas: 0, total: 1, prontas: 0, motivo: 'm' }, tablado: null, impedimento: null, configuracao: null,
+  });
+  assert.equal(painelValido(completo()), true);
+  const sem = (...caminho) => { const p = completo(); let o = p; for (const k of caminho.slice(0, -1)) o = o[k]; delete o[caminho.at(-1)]; return p; };
+  for (const c of [['revisores'], ['proximo'], ['homologacao'], ['numeros', 'dancaram'], ['numeros', 'avaliadores'], ['homologacao', 'motivo'], ['proximo', 'motivo'],
+    ['mapa', 0, 'quesitos', 'correcao'], ['mapa', 0, 'tablado'], ['mapa', 0, 'bloqueios'], ['mapa', 0, 'divergencias'], ['classificacao', 0, 'aviso'], ['classificacao', 0, 'aguardando'],
+    ['classificacao', 0, 'ranking', 0, 'resultado'], ['revisores', 0, 'revisores'], ['alertas', 0, 'texto']])
+    assert.equal(painelValido(sem(...c)), false, 'sem ' + c.join('.'));
+  for (const [campo, valor] of [['revisores', {}], ['proximo', null], ['homologacao', []], ['numeros', { ...num, dancaram: '0' }], ['tablado', 'x'], ['impedimento', {}], ['mapa', [null]], ['classificacao', [{}]]])
+    assert.equal(painelValido({ ...completo(), [campo]: valor }), false, campo + ' = ' + JSON.stringify(valor));
+  assert.equal(painelValido({ ...completo(), tablado: { apresentacao_id: 'a', grupo: 'G', segundos: 3 } }), true);
+  assert.equal(painelValido({ ...completo(), impedimento: { texto: 't' } }), true);
 });
