@@ -127,6 +127,15 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     adm('GRANT UPDATE ON w9_fase2.f2_tablado TO PUBLIC');
     recusa('W9_FASE2_SCHEMA_PUBLICO');
     adm('REVOKE UPDATE ON w9_fase2.f2_tablado FROM PUBLIC');
+    // P2-006-02: propriedades estruturais das sequências de ordenação (incremento, direção, limites, ciclo, cache).
+    for (const [alterar, restaurar] of [['INCREMENT BY 2', 'INCREMENT BY 1'], ['INCREMENT BY -1 RESTART 1000000', 'INCREMENT BY 1 RESTART 1000000'], ['CYCLE', 'NO CYCLE'], ['CACHE 5', 'CACHE 1'], ['MAXVALUE 1000000', 'MAXVALUE 9223372036854775807']]) {
+      adm(`ALTER SEQUENCE w9_fase2.f2_revisao_acao_seq_seq ${alterar}`);
+      recusa('W9_FASE2_SCHEMA_SEQUENCIAS');
+      adm(`ALTER SEQUENCE w9_fase2.f2_revisao_acao_seq_seq ${restaurar}`);
+    }
+    adm('ALTER SEQUENCE w9_fase2.f2_tablado_seq_seq INCREMENT BY 3');
+    recusa('W9_FASE2_SCHEMA_SEQUENCIAS');
+    adm('ALTER SEQUENCE w9_fase2.f2_tablado_seq_seq INCREMENT BY 1');
     adm(`GRANT DELETE ON w9_fase2.f2_liberacao TO "${amb.papel.user}"`);
     recusa('W9_FASE2_SCHEMA_PRIVILEGIOS_TABELAS');
     adm(`REVOKE DELETE ON w9_fase2.f2_liberacao FROM "${amb.papel.user}"`);
@@ -134,12 +143,17 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.doesNotThrow(() => instalarFase2(db), 'estado original restaurado');
   });
 
-  test('Sem o schema w9_fase2 o montarFase2 recusa com código claro', t => {
+  test('Sem o schema w9_fase2 o montarFase2 recusa com código claro', async t => {
     adm: {
       pg('-c', 'ALTER SCHEMA w9_fase2 RENAME TO w9_fase2_off');
       try {
         const db = abrir();
-        try { assert.throws(() => instalarFase2(db), e => e.code === 'W9_FASE2_SCHEMA_AUSENTE'); } finally { db.close(); }
+        try {
+          assert.throws(() => instalarFase2(db), e => e.code === 'W9_FASE2_SCHEMA_AUSENTE');
+          // P2-006-01: o ponto de entrada integrado também recusa (não chega a escutar).
+          const { criarAppIntegrado } = await import('../src/servidor-integrado.js');
+          assert.throws(() => criarAppIntegrado({ db, secret: 'segredo-de-teste-somente-1234567890abcdef' }), e => e.code === 'W9_FASE2_SCHEMA_AUSENTE');
+        } finally { db.close(); }
       } finally { pg('-c', 'ALTER SCHEMA w9_fase2_off RENAME TO w9_fase2'); }
     }
   });

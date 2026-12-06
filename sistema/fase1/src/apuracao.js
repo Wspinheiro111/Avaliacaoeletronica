@@ -26,6 +26,7 @@ function coord(u){if(u.perfil!=='coordenador')fail(403,'Somente coordenação');
 // Guardas de fechamento (D4): módulos acoplados (ex.: fase 2) registram, por banco, uma verificação que roda DENTRO da
 // transação do manifesto, depois das validações da fase 1 e antes de gravar. Sem guarda registrada, nada muda.
 const guardasManifesto=new WeakMap();
+export const guardaManifestoRegistrada=(db,guarda)=>guardasManifesto.get(db)?.has(guarda)===true;
 export function registrarGuardaManifesto(db,guarda){
  if(typeof guarda!=='function')throw Error('Guarda de manifesto inválida');
  const lista=guardasManifesto.get(db)??new Set();lista.add(guarda);guardasManifesto.set(db,lista);

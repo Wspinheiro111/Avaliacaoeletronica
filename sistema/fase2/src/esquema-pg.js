@@ -28,6 +28,14 @@ export const CONSULTAS = {
   indices: `SELECT c.relname, pg_get_indexdef(c.oid) definicao, i.indisvalid, i.indisready, i.indislive
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = ${S} ORDER BY c.relname COLLATE "C"`,
+  // P2-006-02: propriedades estruturais das sequências de identidade (seq define a ordem cronológica dos registros).
+  // Não inclui o valor corrente (muda a cada INSERT); inclui tipo, início, incremento, limites, cache, ciclo e a coluna dona.
+  sequencias: `SELECT c.relname, c.relpersistence, format_type(s.seqtypid, NULL) tipo, s.seqstart::text seqstart, s.seqincrement::text seqincrement, s.seqmin::text seqmin, s.seqmax::text seqmax, s.seqcache::text seqcache, s.seqcycle,
+      (SELECT string_agg(t.relname || '.' || a.attname || ':' || d.deptype::text, ',' ORDER BY t.relname, a.attname)
+         FROM pg_depend d JOIN pg_class t ON t.oid = d.refobjid JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+        WHERE d.objid = c.oid AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('i','a')) dona
+    FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = ${S} ORDER BY c.relname COLLATE "C"`,
   gatilhos: `SELECT c.relname, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid) definicao
     FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = ${S} AND NOT t.tgisinternal ORDER BY c.relname COLLATE "C", t.tgname COLLATE "C"`,

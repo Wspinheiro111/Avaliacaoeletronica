@@ -1,6 +1,10 @@
 -- D6 (fase 1 + fase 2): amplia o CHECK de w9_sync.evento.tipo com as ações de auditoria da fase 2 (telas 08, 09 e 16).
 -- PREPARADO, NÃO APLICADO: só rodar em banco isolado ou no projeto Supabase depois da auditoria final e da ordem expressa do Will.
--- Idempotente e reversível (a lista antiga é um subconjunto): não altera linhas, colunas, índices, gatilhos nem políticas RLS.
+-- Idempotente (rodar duas vezes dá o mesmo schema; testado em sistema/fase2/test/migracao-central.e2e.mjs). Não altera linhas, colunas,
+-- índices, gatilhos nem políticas RLS.
+-- REVERSÃO: só é possível ENQUANTO NÃO EXISTIR nenhum evento f2_* em w9_sync.evento. Depois da primeira ingestão de uma ação da fase 2,
+-- voltar ao CHECK antigo é recusado pelo próprio PostgreSQL (linhas existentes violariam a restrição) e exigiria decisão explícita sobre
+-- esses registros imutáveis. Por isso a migração só deve rodar após a auditoria final e a ordem expressa do Will.
 -- Executar como proprietário do schema w9_sync. Uma instalação nova já nasce com a lista ampliada em sync-central.sql.
 BEGIN;
 DO $w9$

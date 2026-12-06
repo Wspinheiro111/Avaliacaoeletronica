@@ -1,4 +1,6 @@
--- W9 fase 2 (telas 08, 09 e 16): tabelas em schema PRÓPRIO do PostgreSQL 16/17 (dependência D1).
+-- W9 fase 2 (telas 08, 09 e 16): tabelas em schema PRÓPRIO do PostgreSQL (dependência D1).
+-- Versão: o runtime da fase 2 e o manifesto sql/schema-fase2-postgres-v1.json cobrem SOMENTE PostgreSQL 16, como o runtime da fase 1.
+-- O PostgreSQL 17 do Supabase central só hospeda a réplica w9_sync e não executa este schema nem exige este manifesto.
 -- Aplicar somente em banco isolado, pelo proprietário/papel de migração, DEPOIS do schema w9_avaliacao da fase 1.
 -- Não expor à Data API. Não altera nenhum objeto de w9_avaliacao: por isso não há chave estrangeira entre
 -- schemas (ela acrescentaria gatilhos referenciais às tabelas da fase 1 e mudaria o manifesto v8 dela).

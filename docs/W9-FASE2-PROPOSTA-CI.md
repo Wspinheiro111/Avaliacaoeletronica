@@ -47,21 +47,23 @@ E acrescentar `w9/fase2-desenvolvimento` em `on.push.branches` (o gatilho `pull_
 
 | Variável | Uso |
 |---|---|
-| `W9_FASE1_BASE` | SHA da base validada da fase 1 para o teste de isolamento (padrão `346b937…`) |
+| `W9_FASE1_BASE` | SHA da base validada da fase 1 para o teste de isolamento (padrão `dd5ef634…`, o SHA do PR #4; antes da integração era `346b937…`) |
 | `W9_CHROMIUM` | Caminho de um Chromium já instalado (o teste usa `executablePath`) |
 | `W9_EVIDENCIAS` | Pasta das capturas e do log dos testes em navegador |
 
-## Job PostgreSQL da fase 2 (D1), proposta
+## Job PostgreSQL da fase 2 (D1 e D6), proposta
 
-O teste `sistema/fase2/test/postgres.e2e.mjs` só roda com `W9_PG_TEST_DISPOSABLE=1`, `PGHOST=127.0.0.1` e um banco `w9_test_*` vazio.
-Ele aplica o schema da fase 1, o da fase 2 e as permissões do runtime, e confere o manifesto `schema-fase2-postgres-v1.json`.
+Os testes `test/postgres.e2e.mjs`, `test/sync-central.e2e.mjs` e `test/migracao-central.e2e.mjs` só rodam com `W9_PG_TEST_DISPOSABLE=1`,
+`PGHOST=127.0.0.1` e um banco `w9_test_*` vazio (cada um aplica os próprios schemas e remove o que criou). Eles cobrem o schema `w9_fase2`
+e o manifesto (inclusive sequências), o percurso real das ações da fase 2 até o central `w9_sync` e a migração do CHECK do central.
 Acrescentar ao job `postgres-runtime` do workflow da fase 1 (protegido, não alterado aqui):
 
 ```yaml
       - run: createdb w9_test_fase2
-      - run: cd sistema/fase2 && node --test test/postgres.e2e.mjs
+      - run: cd sistema/fase2 && npm run test:postgres
         env:
           PGDATABASE: w9_test_fase2
 ```
 
+Executar `npm run test:postgres` num banco só usa os três arquivos em sequência no mesmo banco, o que funciona porque cada um limpa o seu schema.
 Regerar o manifesto depois de qualquer mudança em `sql/fase2-postgres.sql`: `PGDATABASE=<banco vazio> W9_PG_TEST_DISPOSABLE=1 node scripts/gerar-manifesto-fase2.mjs --gravar`.

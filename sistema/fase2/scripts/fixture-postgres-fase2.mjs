@@ -33,6 +33,6 @@ export function prepararPostgres({ aplicarFase2 = true } = {}) {
   }
   return {
     segredo, papel, dsn: papel.dsn().href,
-    limpar() { try { papel.close(); } finally { rmSync(dir, { recursive: true, force: true }); rmSync(dirOrigem, { recursive: true, force: true }); } },
+    limpar() { try { papel.close(); pg('-c', 'DROP SCHEMA IF EXISTS w9_fase2 CASCADE; DROP SCHEMA IF EXISTS w9_avaliacao CASCADE'); } finally { rmSync(dir, { recursive: true, force: true }); rmSync(dirOrigem, { recursive: true, force: true }); } },
   };
 }

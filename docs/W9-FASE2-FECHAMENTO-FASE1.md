@@ -7,7 +7,7 @@ fase 2 aprovada (`b87c30b`, PR #5). Nenhuma branch de PR foi reescrita. Sem merg
 
 | Arquivo | Dependência | Mudança |
 |---|---|---|
-| `src/apuracao.js` | D4 | `registrarGuardaManifesto(db, guarda)`: lista de guardas chamada dentro da transação de `fecharManifesto`, depois das validações da fase 1 |
+| `src/apuracao.js` | D4 | `registrarGuardaManifesto(db, guarda)`: lista de guardas chamada dentro da transação de `fecharManifesto`, depois das validações da fase 1; `guardaManifestoRegistrada(db, guarda)` (somente leitura) para o servidor integrado conferir a instalação |
 | `src/provisionar.js` | D2 | `perfil: 'revisor'` aceito (exige `quesito`) |
 | `src/sync-outbox.js` | D6 | `TIPOS_FASE2` somados a `TIPOS`; eventos só de auditoria, `registro` nulo |
 | `sql/sync-central.sql` | D6 | CHECK de `w9_sync.evento.tipo` ampliado |
@@ -51,3 +51,15 @@ cd sistema/fase1 && node scripts/validar-postgres.mjs          # inclui sync PG 
 cd sistema/fase2 && node --test test/postgres.e2e.mjs
 cd sistema/fase2 && npm run test:navegador                     # Chromium
 ```
+
+## Rodada 2 (auditoria do PR #6, 8,7/10: P2-006-01, P2-006-02, P3-006-03, P3-006-04)
+
+| Achado | Correção | Prova |
+|---|---|---|
+| P2-006-01 ponto de entrada integrado | `sistema/fase2/src/servidor-integrado.js` (`npm run start:integrado`): monta a fase 2, mede o schema PG e confere a guarda D4 antes de escutar; qualquer falha encerra com código 1 sem abrir a porta. A fase 1 isolada (`node src/server.js`) não mudou | `test/servidor-integrado.test.js` (programa real em subprocesso: sobe, serve rotas da fase 2 e recusa manifesto sem configuração; falha de banco não abre porta; montagem sem guarda é recusada com `W9_INTEGRADO_INCOMPLETO`); `postgres.e2e.mjs` (schema ausente recusa o integrado) |
+| P2-006-02 sequências no manifesto | consulta `sequencias` em `src/esquema-pg.js` (tipo, início, incremento, mínimo, máximo, cache, ciclo, coluna dona); manifesto regenerado | `postgres.e2e.mjs`: incremento, direção, ciclo, cache e máximo alterados em `f2_revisao_acao_seq_seq` e `f2_tablado_seq_seq` são recusados com `W9_FASE2_SCHEMA_SEQUENCIAS` |
+| P3-006-03 sincronização ponta a ponta | ações reais por HTTP até a ingestão no central; migração versionada | `test/sync-central.e2e.mjs` (9 tipos reais, cadeia, `corpo` e `hash` iguais, conteúdo do registro `f2_liberacao` conferido); `test/migracao-central.e2e.mjs` (central antigo + migração duas vezes == instalação nova; fixture congelada do SQL antigo) |
+| P3-006-04 documentação | README da fase 2, proposta de CI (base `dd5ef63`, job `npm run test:postgres`), comentário de versão no SQL, limites de reversão da migração | este documento e os arquivos citados |
+
+Observações: o manifesto da fase 2 cobre só PostgreSQL 16; o PostgreSQL 17 do Supabase só hospeda `w9_sync`. A migração do central só pode ser
+revertida enquanto não houver evento `f2_*` ingerido. O modo supervisionado da fase 1 continua iniciando só a fase 1 (limitação conhecida).
