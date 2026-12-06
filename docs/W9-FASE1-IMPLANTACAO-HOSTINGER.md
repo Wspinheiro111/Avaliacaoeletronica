@@ -9,7 +9,7 @@ Candidato demonstrativo. **Não autoriza produção.** A ADR 001 mantém Postgre
 - Hostinger KVM 2, 2 vCPU / 8 GB, Ubuntu 24.04, IP 179.197.67.44.
 - DNS HostGator: A de avaliacao para esse IP (informação do proprietário; reconfirmar antes de publicar).
 - Domínio: avaliacao.w9sistemas.com.br.
-- Projetos protegidos: hermes-agent-lhcm, hermes-webui-sbmo, traefik. Não parar, remover, reiniciar, alterar redes/configuração ou volumes desses projetos. Portas 32768 e 32769 reservadas.
+- Traefik existente protegido: não parar, remover, reiniciar, alterar redes/configuração ou volumes. O proprietário informou que os projetos Hermes já foram excluídos da VPS. A remoção e a liberação das portas 32768/32769 não foram verificadas diretamente; confirmar inventário e portas antes de qualquer uso. Não recriar, remover resíduos ou reutilizar recursos de outros projetos automaticamente.
 - avaliacao-demo é protótipo nginx; manter até autorização explícita de substituição.
 - Nome reservado para o futuro projeto: w9-avaliacao. Nunca reutilizar nome, rede privada ou volume de outro produto. Não criar nova VPS nem recurso pago sem autorização.
 - Traefik existente deve terminar HTTPS; confirmar nomes reais do entrypoint, certresolver, rede externa, provider Docker, regras e serviços antes de qualquer alteração. websecure/letsencrypt são nomes informados, não verificados.
@@ -53,11 +53,11 @@ Segredos em arquivo/env privado na VPS (permissões 0600, fora do build e do Git
 
 1. Fechar os portões da ADR 001, inclusive regras, impressão, Supabase isolado, recuperação física e auditoria independente.
 2. Obter autorização específica de deploy do Will. Registrar SHA aprovado, digest das imagens, matriz de portas, redes, volumes, configuração do router e procedimento de rollback. Backup privado validado por restore.
-3. Subir somente o projeto W9 em ambiente de homologação isolado e verificar health, acesso, TLS, integridade e consumo. Não interromper Hermes/Traefik.
+3. Subir somente o projeto W9 em ambiente de homologação isolado e verificar health, acesso, TLS, integridade e consumo. Não interromper Traefik ou outros serviços existentes.
 4. Após autorização da troca do domínio, conferir que apenas um router atende Host(`avaliacao.w9sistemas.com.br`); preservar configuração original do avaliacao-demo, parar **somente** esse projeto, ativar ingress W9 e verificar TLS e smoke test. Não apagar volumes, imagens ou projeto demo.
 5. Em caso de falha, desativar somente o ingress W9 e restaurar o avaliacao-demo. Se houver escrita de negócio, bloquear novas escritas e reconciliar antes de qualquer rollback que possa perder dados. Não voltar banco por cópia antiga automaticamente.
-6. Conferir que os três projetos protegidos continuam com o mesmo estado e que as portas reservadas continuam intocadas. Registrar observabilidade, uso de recursos e evidências.
+6. Conferir que o Traefik e os demais serviços existentes continuam com o mesmo estado e que nenhuma porta ocupada foi reutilizada. Registrar observabilidade, uso de recursos e evidências.
 
 ## Evidência e pendências
 
-Este documento não afirma que Docker/Traefik da VPS foram inspecionados, que o Compose definitivo já existe ou que o Supabase está homologado. Nenhuma conexão administrativa à VPS, publicação, alteração de DNS, custo, migração remota ou cancelamento do Hermes ocorreu. Não iniciar fase 2 neste PR.
+Este documento não afirma que Docker/Traefik da VPS foram inspecionados, que o Compose definitivo já existe ou que o Supabase está homologado. Nenhuma conexão administrativa à VPS, publicação, alteração de DNS, custo, migração remota ou remoção do Hermes foi executada por este PR. A exclusão foi informada pelo proprietário. Não iniciar fase 2 neste PR.
