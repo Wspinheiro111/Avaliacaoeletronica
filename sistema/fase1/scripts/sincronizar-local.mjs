@@ -51,6 +51,9 @@ try{
   const backlog=()=>source.prepare('SELECT count(*) AS n FROM auditoria WHERE evento_id=? AND id>? AND acao IN ('+TIPOS.map(()=>'?').join(',')+')').get(scope.evento,cursor.estado().cursor.auditId,...TIPOS).n;
   try{
    do{
+    // Reinício de processo não libera uma quarentena já persistida.
+    const inicial=cursor.estado();
+    if(inicial.bloqueio){console.log(JSON.stringify({estado:'quarentena',confirmados:0,backlog:backlog(),ultimoAck,...inicial}));process.exitCode=2;break;}
     let confirmados=0,resultado;
     for(let k=0;k<100&&!parar;k++){
      resultado=await sincronizarUm({source,cursor,secret,ingestao:async e=>{

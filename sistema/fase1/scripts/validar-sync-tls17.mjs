@@ -9,6 +9,7 @@ import {ZERO,validarEnvelope} from '../src/sync-outbox.js';
 import {sha256} from '../src/seguranca-registros.js';
 import driver from 'pg';
 import {validarAssinaturaCentralPg} from './validar-assinatura-central-pg.mjs';
+import {validarCliSyncTls} from './validar-cli-sync-tls.mjs';
 
 bancoDescartavel();
 assert.equal(pg('-c',"SELECT current_setting('server_version_num')::int/10000"),'17');
@@ -82,6 +83,7 @@ try{
   assert.equal(pg('-c',"SELECT has_table_privilege('"+role+"','w9_sync.evento','SELECT')"),'f');
  }
  await validarAssinaturaCentralPg(conectar,papeisAssinatura);
+ await validarCliSyncTls(papeisAssinatura);
  console.log('PostgreSQL 17/TLS: CA confiável e identidade verificada, certificado não confiável e hostname incorreto recusados; RLS, recusa de papel excessivamente privilegiado, idempotência e quarentena aprovados');
 }finally{
  await Promise.allSettled([one?.end(),two?.end()]);

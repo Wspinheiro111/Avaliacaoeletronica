@@ -137,7 +137,7 @@ jobs:
             -keyout "$RUNNER_TEMP/w9-tls/ca.key" -out "$RUNNER_TEMP/w9-tls/ca.crt"
           openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
             -keyout "$RUNNER_TEMP/w9-tls/server.key" -out "$RUNNER_TEMP/w9-tls/server.csr"
-          printf '%s\n' 'subjectAltName=DNS:localhost,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$RUNNER_TEMP/w9-tls/ext"
+          printf '%s\n' 'subjectAltName=DNS:localhost,DNS:w9-ci-central.test,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$RUNNER_TEMP/w9-tls/ext"
           openssl x509 -req -days 1 -in "$RUNNER_TEMP/w9-tls/server.csr" \
             -CA "$RUNNER_TEMP/w9-tls/ca.crt" -CAkey "$RUNNER_TEMP/w9-tls/ca.key" -CAcreateserial \
             -extfile "$RUNNER_TEMP/w9-tls/ext" -out "$RUNNER_TEMP/w9-tls/server.crt"
@@ -154,6 +154,7 @@ jobs:
           done
           test "$(psql -X -Atc 'SHOW ssl')" = on
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
+          echo '127.0.0.1 w9-ci-central.test' | sudo tee -a /etc/hosts >/dev/null
           echo "W9_TEST_TLS_CA=$RUNNER_TEMP/w9-tls/ca.crt" >> "$GITHUB_ENV"
       - run: node scripts/validar-sync-tls17.mjs
 

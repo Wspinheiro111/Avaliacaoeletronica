@@ -7,3 +7,6 @@ Base: b9867d23af66cf008dc1993e027be7d48fd4e6ae. Sem alteração do motor, fase 2
 
 ## Reforço da validação
 Falha explícita de privilégios passa a bloquear duravelmente o checkpoint com motivo PRIVILEGIOS, em vez de continuar retry. Regressões unitárias distinguem falha de rede e drift. O job PostgreSQL 17/TLS passa a exercitar quatro fluxos independentes de assinatura na ingestão real, incluindo ficha válida, prova ausente, chave alheia, revogação e recuperação; verifica cursor, ausência da ficha recusada e quarentena. A execução remota continua pendente até CI deste SHA.
+
+## CLI integral
+Novo ensaio do entrypoint real em runner CI, bancos de origem e central distintos no cluster descartável, proxy TCP interrompível com TLS verificado por hostname e CA de teste. Exige retry, drenagem de 105 envelopes sintéticos em mais de um lote, reconciliação, parada por SIGTERM e quarentena persistente após drift. Não constitui teste de WAN, Supabase real ou equipamentos físicos. Novo CI obrigatório.
