@@ -17,7 +17,7 @@ services:
     networks:
       - lab
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U w9_lab_admin -d w9_demo_lab"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U w9_lab_admin -d w9_demo_lab"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -28,6 +28,6 @@ secrets:
     file: ${W9_LAB_ADMIN_FILE:?informe arquivo privado de senha}
 networks:
   lab:
-    internal: true
+    driver: bridge
 volumes:
   dados:
