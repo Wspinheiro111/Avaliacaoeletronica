@@ -22,11 +22,24 @@ test('Motor de cálculo da fase 1 intacto (MOTOR.sha256)', () => {
 // (ou passe W9_FASE1_BASE) para que o teste continue provando que a fase 2 não altera a fase 1.
 const BASE_FASE1 = process.env.W9_FASE1_BASE || '346b937ff1bf931a5e411a1ea1f8b8b12bec44f6';
 
-test('Nenhum arquivo da fase 1, workflow ou doc existente alterado em relação à base da fase 1', t => {
-  let saida;
-  try { saida = execFileSync('git', ['diff', '--name-only', BASE_FASE1, '--', 'sistema/fase1', '.github', 'src', 'public', 'test', 'package.json'], { cwd: raiz, encoding: 'utf8' }); }
-  catch { return t.skip('git ou base indisponível neste ambiente'); }
-  assert.equal(saida.trim(), '');
+// Caminhos que a fase 2 pode tocar. Todo o resto (fase 1, motor, workflows, docs existentes, raiz) é protegido.
+const PERMITIDO = c => c.startsWith('sistema/fase2/') || /^docs\/W9-FASE2-[^/]+$/.test(c);
+const git = (...a) => execFileSync('git', a, { cwd: raiz, encoding: 'utf8' });
+
+test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1 (inclui não rastreados)', () => {
+  // Sem git ou sem a base o teste falha: a prova de isolamento não pode ser pulada em silêncio.
+  // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
+  git('cat-file', '-e', BASE_FASE1 + '^{commit}');
+  const alterados = git('diff', '--name-only', BASE_FASE1).split('\n').filter(Boolean);
+  const novos = git('ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
+  const fora = [...new Set([...alterados, ...novos])].filter(c => !PERMITIDO(c));
+  assert.deepEqual(fora, []);
+});
+
+test('Regra de isolamento: só sistema/fase2 e docs/W9-FASE2-* são permitidos', () => {
+  for (const c of ['sistema/fase2/src/revisao.js', 'docs/W9-FASE2-DESENVOLVIMENTO.md']) assert.equal(PERMITIDO(c), true, c);
+  for (const c of ['sistema/fase1/src/calculo.js', 'sistema/fase1/MOTOR.sha256', '.github/workflows/w9-fase1-validacao.yml', 'docs/W9-FASE1.md', 'docs/W9-FASE2-x/y.md', 'README.md', 'package.json', 'src/app.js'])
+    assert.equal(PERMITIDO(c), false, c);
 });
 
 test('Limites de avaliadores espelham fecharManifesto() da fase 1', t => {

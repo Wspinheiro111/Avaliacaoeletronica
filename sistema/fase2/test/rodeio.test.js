@@ -17,15 +17,17 @@ test('Validação: forma canônica, categorias ordenadas como na fase 1 e deriva
   assert.equal(derivados(c).descontoTempo.limiteMinutos, 20);
   assert.equal(derivados(validarConfiguracao(comQ('interpretacao', { avaliadores: 3 }))).descarte.interpretacao, false);
   assert.ok(capacidades(c).some(x => x.opcao === 'telão' && x.ativo === false));
+  // P3-F2-14: danças de salão aparecem na tela, mas não são configuráveis (sem planilha no motor).
   const salao = configRodeio(); salao.modalidades.push({ id: 'dancas_salao', categorias: ['adulta'], gruposPrevistos: 9 });
-  assert.ok(capacidades(validarConfiguracao(salao)).some(x => x.opcao === 'Danças de salão' && !x.ativo));
+  assert.throws(() => validarConfiguracao(salao), e => e.status === 409 && e.code === 'W9_FASE2_MODALIDADE_NAO_SUPORTADA');
+  assert.ok(!capacidades(c).some(x => /salão/.test(x.opcao)));
 });
 
 test('Validação recusa o que a fase 1 não suporta ou o que é ambíguo', () => {
   const casos = [
     [{ ...configRodeio(), extra: 1 }, 400], [{ ...configRodeio(), esquema: 2 }, 400], [{ ...configRodeio(), tipo: 'festival' }, 400],
     [{ ...configRodeio(), modalidades: [] }, 400],
-    [{ ...configRodeio(), modalidades: [{ id: 'dancas_salao', categorias: ['adulta'], gruposPrevistos: 1 }] }, 400],
+    [{ ...configRodeio(), modalidades: [{ id: 'dancas_salao', categorias: ['adulta'], gruposPrevistos: 1 }] }, 409],
     [{ ...configRodeio(), modalidades: [{ id: 'dancas_tradicionais', categorias: ['pre-mirim'], gruposPrevistos: 1 }, { id: 'entrada_saida', categorias: ['adulta'], gruposPrevistos: 1 }] }, 400],
     [{ ...configRodeio(), modalidades: [{ id: 'dancas_tradicionais', categorias: ['adulta'], gruposPrevistos: 1 }, { id: 'dancas_tradicionais', categorias: ['adulta'], gruposPrevistos: 1 }] }, 400],
     [{ ...configRodeio(), modalidades: [{ id: 'dancas_tradicionais', categorias: ['adulta'], gruposPrevistos: 1.5 }, { id: 'entrada_saida', categorias: ['adulta'], gruposPrevistos: 1 }] }, 400],

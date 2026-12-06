@@ -23,7 +23,29 @@ const ESTATICOS = {
 };
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2000, maxFluxos = 50 }) {
+// Escrita no fluxo ao vivo com controle de backpressure (P3-F2-13):
+// - write() devolvendo false marca o fluxo como "aguardando drain" e os ciclos seguintes não escrevem;
+// - se o buffer pendente passar de limiteBuffer, ou o cliente ficar sem drenar por esperaMaxMs, o fluxo é encerrado;
+// - erros de socket encerram o fluxo e liberam o timer.
+export function escritorDeFluxo(res, { limiteBuffer = 1 << 20, esperaMaxMs = 30000 } = {}, encerrar) {
+  let aguardando = false, desde = 0;
+  res.on('drain', () => { aguardando = false; });
+  return {
+    get aguardando() { return aguardando; },
+    escrever(texto, agora = Date.now()) {
+      if (res.writableEnded || res.destroyed) { encerrar('fechado'); return false; }
+      if (aguardando) {
+        if (agora - desde > esperaMaxMs) encerrar('cliente lento');
+        return false;
+      }
+      if (res.writableLength + Buffer.byteLength(texto) > limiteBuffer) { encerrar('buffer excedido'); return false; }
+      if (!res.write(texto)) { aguardando = true; desde = agora; }
+      return true;
+    },
+  };
+}
+
+export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2000, maxFluxos = 50, limiteBuffer, esperaMaxMs }) {
   const verificar = criarVerificador(db, secret);
   const arquivos = Object.fromEntries(Object.entries(ESTATICOS).map(([k, [f, t]]) => [k, [readFileSync(new URL('../public/' + f, import.meta.url)), t]]));
   const fluxos = new Set();
@@ -61,19 +83,25 @@ export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2
     if (u.perfil !== 'coordenador') fail(403, 'Somente coordenação');
     if (fluxos.size >= maxFluxos || [...fluxos].filter(f => f.usuario === u.id).length >= 4) fail(429, 'Muitas conexões ao vivo abertas');
     res.writeHead(200, { ...cabecalhos('text/event-stream; charset=utf-8'), Connection: 'keep-alive' });
-    const fluxo = { usuario: u.id, versao: null, batida: 0, timer: null, fim: () => { clearInterval(fluxo.timer); fluxos.delete(fluxo); if (!res.writableEnded) res.end(); } };
+    const fluxo = { usuario: u.id, versao: null, batida: 0, timer: null, motivo: null, fim: motivo => { fluxo.motivo ??= motivo ?? 'fim'; clearInterval(fluxo.timer); fluxos.delete(fluxo); if (!res.writableEnded && !res.destroyed) res.end(); } };
+    const saida = escritorDeFluxo(res, { limiteBuffer, esperaMaxMs }, motivo => { fluxo.fim(motivo); if (!res.destroyed) res.destroy(); });
     fluxos.add(fluxo);
     const tique = () => {
+      if (!fluxos.has(fluxo)) return;
+      if (saida.aguardando) { saida.escrever(''); return; } // cliente ainda não drenou: não acumula painéis
       try {
         const painel = leitura(() => { const atual = usuarioDaSessao(db, req); if (atual.id !== u.id || atual.perfil !== 'coordenador') fail(401, 'Sessão alterada'); return painelCompartilhado(atual); });
-        if (painel.versao !== fluxo.versao) { fluxo.versao = painel.versao; res.write('event: painel\ndata: ' + JSON.stringify(painel) + '\n\n'); fluxo.batida = 0; }
-        else if (++fluxo.batida * intervaloMs >= 15000) { res.write(': ativo\n\n'); fluxo.batida = 0; }
+        if (painel.versao !== fluxo.versao) { if (saida.escrever('event: painel\ndata: ' + JSON.stringify(painel) + '\n\n')) { fluxo.versao = painel.versao; fluxo.batida = 0; } }
+        else if (++fluxo.batida * intervaloMs >= 15000) { saida.escrever(': ativo\n\n'); fluxo.batida = 0; }
       } catch (e) {
-        res.write('event: erro\ndata: ' + JSON.stringify({ status: e.status ?? 503, erro: e.status ? e.message : 'Servidor local indisponível' }) + '\n\n');
-        fluxo.fim();
+        saida.escrever('event: erro\ndata: ' + JSON.stringify({ status: e.status ?? 503, erro: e.status ? e.message : 'Servidor local indisponível' }) + '\n\n');
+        fluxo.fim('erro');
       }
     };
-    req.on('close', fluxo.fim);
+    res.on('error', () => fluxo.fim('erro de socket'));
+    req.on('error', () => fluxo.fim('erro de socket'));
+    req.on('close', () => fluxo.fim('cliente desconectou'));
+    res.on('close', () => fluxo.fim('cliente desconectou'));
     tique();
     if (fluxos.has(fluxo)) fluxo.timer = setInterval(tique, intervaloMs);
   }
@@ -107,7 +135,7 @@ export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2
       return true;
     }
   }
-  return { tratar, encerrarFluxos: () => { for (const f of [...fluxos]) f.fim(); }, fluxos };
+  return { tratar, encerrarFluxos: () => { for (const f of [...fluxos]) f.fim('servidor encerrando'); }, fluxos };
 }
 
 // Acopla a fase 2 a um servidor criado por createApp() da fase 1: as rotas da fase 2 são

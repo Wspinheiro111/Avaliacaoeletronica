@@ -5,6 +5,7 @@ sem alterar nenhum arquivo dela. Detalhes, contratos e dependências: `docs/W9-F
 
 ```
 npm test             # node --test "test/*.test.js"
+npm run test:navegador  # telas 08, 09 e 16 em Chromium (Playwright do ambiente; W9_CHROMIUM opcional)
 npm run start:demo   # demo sintética (porta 8091)
 ```
 

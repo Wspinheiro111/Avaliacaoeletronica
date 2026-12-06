@@ -7,7 +7,7 @@ import { audit, digest, id, now } from '../../fase1/src/fase1-db.js';
 import { validas } from '../../fase1/src/calculo.js';
 import { fail, ensure } from './erros.js';
 import { exigirSqlite } from './esquema.js';
-import { QUESITOS, QUESITOS_DANCA, NOME_QUESITO, MAXIMO, manifestoDoEvento, manifestosDoEvento, nomesUsuarios } from './contexto.js';
+import { QUESITOS, QUESITOS_DANCA, NOME_QUESITO, MAXIMO, manifestoDoEvento, manifestosDoEvento, nomesUsuarios, compatibilidadeFicha } from './contexto.js';
 import { configuracaoVigente } from './rodeio.js';
 
 const all = (db, sql, ...a) => db.prepare(sql).all(...a);
@@ -77,26 +77,82 @@ function acoesDe(db, m, q) {
   return all(db, 'SELECT rowid AS seq, * FROM f2_revisao_acao WHERE apresentacao_id=? AND quesito=? ORDER BY rowid', m.id, q);
 }
 
+// Fichas esperadas de um quesito, verificadas pela fase 1 e conferidas contra o manifesto
+// (compatibilidadeFicha = mesmas conferências de previa()). Ficha autenticada mas incompatível
+// não entra como "verificado": vira pendência de integridade e bloqueia a liberação.
+export function fichasDoQuesito(m, q, verificar) {
+  return m.esperado.filter(s => s.quesito === q).map(s => {
+    const v = verificar(m.evento_id, s.id);
+    if (v.estado !== 'verificado') return { s, estado: v.estado };
+    const motivos = compatibilidadeFicha(m, s, v.snapshot);
+    if (motivos.length) return { s, estado: 'incompativel', motivos };
+    return { s, estado: 'verificado', hash: v.hash, snapshot: v.snapshot };
+  });
+}
+
+// Verificação única da liberação (usada pelo painel, pela coordenação e por conferirLiberacao).
+// Confere hash do payload, esquema, evento, apresentação, quesito, manifesto e o conjunto exato
+// de fichas: mesmas escalas do manifesto, sem duplicatas, mesmo avaliador e mesmo hash atual.
+export function validarLiberacao(lib, m, q, fichasAtuais) {
+  if (!lib) return { valida: false, motivo: 'inexistente' };
+  if (digest(lib.payload) !== lib.hash) return { valida: false, motivo: 'payload adulterado' };
+  let p;
+  try { p = JSON.parse(lib.payload); } catch { return { valida: false, motivo: 'payload ilegível' }; }
+  if (p.esquema !== 2) return { valida: false, motivo: 'esquema de liberação não suportado' };
+  if (lib.evento_id !== m.evento_id || p.evento_id !== m.evento_id) return { valida: false, motivo: 'evento divergente' };
+  if (lib.apresentacao_id !== m.id || p.apresentacao_id !== m.id) return { valida: false, motivo: 'apresentação divergente' };
+  if (lib.quesito !== q || p.quesito !== q) return { valida: false, motivo: 'quesito divergente' };
+  if (p.manifesto_hash !== m.hash) return { valida: false, motivo: 'manifesto divergente' };
+  if (p.usuario_id !== lib.usuario_id) return { valida: false, motivo: 'autor divergente' };
+  if (!Array.isArray(p.fichas)) return { valida: false, motivo: 'fichas ausentes' };
+  const ids = p.fichas.map(x => x?.escala_id);
+  if (new Set(ids).size !== ids.length) return { valida: false, motivo: 'ficha duplicada' };
+  const esperadas = m.esperado.filter(s => s.quesito === q);
+  if (ids.length !== esperadas.length || !esperadas.every(s => ids.includes(s.id))) return { valida: false, motivo: 'conjunto de fichas divergente' };
+  for (const x of p.fichas) {
+    const s = esperadas.find(e => e.id === x.escala_id), atual = fichasAtuais.find(f => f.s.id === x.escala_id);
+    if (x.usuario_id !== s.usuario_id) return { valida: false, motivo: 'avaliador divergente', escala_id: x.escala_id };
+    if (!atual || atual.estado !== 'verificado' || atual.hash !== x.hash) return { valida: false, motivo: 'ficha divergente', escala_id: x.escala_id };
+  }
+  return { valida: true, payload: p };
+}
+
+// Versão verificável do que o revisor está vendo: manifesto, configuração, fichas, pendências,
+// devoluções, histórico e liberação. Qualquer ação precisa informar a versão renderizada;
+// se o estado mudou, o servidor responde 409 e exige nova conferência (P2-F2-05/09).
+function versaoRevisao(m, q, configHash, fichas, pendencias, devolvidas, acoes, lib) {
+  return digest(JSON.stringify({
+    manifesto: m.hash, quesito: q, configuracao: configHash,
+    fichas: fichas.map(f => [f.escala_id, f.estado, f.hash ?? null]),
+    pendencias: pendencias.map(p => [p.id, p.resolvida]),
+    devolvidas: devolvidas.map(d => d.escala_id),
+    acoes: [acoes.length, acoes.at(-1)?.id ?? null],
+    liberacao: lib?.hash ?? null,
+  }));
+}
+
 // Estado consolidado de um quesito de uma apresentação. Usado pelo revisor e pela coordenação.
 export function estadoQuesito(db, m, q, verificar, config, nomes = nomesUsuarios(db, m.evento_id)) {
   const esperadas = m.esperado.filter(s => s.quesito === q);
   const unidadesBase = QUESITOS_DANCA.includes(q) ? m.dancas.map((d, i) => ({ danca_id: d.id, rotulo: `D${i + 1} · ${d.nome}` })) : [{ danca_id: null, rotulo: 'Apresentação do grupo' }];
   const acoes = acoesDe(db, m, q);
-  const lib = get(db, 'SELECT * FROM f2_liberacao WHERE apresentacao_id=? AND quesito=?', m.id, q);
+  const lib = get(db, 'SELECT * FROM f2_liberacao WHERE apresentacao_id=? AND quesito=? AND evento_id=?', m.id, q, m.evento_id);
   const ligado = revisorLigado(config, q), limite = config?.quesitos[q].limiteDesvio ?? null;
+  const configHash = config ? digest(JSON.stringify(config)) : null;
+  const atuais = fichasDoQuesito(m, q, verificar);
 
   const devolucoes = new Map();
   for (const a of acoes) {
     if (a.acao === 'devolver') devolucoes.set(a.escala_id, a);
-    if (a.acao === 'encerrar_devolucao') devolucoes.delete(a.escala_id);
+    if (a.acao === 'retirar_devolucao') devolucoes.delete(a.escala_id);
   }
   const mantidas = new Map(acoes.filter(a => a.acao === 'manter').map(a => [a.pendencia_id, a]));
 
   const unidades = unidadesBase.map(u => {
-    const fichas = esperadas.filter(s => s.danca_id === u.danca_id).map((s, i) => {
-      const v = verificar(m.evento_id, s.id);
-      const f = { escala_id: s.id, usuario_id: s.usuario_id, avaliador: nomes.get(s.usuario_id) ?? s.usuario_id, ordem: i + 1, estado: v.estado };
-      if (v.estado === 'verificado') Object.assign(f, { nota: v.snapshot.nota, hash: v.hash, assinado_em: v.snapshot.em, snapshot: v.snapshot });
+    const fichas = atuais.filter(x => x.s.danca_id === u.danca_id).map((x, i) => {
+      const f = { escala_id: x.s.id, usuario_id: x.s.usuario_id, avaliador: nomes.get(x.s.usuario_id) ?? x.s.usuario_id, ordem: i + 1, estado: x.estado };
+      if (x.estado === 'verificado') Object.assign(f, { nota: x.snapshot.nota, hash: x.hash, assinado_em: x.snapshot.em, snapshot: x.snapshot });
+      if (x.motivos) f.motivos = x.motivos;
       return f;
     });
     const ok = fichas.filter(f => f.estado === 'verificado');
@@ -119,8 +175,11 @@ export function estadoQuesito(db, m, q, verificar, config, nomes = nomesUsuarios
         const r = mantidas.get(p.id);
         pendencias.push({ ...p, unidade: u.rotulo, avaliador: f.avaliador, resolvida: !!r, resolucao: r ? { texto: r.texto, em: r.em, usuario_id: r.usuario_id } : null });
       }
-    } else if (f.estado === 'invalido' || f.estado === 'legado_sem_snapshot') {
-      pendencias.push({ id: digest(JSON.stringify([f.escala_id, 'integridade', f.estado])), tipo: 'integridade', gravidade: 'urgente', escala_id: f.escala_id, unidade: u.rotulo, avaliador: f.avaliador, titulo: 'Integridade da ficha não confirmada', detalhe: 'Somente a coordenação pode tratar; a liberação fica bloqueada', resolvida: false, bloqueiaSempre: true });
+    } else if (['invalido', 'legado_sem_snapshot', 'incompativel'].includes(f.estado)) {
+      const incompat = f.estado === 'incompativel';
+      pendencias.push({ id: digest(JSON.stringify([f.escala_id, 'integridade', f.estado, f.motivos ?? null])), tipo: 'integridade', gravidade: 'urgente', escala_id: f.escala_id, unidade: u.rotulo, avaliador: f.avaliador,
+        titulo: incompat ? 'Ficha incompatível com o manifesto' : 'Integridade da ficha não confirmada',
+        detalhe: (incompat ? 'Diverge em: ' + f.motivos.join(', ') + '. ' : '') + 'Somente a coordenação pode tratar; a liberação fica bloqueada', resolvida: false, bloqueiaSempre: true });
     }
   }
   const devolvidas = [...devolucoes.values()].map(a => ({ escala_id: a.escala_id, texto: a.texto, em: a.em, avaliador: nomes.get(esperadas.find(s => s.id === a.escala_id)?.usuario_id) ?? '' }));
@@ -129,18 +188,10 @@ export function estadoQuesito(db, m, q, verificar, config, nomes = nomesUsuarios
   const abertas = pendencias.filter(p => !p.resolvida).length;
   const integridade = pendencias.some(p => p.tipo === 'integridade');
 
-  // Liberação só vale enquanto as fichas atuais têm os hashes registrados nela.
-  let liberacaoValida = false;
-  if (lib) {
-    try {
-      const p = JSON.parse(lib.payload);
-      liberacaoValida = digest(lib.payload) === lib.hash && p.manifesto_hash === m.hash &&
-        p.fichas.length === esperadas.length && p.fichas.every(x => todasFichas.find(f => f.escala_id === x.escala_id)?.hash === x.hash);
-    } catch { liberacaoValida = false; }
-  }
+  const conferencia = lib ? validarLiberacao(lib, m, q, atuais) : null;
   let estado;
   if (!esperadas.length) estado = 'sem_escala';
-  else if (lib && !liberacaoValida) estado = 'integridade';
+  else if (lib && !conferencia.valida) estado = 'integridade';
   else if (lib) estado = 'liberado';
   else if (integridade) estado = 'integridade';
   else if (recebidas < esperadas.length) estado = 'avaliando';
@@ -153,11 +204,20 @@ export function estadoQuesito(db, m, q, verificar, config, nomes = nomesUsuarios
   return {
     apresentacao_id: m.id, quesito: q, nome: NOME_QUESITO[q], revisorLigado: ligado, limiteDesvio: limite, estado,
     esperadas: esperadas.length, recebidas, abertas: abertas + devolvidas.length, ultimoEnvio,
-    unidades, pendencias, devolvidas,
-    liberacao: lib ? { id: lib.id, em: lib.em, usuario: nomes.get(lib.usuario_id) ?? lib.usuario_id, hash: lib.hash, valida: liberacaoValida } : null,
-    historico: acoes.map(a => ({ acao: a.acao, escala_id: a.escala_id, pendencia_id: a.pendencia_id, texto: a.texto, em: a.em, usuario: nomes.get(a.usuario_id) ?? a.usuario_id })),
+    unidades, pendencias, devolvidas, configuracao_hash: configHash,
+    versao: versaoRevisao(m, q, configHash, todasFichas, pendencias, devolvidas, acoes, lib),
+    liberacao: lib ? { id: lib.id, em: lib.em, usuario: nomes.get(lib.usuario_id) ?? lib.usuario_id, hash: lib.hash, valida: conferencia.valida, motivo: conferencia.valida ? null : conferencia.motivo } : null,
+    historico: acoes.map(a => ({ acao: a.acao, rotulo: ROTULO_ACAO[a.acao], autoria: 'revisor', escala_id: a.escala_id, pendencia_id: a.pendencia_id, texto: a.texto, em: a.em, usuario: nomes.get(a.usuario_id) ?? a.usuario_id })),
   };
 }
+
+// Toda ação registrada aqui é do revisor autenticado. Nenhuma representa confirmação do avaliador.
+export const ROTULO_ACAO = {
+  comentar: 'Comentário do revisor',
+  manter: 'Nota mantida pelo revisor',
+  devolver: 'Devolvida ao avaliador pelo revisor',
+  retirar_devolucao: 'Devolução retirada pelo revisor (sem confirmação do avaliador)',
+};
 
 // Remove o snapshot bruto antes de enviar ao navegador; mantém só o necessário à revisão.
 function publico(e) {
@@ -183,19 +243,26 @@ export function painelRevisao(db, u, verificar, apresentacaoId, quesitoPedido) {
   return { grupo: m.grupo, cidade: m.grupo_cidade, regiao: m.grupo_regiao, etapa: m.etapa, categoria: m.categoria, manifesto_hash: m.hash, ...publico(e) };
 }
 
-const ACOES = ['comentar', 'manter', 'devolver', 'encerrar_devolucao'];
+const ACOES = ['comentar', 'manter', 'devolver', 'retirar_devolucao'];
+export const CODIGO_PAINEL_DESATUALIZADO = 'W9_FASE2_PAINEL_DESATUALIZADO';
+export const CODIGO_CONFIRMACAO_AVALIADOR = 'W9_FASE2_CONFIRMACAO_AVALIADOR_PENDENTE_D3';
+const desatualizado = () => fail(409, 'O painel mudou desde a sua conferência; recarregue e confira de novo', { code: CODIGO_PAINEL_DESATUALIZADO });
 
 // Chamar dentro de transaction() da fase 1 (BEGIN IMMEDIATE): o estado é recalculado sob o lock.
 export function registrarAcao(db, u, verificar, apresentacaoId, b) {
   exigirSqlite(db);
   if (u.perfil !== 'revisor') fail(403, 'Somente o revisor do quesito');
   const q = quesitoDoUsuario(u, b?.quesito ?? null), m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
+  // Confirmação pelo avaliador exige ação autenticada do próprio avaliador e nova assinatura (D3).
+  if (b?.acao === 'confirmar_avaliador' || b?.acao === 'encerrar_devolucao') fail(409, 'Confirmação do avaliador depende do protocolo de reabertura e reassinatura da fase 1 (D3)', { code: CODIGO_CONFIRMACAO_AVALIADOR });
   ensure(b && ACOES.includes(b.acao), 400, 'Ação inválida');
   ensure(texto(b.texto), 400, 'Texto obrigatório (até 2000 caracteres)');
+  ensure(typeof b.versao === 'string', 400, 'Informe a versão do painel conferido');
   const config = configuracaoVigente(db, u.evento_id)?.config ?? null;
   if (!revisorLigado(config, q)) fail(409, 'Revisor desligado neste quesito pela configuração do evento');
   const e = estadoQuesito(db, m, q, verificar, config);
   if (e.liberacao) fail(409, 'Quesito já liberado para a apuração');
+  if (b.versao !== e.versao) desatualizado();
   const fichas = e.unidades.flatMap(x => x.fichas);
   const ficha = b.escala_id == null ? null : fichas.find(f => f.escala_id === b.escala_id);
   if (b.escala_id != null && !ficha) fail(404, 'Ficha fora do quesito desta apresentação');
@@ -208,13 +275,13 @@ export function registrarAcao(db, u, verificar, apresentacaoId, b) {
   } else ensure(b.pendencia_id == null, 400, 'Pendência só se aplica a "manter"');
   const aberta = ficha && e.devolvidas.some(d => d.escala_id === ficha.escala_id);
   if (b.acao === 'devolver') { ensure(ficha, 400, 'Informe a ficha'); if (ficha.estado !== 'verificado') fail(409, 'Só fichas enviadas e verificadas podem ser devolvidas'); if (aberta) fail(409, 'Ficha já devolvida'); }
-  if (b.acao === 'encerrar_devolucao') { ensure(ficha, 400, 'Informe a ficha'); if (!aberta) fail(409, 'Ficha sem devolução aberta'); }
+  if (b.acao === 'retirar_devolucao') { ensure(ficha, 400, 'Informe a ficha'); if (!aberta) fail(409, 'Ficha sem devolução aberta'); }
   const escala = pendencia?.escala_id ?? ficha?.escala_id ?? null;
   const hash = fichas.find(f => f.escala_id === escala)?.hash ?? null;
   const reg = { id: id(), em: now() };
   db.prepare('INSERT INTO f2_revisao_acao VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(reg.id, u.evento_id, m.id, q, escala, pendencia?.id ?? null, b.acao, b.texto.trim(), hash, u.id, reg.em);
-  audit(db, u, 'f2_revisao_' + b.acao, m.id, null, { quesito: q, escala_id: escala, pendencia_id: pendencia?.id ?? null, ficha_hash: hash, acao_id: reg.id });
-  return reg;
+  audit(db, u, 'f2_revisao_' + b.acao, m.id, null, { quesito: q, escala_id: escala, pendencia_id: pendencia?.id ?? null, ficha_hash: hash, acao_id: reg.id, autoria: 'revisor', versao_painel: e.versao });
+  return { ...reg, rotulo: ROTULO_ACAO[b.acao] };
 }
 
 export function liberarQuesito(db, u, verificar, apresentacaoId, b = {}) {
@@ -222,26 +289,31 @@ export function liberarQuesito(db, u, verificar, apresentacaoId, b = {}) {
   if (u.perfil !== 'revisor') fail(403, 'Somente o revisor do quesito');
   const q = quesitoDoUsuario(u, b.quesito ?? null), m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
   ensure(typeof b.manifesto_hash === 'string', 400, 'Informe o manifesto conferido');
-  if (b.manifesto_hash !== m.hash) fail(409, 'Manifesto alterado; recarregue');
-  const config = configuracaoVigente(db, u.evento_id)?.config ?? null;
+  ensure(typeof b.versao === 'string', 400, 'Informe a versão do painel conferido');
+  if (b.manifesto_hash !== m.hash) fail(409, 'Manifesto alterado; recarregue', { code: CODIGO_PAINEL_DESATUALIZADO });
+  const cfg = configuracaoVigente(db, u.evento_id), config = cfg?.config ?? null;
   const e = estadoQuesito(db, m, q, verificar, config);
   if (e.estado === 'liberado') fail(409, 'Quesito já liberado');
+  if (b.versao !== e.versao) desatualizado();
   if (e.estado === 'dispensado') fail(409, 'Revisor desligado neste quesito: liberação automática');
   if (e.estado !== 'pronto') fail(409, 'Liberação bloqueada: ' + e.estado);
   const fichas = e.unidades.flatMap(x => x.fichas).map(f => ({ escala_id: f.escala_id, usuario_id: f.usuario_id, hash: f.hash, nota: f.nota }));
-  const payload = JSON.stringify({ esquema: 1, apresentacao_id: m.id, manifesto_hash: m.hash, quesito: q, fichas, pendencias_resolvidas: e.pendencias.map(p => p.id).sort(), usuario_id: u.id });
+  const payload = JSON.stringify({ esquema: 2, evento_id: u.evento_id, apresentacao_id: m.id, manifesto_hash: m.hash, quesito: q,
+    configuracao: cfg ? { versao: cfg.versao, hash: cfg.hash } : null, versao_painel: e.versao, fichas,
+    pendencias_resolvidas: e.pendencias.map(p => p.id).sort(), usuario_id: u.id });
   const reg = { id: id(), em: now(), hash: digest(payload) };
   db.prepare('INSERT INTO f2_liberacao VALUES(?,?,?,?,?,?,?,?,?)').run(reg.id, u.evento_id, m.id, q, 'revisor', payload, reg.hash, u.id, reg.em);
-  audit(db, u, 'f2_liberar_quesito', m.id, null, { quesito: q, hash: reg.hash, liberacao_id: reg.id });
+  audit(db, u, 'f2_liberar_quesito', m.id, null, { quesito: q, hash: reg.hash, liberacao_id: reg.id, versao_painel: e.versao });
   return reg;
 }
 
-// Conferência posterior: a liberação continua válida só se as fichas atuais têm os mesmos hashes.
+// Conferência posterior (recuperação, sincronização futura, homologação): mesma verificação do painel.
 export function conferirLiberacao(db, eventoId, verificar, liberacaoId) {
   const row = get(db, 'SELECT * FROM f2_liberacao WHERE id=? AND evento_id=?', liberacaoId, eventoId);
   if (!row) return { valida: false, motivo: 'inexistente' };
-  if (digest(row.payload) !== row.hash) return { valida: false, motivo: 'payload adulterado' };
-  const p = JSON.parse(row.payload);
-  for (const f of p.fichas) { const v = verificar(eventoId, f.escala_id); if (v.estado !== 'verificado' || v.hash !== f.hash) return { valida: false, motivo: 'ficha divergente', escala_id: f.escala_id }; }
-  return { valida: true };
+  const m = manifestosDoEvento(db, eventoId).find(x => x.id === row.apresentacao_id);
+  if (!m || !m.integro) return { valida: false, motivo: 'manifesto indisponível ou inválido' };
+  if (!QUESITOS.includes(row.quesito)) return { valida: false, motivo: 'quesito divergente' };
+  const { payload, ...r } = validarLiberacao(row, m, row.quesito, fichasDoQuesito(m, row.quesito, verificar));
+  return r;
 }

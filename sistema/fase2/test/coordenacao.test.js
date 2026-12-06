@@ -82,7 +82,8 @@ test('HTTP: mapa, números, alertas e classificação ao vivo idêntica à prév
   const adulta = p.classificacao.find(c => c.categoria === 'adulta'), juvenil = p.classificacao.find(c => c.categoria === 'juvenil');
   assert.equal(adulta.ranking.length, 2); assert.equal(juvenil.ranking.length, 0);
   assert.match(juvenil.aguardando[0].motivo, /1\/30 fichas/);
-  assert.ok(adulta.ranking.every(r => r.situacao === 'parcial'));
+  assert.ok(adulta.ranking.every(r => r.situacao === 'em_revisao' && r.carater === 'demonstrativo' && r.regRegistrado === false));
+  assert.equal(adulta.carater, 'demonstrativo'); assert.match(adulta.aviso, /não oficial/);
   const rb = adulta.ranking.find(r => r.apresentacao_id === B.id), ra = adulta.ranking.find(r => r.apresentacao_id === A.id);
   assert.equal(rb.descontos.tpo, 2); assert.equal(rb.tpoApurado, true); assert.equal(ra.tpoApurado, false);
   // Mesmo resultado que a fase 1 produz pelas próprias rotas (prévia e classificação demonstrativa).
@@ -94,19 +95,30 @@ test('HTTP: mapa, números, alertas e classificação ao vivo idêntica à prév
   assert.equal(oficial.status, 201, JSON.stringify(oficial.dados));
   assert.deepEqual(adulta.ranking.map(r => [r.apresentacao_id, r.posicao, r.resultado.total]), oficial.dados.ranking.map(r => [r.apresentacao_id, r.posicao, r.resultado.total]));
 
-  // Interpretação de A liberada pelo revisor: A passa a "final"; B continua "parcial".
+  // Interpretação de A liberada pelo revisor: A tem revisão concluída, mas NÃO fica pronta (P2-F2-01):
+  // o cronômetro de A não foi encerrado (TPO pendente) e REG não tem registro na fase 1.
   const rev = tokens['rev-interpretacao'];
-  const painelA = (await req('/api/fase2/revisao/' + A.id, 'GET', null, rev)).dados;
-  for (const x of painelA.pendencias) await req('/api/fase2/revisao/' + A.id + '/acoes', 'POST', { acao: 'manter', pendencia_id: x.id, texto: 'Conferido' }, rev);
-  assert.equal((await req('/api/fase2/revisao/' + A.id + '/liberar', 'POST', { manifesto_hash: A.hash }, rev)).status, 201);
+  const urlA = '/api/fase2/revisao/' + A.id;
+  for (const x of (await req(urlA, 'GET', null, rev)).dados.pendencias) {
+    const v = (await req(urlA, 'GET', null, rev)).dados.versao;
+    assert.equal((await req(urlA + '/acoes', 'POST', { acao: 'manter', pendencia_id: x.id, texto: 'Conferido', versao: v }, rev)).status, 201);
+  }
+  assert.equal((await req(urlA + '/liberar', 'POST', { manifesto_hash: A.hash, versao: (await req(urlA, 'GET', null, rev)).dados.versao }, rev)).status, 201);
   p = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
-  const linhaA = p.mapa.find(x => x.apresentacao_id === A.id);
+  const linhaA = p.mapa.find(x => x.apresentacao_id === A.id), linhaB = p.mapa.find(x => x.apresentacao_id === B.id);
   assert.ok(Object.values(linhaA.quesitos).every(q => ['liberado', 'dispensado'].includes(q.estado)));
-  assert.equal(linhaA.prontaParaHomologar, true);
-  assert.equal(p.numeros.prontasParaHomologar, 1);
+  assert.equal(linhaA.revisaoConcluida, true);
+  assert.equal(linhaA.etapas.tpo.ok, false); assert.equal(linhaA.etapas.reg.ok, false);
+  assert.equal(linhaA.apuracaoConcluida, false);
+  assert.equal(linhaA.prontaParaHomologar, false, 'TPO pendente e REG sem registro nunca indicam prontidão');
+  assert.deepEqual(linhaA.bloqueios, ['cronômetro não encerrado', 'REG sem registro na fase 1 (dependência)']);
+  assert.equal(linhaB.etapas.tpo.ok, true); assert.equal(linhaB.revisaoConcluida, false); assert.equal(linhaB.prontaParaHomologar, false);
+  assert.equal(p.numeros.revisaoConcluida, 1); assert.equal(p.numeros.prontasParaHomologar, 0);
+  assert.equal(p.homologacao.disponivel, false);
   const ad = p.classificacao.find(c => c.categoria === 'adulta').ranking;
-  assert.equal(ad.find(r => r.apresentacao_id === A.id).situacao, 'final');
-  assert.equal(ad.find(r => r.apresentacao_id === B.id).situacao, 'parcial');
+  assert.equal(ad.find(r => r.apresentacao_id === A.id).situacao, 'revisada');
+  assert.equal(ad.find(r => r.apresentacao_id === B.id).situacao, 'em_revisao');
+  assert.ok(ad.every(r => r.situacao !== 'final' && r.carater === 'demonstrativo'));
   assert.ok(p.alertas.some(a => a.tipo === 'aguarda_revisor' && a.apresentacao_id === B.id && a.quesito === 'interpretacao'));
   const ri = p.revisores.find(r => r.quesito === 'interpretacao');
   assert.deepEqual(ri.revisores, ['Revisor interpretacao']); assert.equal(ri.aguardandoLiberacao, 1);

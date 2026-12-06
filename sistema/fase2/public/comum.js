@@ -21,29 +21,63 @@ export const ROTULO = {
   liberado: 'liberado', dispensado: 'liberado (sem revisor)', pronto: 'pronto p/ liberar', pendencias: 'pendência', devolvido: 'devolvido',
   avaliando: 'avaliando', integridade: 'integridade', sem_escala: '—', verificado: 'enviado', rascunho: 'rascunho', nao_iniciada: 'não iniciada',
   invalido: 'inválida', legado_sem_snapshot: 'legado', urgente: 'urgente', conferir: 'conferir', aberto: 'aberto', em_curso: 'em curso', ok: 'ok',
-  final: 'final', parcial: 'parcial',
+  em_revisao: 'em revisão', revisada: 'revisão concluída', demonstrativo: 'demonstrativa · não oficial', incompativel: 'incompatível',
 };
 export const tag = estado => h('span', { class: 'tag t-' + estado }, ROTULO[estado] ?? estado);
 
 const CHAVE = 'w9-fase2-sessao';
 export const sessao = () => { try { return JSON.parse(sessionStorage.getItem(CHAVE)); } catch { return null; } };
-export const sair = () => { sessionStorage.removeItem(CHAVE); location.reload(); };
 
-export async function api(caminho, metodo = 'GET', corpo) {
+// Atualizações periódicas e requisições em andamento da tela. Ao perder a sessão, tudo para.
+const timers = new Set(), controles = new Set();
+let perfisDaTela = [], sessaoPerdida = false;
+export function repetir(fn, ms) { const t = setInterval(fn, ms); timers.add(t); return t; }
+export function controle() { const c = new AbortController(); controles.add(c); return c; }
+export const liberarControle = c => controles.delete(c);
+const pararTudo = () => { for (const t of timers) clearInterval(t); timers.clear(); for (const c of controles) c.abort(); controles.clear(); };
+
+// Perda de autorização (401/403, sessão revogada ou logout): para a atualização, remove da tela
+// tudo o que veio do servidor (notas, pareceres, nomes) e exige novo login (P2-F2-08).
+export function perderSessao(motivo = 'Sessão encerrada') {
+  if (sessaoPerdida) return;
+  sessaoPerdida = true;
+  sessionStorage.removeItem(CHAVE);
+  pararTudo();
+  for (const sel of ['#conteudo', 'main']) { const el = document.querySelector(sel); if (el) el.replaceChildren(); }
+  for (const sel of ['#usuario', '#titulo', '#subtitulo']) { const el = document.querySelector(sel); if (el) el.textContent = ''; }
+  const con = document.querySelector('#conexao'); if (con) con.textContent = '● ' + motivo;
+  document.dispatchEvent(new CustomEvent('w9-sessao-perdida', { detail: motivo }));
+  mostrarLogin(perfisDaTela, motivo);
+}
+
+// Logout real: revoga a sessão no servidor pela rota da fase 1 (/api/logout) e só então limpa a tela (P2-F2-07).
+export async function sair() {
   const s = sessao();
-  const r = await fetch('/api/' + caminho, { method: metodo, headers: { ...(s ? { Authorization: 'Bearer ' + s.token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
+  if (s) { try { await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + s.token } }); } catch { /* sem rede: a tela é limpa mesmo assim */ } }
+  perderSessao('Sessão encerrada');
+}
+
+export async function api(caminho, metodo = 'GET', corpo, { sinal } = {}) {
+  const s = sessao();
+  if (!s && caminho !== 'login') { perderSessao('Login necessário'); throw Object.assign(new Error('Login necessário'), { status: 401 }); }
+  const r = await fetch('/api/' + caminho, { method: metodo, signal: sinal, headers: { ...(s && caminho !== 'login' ? { Authorization: 'Bearer ' + s.token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
   const dados = await r.json().catch(() => ({}));
-  if (r.status === 401 && caminho !== 'login') { sessionStorage.removeItem(CHAVE); }
-  if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || 'Falha ' + r.status), { status: r.status });
+  if ((r.status === 401 || r.status === 403) && caminho !== 'login') perderSessao(r.status === 401 ? 'Sessão inválida ou revogada' : 'Sem autorização');
+  if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || 'Falha ' + r.status), { status: r.status, codigo: dados.codigo });
   return dados;
 }
 
 // Login pela rota da fase 1 (/api/login). Perfis aceitos variam por tela.
 export function exigirLogin(perfis, iniciar) {
+  perfisDaTela = perfis;
   const s = sessao();
   if (s && perfis.includes(s.perfil)) return iniciar(s);
+  mostrarLogin(perfis);
+}
+
+function mostrarLogin(perfis, aviso) {
   const caixa = h('div', { id: 'login', class: 'card' });
-  const msg = h('div', { class: 'erro oculto' });
+  const msg = h('div', { class: aviso ? 'erro' : 'erro oculto' }, aviso ?? '');
   const form = h('form', {},
     h('h2', {}, 'Entrar'),
     h('label', {}, 'Evento', h('input', { name: 'evento', required: true, autocomplete: 'off' })),
@@ -55,7 +89,10 @@ export function exigirLogin(perfis, iniciar) {
     const f = new FormData(form);
     try {
       const r = await api('login', 'POST', { evento: f.get('evento').trim(), login: f.get('login').trim(), pin: f.get('pin') });
-      if (!perfis.includes(r.perfil)) throw new Error('Perfil sem acesso a esta tela');
+      if (!perfis.includes(r.perfil)) {
+        await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + r.token } }).catch(() => {});
+        throw new Error('Perfil sem acesso a esta tela');
+      }
       sessionStorage.setItem(CHAVE, JSON.stringify({ token: r.token, perfil: r.perfil, nome: r.nome, evento: f.get('evento').trim() }));
       location.reload();
     } catch (e) { limpar(msg, e.message); msg.classList.remove('oculto'); }

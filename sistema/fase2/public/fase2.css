@@ -44,3 +44,10 @@ label{font-size:13px;color:#4b4b40;display:grid;gap:4px}
 #login{max-width:380px;margin:60px auto}
 #login form{display:grid;gap:10px}
 .oculto{display:none!important}
+
+.relogio.desatualizado{color:#8a8a8a;font-style:italic}
+.erro-texto{color:#9a3a17;font-size:12px;min-height:14px}
+.t-demonstrativo{background:#f3e6c4;color:#6b4e00}
+.t-em_revisao{background:#fdf0d2;color:#7a5200}
+.t-revisada{background:#e1eee5;color:#205a35}
+.t-incompativel{background:#fbe1d8;color:#9a3a17}

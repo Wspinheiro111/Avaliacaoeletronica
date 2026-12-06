@@ -31,6 +31,8 @@ export function validarConfiguracao(c) {
   const modalidades = c.modalidades.map(m => {
     ensure(chavesExatas(m, ['id', 'categorias', 'gruposPrevistos']) && MODALIDADES[m.id], 400, 'Modalidade inválida');
     ensure(!vistas.has(m.id), 400, 'Modalidade repetida'); vistas.add(m.id);
+    // Exibida na tela, mas não selecionável: o motor da fase 1 não tem planilha de danças de salão.
+    if (!MODALIDADES[m.id].suportadaPeloMotor) fail(409, MODALIDADES[m.id].nome + ': modalidade sem planilha no motor da fase 1; não pode ser configurada', { code: 'W9_FASE2_MODALIDADE_NAO_SUPORTADA' });
     ensure(Array.isArray(m.categorias) && m.categorias.length >= 1 && m.categorias.every(x => CATEGORIAS.includes(x)) && new Set(m.categorias).size === m.categorias.length, 400, 'Categorias inválidas: use ' + CATEGORIAS.join(', '));
     ensure(inteiro(m.gruposPrevistos, 0, 500), 400, 'Grupos previstos deve ser inteiro de 0 a 500');
     return { id: m.id, categorias: CATEGORIAS.filter(x => m.categorias.includes(x)), gruposPrevistos: m.gruposPrevistos };
@@ -83,12 +85,27 @@ export function capacidades(config) {
     { opcao: 'recurso da entidade', efeito: 'registrado; tela 13 é da fase 4', ativo: false },
     { opcao: 'sorteio das danças', efeito: 'registrado; telas 11/19 são da fase 3', ativo: false },
   ];
-  for (const m of config.modalidades) if (!MODALIDADES[m.id].suportadaPeloMotor) cap.push({ opcao: MODALIDADES[m.id].nome, efeito: 'sem planilha no motor da fase 1', ativo: false });
   return cap;
 }
 
 const ultima = (db, eventoId) => get(db, 'SELECT * FROM f2_config_evento WHERE evento_id=? ORDER BY versao DESC LIMIT 1', eventoId);
 export const configuracaoTravada = (db, eventoId) => !!get(db, 'SELECT 1 FROM apresentacao_manifesto WHERE evento_id=? LIMIT 1', eventoId);
+export const CODIGO_SEM_CONFIGURACAO = 'W9_FASE2_EVENTO_SEM_CONFIGURACAO';
+export const CODIGO_TRAVADA = 'W9_FASE2_CONFIGURACAO_TRAVADA';
+
+// Situação explícita da configuração do evento (P2-F2-03):
+// - aberta: sem manifesto fechado, pode receber versões;
+// - vigente: travada com configuração cadastrada (estado regular);
+// - impedido_sem_configuracao: a fase 1 fechou manifesto antes de existir configuração.
+//   Não há edição retroativa; o evento fica impedido até decisão da organização. A prevenção
+//   definitiva é o fechamento do manifesto exigir a configuração (D4, fase 1).
+export function situacaoConfiguracao(db, eventoId) {
+  const travada = configuracaoTravada(db, eventoId), existe = !!ultima(db, eventoId);
+  if (!travada) return { estado: 'aberta', travada: false };
+  if (existe) return { estado: 'vigente', travada: true };
+  return { estado: 'impedido_sem_configuracao', travada: true, codigo: CODIGO_SEM_CONFIGURACAO,
+    motivo: 'Apresentações foram fechadas antes de existir configuração. A configuração não pode ser cadastrada retroativamente; o evento não pode indicar prontidão para homologação.' };
+}
 
 function registro(row) {
   if (!row) return null;
@@ -104,14 +121,17 @@ export function lerConfiguracao(db, u) {
   exigirSqlite(db);
   if (!['coordenador', 'revisor'].includes(u.perfil)) fail(403, 'Sem acesso');
   const r = registro(ultima(db, u.evento_id));
-  return { evento_id: u.evento_id, travada: configuracaoTravada(db, u.evento_id), categorias: CATEGORIAS, modalidades: MODALIDADES, limites: LIMITES_AVALIADORES,
+  const sit = situacaoConfiguracao(db, u.evento_id);
+  return { evento_id: u.evento_id, travada: sit.travada, situacao: sit, categorias: CATEGORIAS, modalidades: MODALIDADES, limites: LIMITES_AVALIADORES,
     ...(r ? { ...r, derivados: derivados(r.config), capacidades: capacidades(r.config) } : { versao: 0, config: null }) };
 }
 
 // Chamar dentro de transaction() da fase 1 (BEGIN IMMEDIATE).
 export function salvarConfiguracao(db, u, entrada, { versaoEsperada, origemEventoId = null } = {}) {
   exigirSqlite(db); coordenacao(u);
-  if (configuracaoTravada(db, u.evento_id)) fail(409, 'Configuração travada: o evento já tem apresentações fechadas');
+  const sit = situacaoConfiguracao(db, u.evento_id);
+  if (sit.estado === 'impedido_sem_configuracao') fail(409, sit.motivo, { code: CODIGO_SEM_CONFIGURACAO });
+  if (sit.travada) fail(409, 'Configuração travada: o evento já tem apresentações fechadas', { code: CODIGO_TRAVADA });
   const atual = ultima(db, u.evento_id), versaoAtual = atual?.versao ?? 0;
   ensure(Number.isInteger(versaoEsperada), 400, 'Informe a versão que está sendo alterada');
   if (versaoEsperada !== versaoAtual) fail(409, 'Configuração alterada por outra pessoa; recarregue');

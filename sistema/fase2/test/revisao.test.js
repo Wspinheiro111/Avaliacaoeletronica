@@ -53,7 +53,7 @@ test('HTTP: escopo do revisor, fila de pendências, devolução, liberação e h
   let p = (await req(base, 'GET', null, ri)).dados;
   assert.equal(p.estado, 'avaliando');
   assert.equal(p.unidades.length, 3);
-  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash }, ri)).status, 409);
+  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash, versao: p.versao }, ri)).status, 409);
 
   const dancas = m.dancas.map(d => d.id);
   await enviarTodas(env, m, s => {
@@ -89,8 +89,10 @@ test('HTTP: escopo do revisor, fila de pendências, devolução, liberação e h
   const pc = (await req(base, 'GET', null, rc)).dados;
   assert.equal(pc.quesito, 'correcao'); assert.equal(pc.unidades.flatMap(u => u.fichas).length, 6); assert.equal(pc.estado, 'pronto');
 
-  // Ações.
-  const acao = b => req(base + '/acoes', 'POST', b, ri);
+  // Ações: toda ação leva a versão do painel conferido (P2-F2-05/09).
+  const versao = async () => (await req(base, 'GET', null, ri)).dados.versao;
+  const acao = async b => req(base + '/acoes', 'POST', { versao: await versao(), ...b }, ri);
+  const liberar = async b => req(base + '/liberar', 'POST', { versao: await versao(), ...b }, ri);
   assert.equal((await acao({ acao: 'manter', pendencia_id: p.pendencias[0].id })).status, 400);
   assert.equal((await acao({ acao: 'manter', pendencia_id: 'x'.repeat(64), texto: 'ok' })).status, 409);
   assert.equal((await acao({ acao: 'apagar', texto: 'x' })).status, 400);
@@ -99,25 +101,34 @@ test('HTTP: escopo do revisor, fila de pendências, devolução, liberação e h
   assert.equal((await acao({ acao: 'devolver', escala_id: i4.escala_id, texto: 'de novo' })).status, 409);
   p = (await req(base, 'GET', null, ri)).dados;
   assert.equal(p.estado, 'devolvido'); assert.equal(p.devolvidas.length, 1);
-  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash }, ri)).status, 409);
-  assert.equal((await acao({ acao: 'comentar', texto: 'Avaliador consultado por telefone' })).status, 201);
-  assert.equal((await acao({ acao: 'encerrar_devolucao', escala_id: i4.escala_id, texto: 'Avaliador manteve a nota após rever o vídeo' })).status, 201);
-  assert.equal((await acao({ acao: 'encerrar_devolucao', escala_id: i4.escala_id, texto: 'de novo' })).status, 409);
+  assert.equal((await liberar({ manifesto_hash: m.hash })).status, 409);
+  // P2-F2-04: o revisor não pode registrar confirmação do avaliador (depende de D3); só retirar a própria devolução.
+  for (const a of ['confirmar_avaliador', 'encerrar_devolucao']) {
+    const r = await acao({ acao: a, escala_id: i4.escala_id, texto: 'Avaliador manteve a nota' });
+    assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE2_CONFIRMACAO_AVALIADOR_PENDENTE_D3');
+  }
+  assert.equal((await acao({ acao: 'comentar', texto: 'Comentário geral do revisor' })).status, 201);
+  assert.equal((await acao({ acao: 'retirar_devolucao', escala_id: i4.escala_id, texto: 'Revisor desiste da devolução após rever o vídeo' })).status, 201);
+  assert.equal((await acao({ acao: 'retirar_devolucao', escala_id: i4.escala_id, texto: 'de novo' })).status, 409);
   for (const x of p.pendencias) assert.equal((await acao({ acao: 'manter', pendencia_id: x.id, texto: 'Conferido no vídeo: ' + x.tipo })).status, 201);
   assert.equal((await acao({ acao: 'manter', pendencia_id: p.pendencias[0].id, texto: 'repetido' })).status, 409);
   p = (await req(base, 'GET', null, ri)).dados;
   assert.equal(p.estado, 'pronto'); assert.equal(p.abertas, 0);
 
   // Liberação.
-  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: 'outro' }, ri)).status, 409);
+  assert.equal((await liberar({ manifesto_hash: 'outro' })).status, 409);
+  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash }, ri)).status, 400, 'sem versão do painel');
   assert.equal((await req(base + '/liberar', 'POST', {}, ri)).status, 400);
-  const lib = await req(base + '/liberar', 'POST', { manifesto_hash: m.hash }, ri);
+  const lib = await liberar({ manifesto_hash: m.hash });
   assert.equal(lib.status, 201, JSON.stringify(lib.dados));
-  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash }, ri)).status, 409);
+  assert.equal((await liberar({ manifesto_hash: m.hash })).status, 409);
   assert.equal((await acao({ acao: 'comentar', texto: 'depois' })).status, 409);
   p = (await req(base, 'GET', null, ri)).dados;
   assert.equal(p.estado, 'liberado'); assert.equal(p.liberacao.valida, true);
   assert.equal(p.historico.length, 1 + 1 + 1 + 4);
+  const retirada = p.historico.find(a => a.acao === 'retirar_devolucao');
+  assert.equal(retirada.autoria, 'revisor'); assert.match(retirada.rotulo, /sem confirmação do avaliador/);
+  assert.equal(retirada.usuario, 'Revisor interpretacao');
   assert.equal(db.prepare("SELECT count(*) n FROM auditoria WHERE acao LIKE 'f2_revisao_%'").get().n, 7);
   assert.equal(db.prepare("SELECT count(*) n FROM auditoria WHERE acao='f2_liberar_quesito'").get().n, 1);
   assert.throws(() => db.prepare('UPDATE f2_revisao_acao SET texto=?').run('x'), /imutável/);
@@ -152,8 +163,9 @@ test('HTTP: revisor desligado recusa ações; sessão revogada não grava; integ
   await enviarTodas(env, m);
   const base = '/api/fase2/revisao/' + m.id;
   assert.equal((await req(base, 'GET', null, tokens['rev-harmonia'])).dados.estado, 'dispensado');
-  assert.equal((await req(base + '/acoes', 'POST', { acao: 'comentar', texto: 'x' }, tokens['rev-harmonia'])).status, 409);
-  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash }, tokens['rev-harmonia'])).status, 409);
+  const vh = (await req(base, 'GET', null, tokens['rev-harmonia'])).dados.versao;
+  assert.equal((await req(base + '/acoes', 'POST', { acao: 'comentar', texto: 'x', versao: vh }, tokens['rev-harmonia'])).status, 409);
+  assert.equal((await req(base + '/liberar', 'POST', { manifesto_hash: m.hash, versao: vh }, tokens['rev-harmonia'])).status, 409);
 
   const alvo = m.esperado.find(s => s.quesito === 'correcao').id;
   db.exec('DROP TRIGGER registro_imutavel');
@@ -161,10 +173,10 @@ test('HTTP: revisor desligado recusa ações; sessão revogada não grava; integ
   const p = (await req(base, 'GET', null, tokens['rev-correcao'])).dados;
   const integ = p.pendencias.find(x => x.tipo === 'integridade');
   assert.equal(p.estado, 'integridade');
-  assert.equal((await req(base + '/acoes', 'POST', { acao: 'manter', pendencia_id: integ.id, texto: 'ignorar' }, tokens['rev-correcao'])).status, 409);
-  assert.equal((await req(base + '/acoes', 'POST', { acao: 'devolver', escala_id: alvo, texto: 'x' }, tokens['rev-correcao'])).status, 409);
+  assert.equal((await req(base + '/acoes', 'POST', { acao: 'manter', pendencia_id: integ.id, texto: 'ignorar', versao: p.versao }, tokens['rev-correcao'])).status, 409);
+  assert.equal((await req(base + '/acoes', 'POST', { acao: 'devolver', escala_id: alvo, texto: 'x', versao: p.versao }, tokens['rev-correcao'])).status, 409);
 
   db.prepare("DELETE FROM sessao WHERE usuario_id='rev-correcao'").run();
-  assert.equal((await req(base + '/acoes', 'POST', { acao: 'comentar', texto: 'x' }, tokens['rev-correcao'])).status, 401);
+  assert.equal((await req(base + '/acoes', 'POST', { acao: 'comentar', texto: 'x', versao: p.versao }, tokens['rev-correcao'])).status, 401);
   assert.equal(db.prepare("SELECT count(*) n FROM f2_revisao_acao WHERE usuario_id='rev-correcao'").get().n, 0);
 });

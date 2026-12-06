@@ -55,7 +55,7 @@ export function manifestosDoEvento(db, eventoId) {
   return all(db, 'SELECT * FROM apresentacao_manifesto WHERE evento_id=? ORDER BY etapa, categoria, criado_em, id', eventoId).map(row => {
     if (digest(row.manifesto) !== row.hash) return { id: row.id, integro: false, grupo_id: row.grupo_id };
     const m = JSON.parse(row.manifesto);
-    if (m.id !== row.id || m.evento_id !== eventoId || m.grupo_id !== row.grupo_id) return { id: row.id, integro: false, grupo_id: row.grupo_id };
+    if (m.esquema !== 1 || m.id !== row.id || m.evento_id !== eventoId || m.grupo_id !== row.grupo_id || m.grupo_origem_id !== row.grupo_origem_id || m.etapa !== row.etapa || m.categoria !== row.categoria) return { id: row.id, integro: false, grupo_id: row.grupo_id };
     return { ...m, hash: row.hash, criado_em: row.criado_em, integro: true };
   });
 }
@@ -65,6 +65,27 @@ export function manifestoDoEvento(db, eventoId, apresentacaoId) {
   if (!m) fail(404, 'Apresentação indisponível');
   if (!m.integro) fail(409, 'Manifesto inválido');
   return m;
+}
+
+// Mesmas conferências que previa() (fase1/src/apuracao.js) aplica antes de usar uma ficha:
+// o snapshot autenticado precisa pertencer exatamente a esta apresentação, a este manifesto e a esta
+// posição da escala, com nota dentro dos limites. Não recalcula nada; só recusa o que a fase 1 recusaria.
+const mil = (x, max) => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= max && Math.abs(x * 1000 - Math.round(x * 1000)) < 1e-8;
+export function compatibilidadeFicha(m, s, snapshot) {
+  const h = snapshot?.cabecalho, motivos = [];
+  if (!h || typeof h !== 'object') return ['cabecalho ausente'];
+  if (h.apresentacao_id !== m.id) motivos.push('apresentacao');
+  if (h.manifesto_hash !== m.hash) motivos.push('manifesto_hash');
+  if (h.grupo_id !== m.grupo_id) motivos.push('grupo');
+  if (h.evento_id !== m.evento_id) motivos.push('evento');
+  if (h.regulamento_id !== m.regulamento_id) motivos.push('regulamento');
+  if (h.arredondamento !== m.arredondamento) motivos.push('arredondamento');
+  if (h.quesito !== s.quesito) motivos.push('quesito');
+  if (h.danca_id !== s.danca_id) motivos.push('danca');
+  if (h.usuario_id !== s.usuario_id) motivos.push('avaliador');
+  if (!mil(snapshot.nota, MAXIMO[s.quesito])) motivos.push('nota_fora_do_limite');
+  if (s.quesito === 'indumentaria' && !mil(snapshot.dados?.descontoIND, 2)) motivos.push('desconto_ind');
+  return motivos;
 }
 
 export const nomesUsuarios = (db, eventoId) => new Map(all(db, 'SELECT id,nome FROM usuario WHERE evento_id=?', eventoId).map(x => [x.id, x.nome]));

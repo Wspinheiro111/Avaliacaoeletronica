@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS f2_revisao_acao(
   quesito TEXT NOT NULL,
   escala_id TEXT,
   pendencia_id TEXT,
-  acao TEXT NOT NULL CHECK(acao IN ('comentar','manter','devolver','encerrar_devolucao')),
+  acao TEXT NOT NULL CHECK(acao IN ('comentar','manter','devolver','retirar_devolucao')),
   texto TEXT NOT NULL CHECK(length(texto) BETWEEN 1 AND 2000),
   ficha_hash TEXT,
   usuario_id TEXT NOT NULL,
@@ -83,6 +83,10 @@ export function instalarFase2(db) {
   exigirSqlite(db);
   const base = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='apresentacao_manifesto'").get();
   if (!base) fail(500, 'Banco da fase 1 ausente ou anterior à v5 (apresentacao_manifesto)');
+  // Esquema anterior (rodada 1) registrava 'encerrar_devolucao', que se confundia com confirmação do
+  // avaliador. Não há dado real em SQLite de demonstração: recusa explicitamente em vez de migrar em silêncio.
+  const antigo = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='f2_revisao_acao'").get();
+  if (antigo && !antigo.sql.includes('retirar_devolucao')) fail(500, 'Banco com esquema anterior da fase 2 (rodada 1); recrie o banco de demonstração', { code: 'W9_FASE2_ESQUEMA_ANTERIOR' });
   db.exec('BEGIN IMMEDIATE');
   try { db.exec(DDL); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
