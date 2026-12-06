@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {pg,bancoDescartavel,papelRuntime} from './postgres-fixture.mjs';
 import {ingerir} from '../src/sync-central.js';
+import {verificarPapelCentral} from '../src/sync-privilegios.js';
 import {ZERO,validarEnvelope} from '../src/sync-outbox.js';
 import {sha256} from '../src/seguranca-registros.js';
 import driver from 'pg';
@@ -39,6 +40,17 @@ try{
   assert.equal(r.ssl,true);assert.match(r.version,/^TLSv1\.[23]$/);
  }
  const event=envelope();
+ await verificarPapelCentral(one);await verificarPapelCentral(two);
+ const admin=new driver.Client({host:process.env.PGHOST,port:Number(process.env.PGPORT),database:process.env.PGDATABASE,user:process.env.PGUSER,password:process.env.PGPASSWORD,ssl:{ca,rejectUnauthorized:true,servername:'localhost'}});
+ await admin.connect();
+ try{await assert.rejects(()=>ingerir(admin,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{await admin.end();}
+ pg('-c','GRANT UPDATE ON w9_sync.evento TO '+a.user);
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','REVOKE UPDATE ON w9_sync.evento FROM '+a.user);}
+ pg('-c','ALTER ROLE '+a.user+' BYPASSRLS');
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','ALTER ROLE '+a.user+' NOBYPASSRLS');}
+ pg('-c','GRANT '+b.user+' TO '+a.user);
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','REVOKE '+b.user+' FROM '+a.user);}
+ await verificarPapelCentral(one);
  assert.deepEqual(await ingerir(two,event),{status:'negado',codigo:'AUTORIDADE'});
  const ack=await ingerir(one,event);
  assert.equal(ack.status,'confirmado');assert.equal(ack.hash,event.hash);
@@ -57,7 +69,7 @@ try{
   assert.equal(pg('-c',"SELECT has_schema_privilege('"+role+"','w9_sync','USAGE')"),'f');
   assert.equal(pg('-c',"SELECT has_table_privilege('"+role+"','w9_sync.evento','SELECT')"),'f');
  }
- console.log('PostgreSQL 17/TLS: CA confiável e identidade verificada, certificado não confiável e hostname incorreto recusados; RLS, idempotência e quarentena aprovados');
+ console.log('PostgreSQL 17/TLS: CA confiável e identidade verificada, certificado não confiável e hostname incorreto recusados; RLS, recusa de papel excessivamente privilegiado, idempotência e quarentena aprovados');
 }finally{
  await Promise.allSettled([one?.end(),two?.end()]);
  if(schemaCriado)pg('-c','DROP SCHEMA w9_sync CASCADE');
