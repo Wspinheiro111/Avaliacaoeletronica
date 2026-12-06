@@ -2,7 +2,8 @@
 // Execução explícita, limitada e exclusivamente de demonstração até homologação.
 import {openConfiguredDb} from '../src/fase1-db.js';
 import {abrirCursor,reconstruirCursor,sincronizarUm} from '../src/sync-cursor.js';
-import {identidade} from '../src/sync-outbox.js';
+import {identidade,TIPOS} from '../src/sync-outbox.js';
+import {setTimeout as esperar} from 'node:timers/promises';
 import {reconciliarPrefixo} from '../src/sync-reconciliacao.js';
 import {ingerir} from '../src/sync-central.js';
 import {verificarPapelCentral} from '../src/sync-privilegios.js';
@@ -18,7 +19,7 @@ function urlCentral(value){
 }
 try{
  if(env.W9_SYNC_DEMO!=='1'||env.W9_DB_BACKEND!=='postgresql'||env.W9_PG_DEMO!=='1')fail('Sincronização experimental: exige W9_SYNC_DEMO=1, PostgreSQL local de demonstração');
- const acao=process.argv[2];if(!['iniciar','drenar','reconciliar','reconstruir'].includes(acao)||process.argv.length!==3)fail('Uso: node scripts/sincronizar-local.mjs iniciar|drenar|reconciliar|reconstruir');
+ const acao=process.argv[2];if(!['iniciar','drenar','acompanhar','reconciliar','reconstruir'].includes(acao)||process.argv.length!==3)fail('Uso: node scripts/sincronizar-local.mjs iniciar|drenar|acompanhar|reconciliar|reconstruir');
  if(!/^[1-9]\d*$/.test(env.W9_SYNC_EPOCA??''))fail('Época explícita obrigatória');
  const scope=identidade({org:env.W9_SYNC_ORG,evento:env.W9_SYNC_EVENTO,epoca:Number(env.W9_SYNC_EPOCA)});
  const local=new URL(env.W9_DATABASE_URL);
@@ -30,7 +31,7 @@ try{
  delete env.W9_SYNC_CENTRAL_URL;
  source=openConfiguredDb();
  const {default:pg}=await import('pg');
- const connect=async()=>{const c=new pg.Client({connectionString:central,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:5000,statement_timeout:10000,lock_timeout:3000,application_name:'w9-sync-demonstracao'});try{await c.connect();await verificarPapelCentral(c);return c;}catch(e){await c.end().catch(()=>{});throw e;}};
+ const connect=async()=>{const c=new pg.Client({connectionString:central,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:5000,statement_timeout:10000,query_timeout:15000,lock_timeout:3000,application_name:'w9-sync-demonstracao'});try{await c.connect();await verificarPapelCentral(c);return c;}catch(e){await c.end().catch(()=>{});throw e;}};
  if(acao==='iniciar'){
   // Impede criar checkpoint novo sobre origem/autoridade já em uso ou incompatível.
   const c=await connect();
@@ -41,15 +42,31 @@ try{
    cursor=abrirCursor(env.W9_SYNC_CURSOR,scope,{criar:true});
    console.log(JSON.stringify({estado:'cursor_inicializado',epoca:scope.epoca}));
   }finally{await c.end();}
- }else if(acao==='drenar'){
+ }else if(acao==='drenar'||acao==='acompanhar'){
   cursor=abrirCursor(env.W9_SYNC_CURSOR,scope);
-  let confirmados=0,resultado;
-  for(let k=0;k<100;k++){
-   resultado=await sincronizarUm({source,cursor,secret,ingestao:async e=>{const c=await connect();try{return await ingerir(c,e);}finally{await c.end().catch(()=>{});}}});
-   if(resultado.estado!=='confirmado')break;confirmados++;
-  }
-  console.log(JSON.stringify({estado:resultado?.estado,confirmados,...cursor.estado()}));
-  if(['quarentena','retry'].includes(resultado?.estado))process.exitCode=2;
+  let parar=false,ultimoAck=null,c=null;
+  const stop=()=>{parar=true;};
+  process.once('SIGTERM',stop);process.once('SIGINT',stop);
+  const fechar=async()=>{const old=c;c=null;if(old)await old.end().catch(()=>{});};
+  const backlog=()=>source.prepare('SELECT count(*) AS n FROM auditoria WHERE evento_id=? AND id>? AND acao IN ('+TIPOS.map(()=>'?').join(',')+')').get(scope.evento,cursor.estado().cursor.auditId,...TIPOS).n;
+  try{
+   do{
+    let confirmados=0,resultado;
+    for(let k=0;k<100&&!parar;k++){
+     resultado=await sincronizarUm({source,cursor,secret,ingestao:async e=>{
+      try{if(!c)c=await connect();return await ingerir(c,e);}catch(err){await fechar();throw err;}
+     }});
+     if(resultado.estado!=='confirmado')break;
+     confirmados++;ultimoAck=new Date().toISOString();
+    }
+    await fechar();
+    const estado=cursor.estado();
+    console.log(JSON.stringify({estado:resultado?.estado??'parando',confirmados,backlog:backlog(),ultimoAck,...estado}));
+    if(resultado?.estado==='quarentena'||estado.bloqueio){process.exitCode=2;break;}
+    if(acao==='drenar'){if(resultado?.estado==='retry')process.exitCode=2;break;}
+    if(!parar)await esperar(Math.max(1000,Math.min(5000,estado.proxima-Date.now())));
+   }while(!parar);
+  }finally{await fechar();process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);}
  }else{
   const c=await connect();
   try{

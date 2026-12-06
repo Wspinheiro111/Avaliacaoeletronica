@@ -2,6 +2,7 @@
 // dedicado à organização/evento (RLS), não ao proprietário do schema.
 import {validarEnvelope} from './sync-outbox.js';
 import {verificarPapelCentral} from './sync-privilegios.js';
+import {validarAssinaturaCentral} from './sync-assinatura-central.js';
 const confirm=(e,hash,repeticao=false)=>({status:'confirmado',seq:e.seq,auditId:e.auditId,hash,repeticao});
 const n=x=>{const v=Number(x);if(!Number.isSafeInteger(v)||v<0)throw Error('Cursor central fora da faixa');return v;};
 async function verificarDurabilidade(client){
@@ -29,6 +30,7 @@ export async function ingerir(client,envelope){
   if(anteriores.length)return await conflito('CONFLITO');
   if(a.bloqueada){await client.query('ROLLBACK');return {status:'conflito',codigo:'CONFLITO'};}
   if(e.seq!==n(a.seq)+1||e.auditId<=n(a.audit_id)||e.anterior!==a.hash)return await conflito('LACUNA');
+  if(!await validarAssinaturaCentral(client,e))return await conflito('CONFLITO');
   if(e.tipo==='salvar'||e.tipo==='enviar'){
    const {rows:[old]}=await client.query("SELECT tipo,versao FROM w9_sync.evento WHERE org=$1 AND evento=$2 AND alvo=$3 AND tipo IN ('salvar','enviar') ORDER BY epoca DESC,seq DESC LIMIT 1",[...key,e.alvo]);
    if(old?.tipo==='enviar'||e.versao!==(old?n(old.versao):0)+1)return await conflito('VERSAO');

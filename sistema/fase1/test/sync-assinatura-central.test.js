@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {hashChave} from '../src/assinatura-individual.js';
+import {validarAssinaturaCentral as validar} from '../src/sync-assinatura-central.js';
+const em=n=>new Date(Date.UTC(2026,0,1,0,0,n)).toISOString();
+const chave=()=>{const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});const spki=publicKey.export({format:'der',type:'spki'}).toString('base64');return {spki,privateKey,fingerprint:hashChave(spki)};};
+const base={org:'o',evento:'e',ator:'a',alvo:'a'};
+const vinc=(k,n=1)=>({...base,tipo:'vincular_chave_local',antes:null,depois:JSON.stringify({em:em(n),fingerprint:k.fingerprint}),registro:{payload:JSON.stringify({em:em(n),fingerprint:k.fingerprint,spki:k.spki})}});
+const rev=(k,n=2)=>({...base,tipo:'revogar_chave_local',antes:JSON.stringify({estado:'ativa',fingerprint:k.fingerprint}),depois:JSON.stringify({em:em(n),fingerprint:k.fingerprint})});
+const rec=(old,k,n=3)=>({...vinc(k,n),tipo:'recuperar_chave_local',antes:JSON.stringify({estado:'revogada',fingerprint:old.fingerprint})});
+const ficha=(k,n=4)=>{const s={em:em(n),cabecalho:{usuario_id:'a',evento_id:'e'},nota:1};if(k)s.assinatura_individual={algoritmo:'ECDSA-P256-SHA256-P1363',spki:k.spki,fingerprint:k.fingerprint,assinatura:sign('sha256',Buffer.from(JSON.stringify(s)),{key:k.privateKey,dsaEncoding:'ieee-p1363'}).toString('hex')};return {...base,tipo:'enviar',alvo:'f',registro:{payload:JSON.stringify(s)}};};
+const client=(hist=[],politica=false,reuso=false)=>({query:async sql=>({rows:sql.includes('SELECT corpo')?hist.map(h=>({corpo:JSON.stringify(h)})):sql.includes('fingerprint')?(reuso?[{}]:[]):politica?[{}]:[]})});
+test('central permite legado sem política nem chave; recusa ausência de prova depois de política ou vínculo',async()=>{const k=chave();assert.equal(await validar(client(),ficha()),true);assert.equal(await validar(client([],true),ficha()),false);assert.equal(await validar(client([vinc(k)]),ficha()),false);});
+test('central valida chave vinculada, revogação, recuperação e identidade',async()=>{const k=chave(),outro=chave();assert.equal(await validar(client([vinc(k)],true),ficha(k)),true);assert.equal(await validar(client([vinc(k)],true),ficha(outro)),false);assert.equal(await validar(client([vinc(k),rev(k)],true),ficha(k)),false);assert.equal(await validar(client([vinc(k),rev(k),rec(k,outro)],true),ficha(outro)),true);assert.equal(await validar(client([vinc(k),rev(k),rec(k,outro)],true),ficha(outro,2)),false);assert.equal(await validar(client([vinc(k)]),rec(k,outro)),false);assert.equal(await validar(client([],false,true),vinc(k)),false);});

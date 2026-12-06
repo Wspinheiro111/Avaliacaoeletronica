@@ -50,6 +50,16 @@ try{
  try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','ALTER ROLE '+a.user+' NOBYPASSRLS');}
  pg('-c','GRANT '+b.user+' TO '+a.user);
  try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','REVOKE '+b.user+' FROM '+a.user);}
+ pg('-c','CREATE POLICY drift ON w9_sync.evento USING(true)');
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','DROP POLICY drift ON w9_sync.evento');}
+ pg('-c','ALTER POLICY evento_proprio ON w9_sync.evento USING (true)');
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c',"ALTER POLICY evento_proprio ON w9_sync.evento USING(EXISTS(SELECT 1 FROM w9_sync.autoridade a WHERE a.org=evento.org AND a.evento=evento.evento AND a.papel=current_user))");}
+ pg('-c','CREATE TABLE public.w9_alheio(id int); GRANT SELECT ON public.w9_alheio TO '+a.user);
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','DROP TABLE public.w9_alheio');}
+ pg('-c','GRANT USAGE ON SCHEMA w9_sync TO anon');
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','REVOKE USAGE ON SCHEMA w9_sync FROM anon');}
+ pg('-c','ALTER TABLE w9_sync.evento DISABLE TRIGGER ordem_evento');
+ try{await assert.rejects(()=>ingerir(one,event),e=>e.code==='W9_SYNC_PRIVILEGIOS');}finally{pg('-c','ALTER TABLE w9_sync.evento ENABLE TRIGGER ordem_evento');}
  await verificarPapelCentral(one);
  assert.deepEqual(await ingerir(two,event),{status:'negado',codigo:'AUTORIDADE'});
  const ack=await ingerir(one,event);
