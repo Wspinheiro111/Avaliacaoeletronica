@@ -6,7 +6,7 @@
 import { audit, digest, id, now } from '../../fase1/src/fase1-db.js';
 import { validas } from '../../fase1/src/calculo.js';
 import { fail, ensure } from './erros.js';
-import { exigirSqlite } from './esquema.js';
+import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, QUESITOS_DANCA, NOME_QUESITO, MAXIMO, manifestoDoEvento, manifestosDoEvento, nomesUsuarios, compatibilidadeFicha } from './contexto.js';
 import { configuracaoVigente } from './rodeio.js';
 
@@ -74,7 +74,7 @@ function indicadores(q, snap) {
 }
 
 function acoesDe(db, m, q) {
-  return all(db, 'SELECT rowid AS seq, * FROM f2_revisao_acao WHERE apresentacao_id=? AND quesito=? ORDER BY rowid', m.id, q);
+  return all(db, `SELECT ${colunaSeq(db)}* FROM f2_revisao_acao WHERE apresentacao_id=? AND quesito=? ORDER BY ${ordem(db)}`, m.id, q);
 }
 
 // Fichas esperadas de um quesito, verificadas pela fase 1 e conferidas contra o manifesto
@@ -283,7 +283,7 @@ function publico(e) {
 }
 
 export function listarParaRevisao(db, u, verificar, quesitoPedido) {
-  exigirSqlite(db);
+  exigirEsquema(db);
   const q = quesitoDoUsuario(u, quesitoPedido), config = configuracaoVigente(db, u.evento_id)?.config ?? null, nomes = nomesUsuarios(db, u.evento_id);
   const lista = manifestosDoEvento(db, u.evento_id).map(m => {
     if (!m.integro) return { apresentacao_id: m.id, integro: false };
@@ -294,7 +294,7 @@ export function listarParaRevisao(db, u, verificar, quesitoPedido) {
 }
 
 export function painelRevisao(db, u, verificar, apresentacaoId, quesitoPedido) {
-  exigirSqlite(db);
+  exigirEsquema(db);
   const q = quesitoDoUsuario(u, quesitoPedido), m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
   const config = configuracaoVigente(db, u.evento_id)?.config ?? null;
   const e = estadoQuesito(db, m, q, verificar, config);
@@ -308,7 +308,7 @@ const desatualizado = () => fail(409, 'O painel mudou desde a sua conferência; 
 
 // Chamar dentro de transaction() da fase 1 (BEGIN IMMEDIATE): o estado é recalculado sob o lock.
 export function registrarAcao(db, u, verificar, apresentacaoId, b) {
-  exigirSqlite(db);
+  exigirEsquema(db);
   if (u.perfil !== 'revisor') fail(403, 'Somente o revisor do quesito');
   const q = quesitoDoUsuario(u, b?.quesito ?? null), m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
   // Confirmação pelo avaliador exige ação autenticada do próprio avaliador e nova assinatura (D3).
@@ -343,7 +343,7 @@ export function registrarAcao(db, u, verificar, apresentacaoId, b) {
 }
 
 export function liberarQuesito(db, u, verificar, apresentacaoId, b = {}) {
-  exigirSqlite(db);
+  exigirEsquema(db);
   if (u.perfil !== 'revisor') fail(403, 'Somente o revisor do quesito');
   const q = quesitoDoUsuario(u, b.quesito ?? null), m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
   ensure(typeof b.manifesto_hash === 'string', 400, 'Informe o manifesto conferido');

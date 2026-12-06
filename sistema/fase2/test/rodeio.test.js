@@ -93,8 +93,8 @@ test('Duplicar de outro evento da mesma organização; recusa outra organizaçã
   assert.equal(r.versao, 1); assert.equal(r.origem_evento_id, 'ev2'); assert.equal(r.config.regras.tempoMinutos, 15);
 });
 
-test('HTTP: configuração trava ao fechar a primeira apresentação e diverge quando o manifesto difere', async t => {
-  const env = await iniciar(t);
+test('HTTP: configuração trava ao fechar a primeira apresentação e diverge quando o manifesto difere (estado legado, sem o guarda D4)', async t => {
+  const env = await iniciar(t, { semGuarda: true });
   const { req, tokens } = env;
   assert.equal((await req('/api/fase2/configuracao', 'GET', null, tokens.a1)).status, 403);
   assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens['rev-correcao'])).status, 403);

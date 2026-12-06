@@ -28,13 +28,17 @@ export function criarBanco(t, { fecharAoFinal = true } = {}) {
   return { db, dir };
 }
 
-export async function iniciar(t, { intervaloMs = 40, ...opcoesF2 } = {}) {
-  const { db, dir } = criarBanco(t, { fecharAoFinal: false });
+// `banco` opcional: { db, dir } já aberto (ex.: runtime PostgreSQL de test/postgres.e2e.mjs). O encerramento
+// fecha o db e remove `dir`, como no SQLite.
+export async function iniciar(t, { intervaloMs = 40, banco, semGuarda = false, ...opcoesF2 } = {}) {
+  const { db, dir } = banco ?? criarBanco(t, { fecharAoFinal: false });
   const app = createApp({ db, secret: SEGREDO });
   const f2 = montarFase2(app, { db, secret: SEGREDO, intervaloMs, ...opcoesF2 });
+  // semGuarda: reproduz o estado legado (manifesto fechado sem configuração), que o gancho D4 passa a impedir.
+  if (semGuarda) f2.desativarGuardaManifesto();
   await new Promise(r => app.listen(0, '127.0.0.1', r));
   // Encerramento em ordem: primeiro o servidor (e os fluxos ao vivo), só depois o banco; evita ciclos tardios sobre banco fechado.
-  t.after(async () => { await new Promise(r => app.close(r)); if (db.isOpen) db.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await new Promise(r => app.close(r)); if (db.isOpen !== false) db.close(); rmSync(dir, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + app.address().port;
   const req = async (caminho, metodo = 'GET', corpo, token) => {
     const r = await fetch(base + caminho, { method: metodo, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });

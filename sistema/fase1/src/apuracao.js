@@ -23,6 +23,14 @@ export function instalarApuracao(db){
 export function cabecalhoApresentacao(db,grupo){const p=get(db,'SELECT id,etapa,grupo_origem_id,hash FROM apresentacao_manifesto WHERE grupo_id=?',grupo);return p?{apresentacao_id:p.id,etapa:p.etapa,grupo_origem_id:p.grupo_origem_id,manifesto_hash:p.hash}:{};}
 function coord(u){if(u.perfil!=='coordenador')fail(403,'Somente coordenação');}
 // Deve ser chamado dentro de BEGIN IMMEDIATE, antes de qualquer ficha da participação.
+// Guardas de fechamento (D4): módulos acoplados (ex.: fase 2) registram, por banco, uma verificação que roda DENTRO da
+// transação do manifesto, depois das validações da fase 1 e antes de gravar. Sem guarda registrada, nada muda.
+const guardasManifesto=new WeakMap();
+export function registrarGuardaManifesto(db,guarda){
+ if(typeof guarda!=='function')throw Error('Guarda de manifesto inválida');
+ const lista=guardasManifesto.get(db)??new Set();lista.add(guarda);guardasManifesto.set(db,lista);
+ return ()=>lista.delete(guarda);
+}
 export function fecharManifesto(db,u,b){
  coord(u);
  if(!b||!str(b.grupo_id)||!str(b.grupo_origem_id)||!str(b.etapa)||!Array.isArray(b.dancas)||b.dancas.length!==3||!b.dancas.every(x=>str(x))||new Set(b.dancas).size!==3||!b.avaliadores||typeof b.avaliadores!=='object'||Array.isArray(b.avaliadores)||Object.keys(b.avaliadores).sort().join(',')!==[...QD,...QG].sort().join(','))fail(400,'Manifesto exige grupo, origem, etapa, três danças distintas e os sete quesitos explícitos');
@@ -45,6 +53,7 @@ export function fecharManifesto(db,u,b){
   for(const d of QD.includes(q)?dancas.map(x=>x.id):[null])for(const uid of roster){const s=get(db,'SELECT id FROM escala WHERE evento_id=? AND grupo_id=? AND quesito=? AND usuario_id=? AND danca_id IS NOT DISTINCT FROM ?',u.evento_id,g.id,q,uid,d);if(!s)fail(409,'Escala prevista ausente: '+q);esperado.push({id:s.id,quesito:q,danca_id:d,usuario_id:uid});}
  }
  const existentes=all(db,'SELECT id FROM escala WHERE grupo_id=? ORDER BY id',g.id).map(x=>x.id).sort();if(!same(existentes,esperado.map(x=>x.id).sort()))fail(409,'Escala possui fichas não previstas');
+ for(const guarda of guardasManifesto.get(db)??[])guarda(db,u,{grupo:g,origem,etapa:b.etapa,dancas,avaliadores:b.avaliadores,regras,evento});
  const manifest={esquema:1,id:id(),evento_id:u.evento_id,regulamento_id:evento.regulamento_id,arredondamento:evento.arredondamento,grupo_id:g.id,grupo_origem_id:origem.id,grupo:g.nome,grupo_cidade:g.cidade,grupo_regiao:g.regiao,grupo_estado:g.estado,categoria:g.categoria,etapa:b.etapa,dancas,esperado};
  const payload=JSON.stringify(manifest),hash=digest(payload);db.prepare('INSERT INTO apresentacao_manifesto VALUES(?,?,?,?,?,?,?,?,?)').run(manifest.id,u.evento_id,g.id,origem.id,b.etapa,g.categoria,payload,hash,now());audit(db,u,'fechar_manifesto',manifest.id,null,{hash,manifest});return {...manifest,hash};
 }

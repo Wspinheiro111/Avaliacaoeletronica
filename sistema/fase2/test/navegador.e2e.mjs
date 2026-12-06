@@ -469,7 +469,7 @@ test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t
 });
 
 test('Tela 16: danças de salão não selecionáveis; cadastro antes do manifesto; travada depois', async t => {
-  const env = await iniciar(t, { intervaloMs: 500 });
+  const env = await iniciar(t, { intervaloMs: 500, semGuarda: true });
   const { ctx, page } = await abrir(env, 'rodeio', 'coord', PIN_COORD);
   t.after(() => ctx.close());
   const salao = page.locator('label', { hasText: 'Danças de salão' }).locator('input[type=checkbox]');
@@ -491,7 +491,7 @@ test('Tela 16: danças de salão não selecionáveis; cadastro antes do manifest
 });
 
 test('Telas 16 e 09: evento com manifesto e sem configuração aparece impedido', async t => {
-  const env = await iniciar(t, { intervaloMs: 500 });
+  const env = await iniciar(t, { intervaloMs: 500, semGuarda: true });
   await novaApresentacao(env, 'CTG Delta (fictício)');
   const r = await abrir(env, 'rodeio', 'coord', PIN_COORD);
   t.after(() => r.ctx.close());

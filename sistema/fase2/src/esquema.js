@@ -1,16 +1,42 @@
 // Tabelas aditivas da fase 2. Nenhuma tabela, gatilho ou coluna da fase 1 é alterada.
-// Somente SQLite (backend de demonstração da fase 1). O runtime PostgreSQL da fase 1 confere
-// um manifesto de schema (v8) e recusa DDL; a migração equivalente da fase 2 depende de
-// alinhamento com a Frente A (ver docs/W9-FASE2-DESENVOLVIMENTO.md, dependência D1).
+// SQLite (demonstração): DDL abaixo, aplicado em instalarFase2.
+// PostgreSQL (D1): schema próprio w9_fase2 (sql/fase2-postgres.sql), aplicado pelo proprietário. O runtime só
+// executa DML; instalarFase2 MEDE o schema contra o manifesto versionado e recusa o banco se divergir.
 import { fail } from './erros.js';
+import { verificarSchemaFase2, TABELAS, SCHEMA } from './esquema-pg.js';
 
+// Mantido por compatibilidade com consumidores antigos do código; já não é emitido (D1 resolvida).
 export const CODIGO_MIGRACAO_PENDENTE = 'W9_FASE2_MIGRACAO_PG_PENDENTE';
 
-export function exigirSqlite(db) {
-  if (db?.backend === 'postgresql') {
-    fail(503, 'Fase 2 ainda sem migração PostgreSQL homologada', { code: CODIGO_MIGRACAO_PENDENTE });
+const RAIZ = Symbol('w9.fase2.raiz');
+const VERIFICADOS = new WeakSet();
+const NOMES_PG = new RegExp('\\b(' + TABELAS.join('|') + ')\\b', 'g');
+export const qualificar = sql => sql.replace(NOMES_PG, SCHEMA + '.$1');
+
+// No PostgreSQL o runtime fixa search_path=pg_catalog,w9_avaliacao: as tabelas da fase 2 são qualificadas aqui,
+// em um único ponto, para que o SQL das rotas continue idêntico nos dois backends.
+export function adaptarBanco(db) {
+  if (db?.backend !== 'postgresql' || db[RAIZ]) return db;
+  return new Proxy(db, {
+    get(alvo, prop) {
+      if (prop === RAIZ) return alvo;
+      if (prop === 'prepare') return sql => alvo.prepare(qualificar(sql));
+      const v = alvo[prop];
+      return typeof v === 'function' ? v.bind(alvo) : v;
+    },
+  });
+}
+
+// Chamado por todas as funções públicas que tocam as tabelas da fase 2.
+// SQLite: nada a fazer. PostgreSQL: o banco precisa ter passado por instalarFase2 (schema medido).
+export function exigirEsquema(db) {
+  if (db?.backend === 'postgresql' && !(db[RAIZ] && VERIFICADOS.has(db[RAIZ]))) {
+    fail(500, 'Banco PostgreSQL da fase 2 não verificado: use instalarFase2/montarFase2', { code: 'W9_FASE2_SCHEMA_NAO_VERIFICADO' });
   }
 }
+// Ordenação e numeração de sequência: rowid no SQLite, coluna seq (identity) no PostgreSQL.
+export const ordem = db => (db.backend === 'postgresql' ? 'seq' : 'rowid');
+export const colunaSeq = db => (db.backend === 'postgresql' ? '' : 'rowid AS seq, ');
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS f2_config_evento(
@@ -80,7 +106,11 @@ CREATE TRIGGER IF NOT EXISTS f2_tablado_sem_delete BEFORE DELETE ON f2_tablado B
 // Idempotente. Deve rodar depois de openDb() da fase 1 (que cria evento, usuario e apresentacao_manifesto).
 // Não altera PRAGMA user_version da fase 1, para não competir com a numeração das migrações dela.
 export function instalarFase2(db) {
-  exigirSqlite(db);
+  if (db?.backend === 'postgresql') {
+    verificarSchemaFase2(db);
+    VERIFICADOS.add(db);
+    return adaptarBanco(db);
+  }
   const base = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='apresentacao_manifesto'").get();
   if (!base) fail(500, 'Banco da fase 1 ausente ou anterior à v5 (apresentacao_manifesto)');
   // Esquema anterior (rodada 1) registrava 'encerrar_devolucao', que se confundia com confirmação do
@@ -89,4 +119,5 @@ export function instalarFase2(db) {
   if (antigo && !antigo.sql.includes('retirar_devolucao')) fail(500, 'Banco com esquema anterior da fase 2 (rodada 1); recrie o banco de demonstração', { code: 'W9_FASE2_ESQUEMA_ANTERIOR' });
   db.exec('BEGIN IMMEDIATE');
   try { db.exec(DDL); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return db;
 }

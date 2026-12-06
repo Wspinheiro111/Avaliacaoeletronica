@@ -7,7 +7,7 @@ import { previa } from '../../fase1/src/apuracao.js';
 import { ordenar } from '../../fase1/src/classificacao.js';
 import { descontoTempo } from '../../fase1/src/calculo.js';
 import { fail, ensure } from './erros.js';
-import { exigirSqlite } from './esquema.js';
+import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, NOME_QUESITO, manifestosDoEvento, manifestoDoEvento, nomesUsuarios } from './contexto.js';
 import { configuracaoVigente, divergenciasManifesto, situacaoConfiguracao, CODIGO_SEM_CONFIGURACAO } from './rodeio.js';
 import { estadoQuesito } from './revisao.js';
@@ -18,7 +18,7 @@ const OK = new Set(['liberado', 'dispensado']);
 
 // Estado do tablado por apresentação: último ciclo e seus eventos.
 function tabladoDoEvento(db, eventoId) {
-  const rows = all(db, 'SELECT * FROM f2_tablado WHERE evento_id=? ORDER BY apresentacao_id, ciclo, rowid', eventoId);
+  const rows = all(db, `SELECT * FROM f2_tablado WHERE evento_id=? ORDER BY apresentacao_id, ciclo, ${ordem(db)}`, eventoId);
   const out = new Map();
   for (const r of rows) {
     const t = out.get(r.apresentacao_id) ?? { ciclo: 0 };
@@ -71,7 +71,7 @@ export function etapasDaApresentacao(quesitos, config, divergencias, tab, impedi
 }
 
 export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() } = {}) {
-  exigirSqlite(db); coordenacao(u);
+  exigirEsquema(db); coordenacao(u);
   const verificar = memorizar(verificarBase);
   const cfgReg = configuracaoVigente(db, u.evento_id), config = cfgReg?.config ?? null;
   const limiteMin = config?.regras.tempoMinutos ?? null;
@@ -164,7 +164,7 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
 
 // Cronômetro do tablado. Chamar dentro de transaction() da fase 1. Horário do servidor local.
 export function acaoTablado(db, u, apresentacaoId, b) {
-  exigirSqlite(db); coordenacao(u);
+  exigirEsquema(db); coordenacao(u);
   const m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
   ensure(b && ['iniciar', 'encerrar', 'cancelar'].includes(b.acao), 400, 'Ação de tablado inválida');
   const t = tabladoDoEvento(db, u.evento_id), atual = t.get(m.id);

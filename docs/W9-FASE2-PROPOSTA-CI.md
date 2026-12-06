@@ -50,3 +50,18 @@ E acrescentar `w9/fase2-desenvolvimento` em `on.push.branches` (o gatilho `pull_
 | `W9_FASE1_BASE` | SHA da base validada da fase 1 para o teste de isolamento (padrão `346b937…`) |
 | `W9_CHROMIUM` | Caminho de um Chromium já instalado (o teste usa `executablePath`) |
 | `W9_EVIDENCIAS` | Pasta das capturas e do log dos testes em navegador |
+
+## Job PostgreSQL da fase 2 (D1), proposta
+
+O teste `sistema/fase2/test/postgres.e2e.mjs` só roda com `W9_PG_TEST_DISPOSABLE=1`, `PGHOST=127.0.0.1` e um banco `w9_test_*` vazio.
+Ele aplica o schema da fase 1, o da fase 2 e as permissões do runtime, e confere o manifesto `schema-fase2-postgres-v1.json`.
+Acrescentar ao job `postgres-runtime` do workflow da fase 1 (protegido, não alterado aqui):
+
+```yaml
+      - run: createdb w9_test_fase2
+      - run: cd sistema/fase2 && node --test test/postgres.e2e.mjs
+        env:
+          PGDATABASE: w9_test_fase2
+```
+
+Regerar o manifesto depois de qualquer mudança em `sql/fase2-postgres.sql`: `PGDATABASE=<banco vazio> W9_PG_TEST_DISPOSABLE=1 node scripts/gerar-manifesto-fase2.mjs --gravar`.

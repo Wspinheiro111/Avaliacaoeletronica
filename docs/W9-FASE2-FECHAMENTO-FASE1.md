@@ -1,0 +1,53 @@
+# Fechamento da fase 1 e integração com a fase 2
+
+Branch de trabalho: `claude/project-thread-cnr7pr`, derivada de `dd5ef63` (PR #4, `w9/fase1-candidato-integrado`) com merge da
+fase 2 aprovada (`b87c30b`, PR #5). Nenhuma branch de PR foi reescrita. Sem merge, sem deploy, sem migração remota, sem fase 3.
+
+## O que mudou na fase 1 (lista fechada, protegida pelo teste de isolamento)
+
+| Arquivo | Dependência | Mudança |
+|---|---|---|
+| `src/apuracao.js` | D4 | `registrarGuardaManifesto(db, guarda)`: lista de guardas chamada dentro da transação de `fecharManifesto`, depois das validações da fase 1 |
+| `src/provisionar.js` | D2 | `perfil: 'revisor'` aceito (exige `quesito`) |
+| `src/sync-outbox.js` | D6 | `TIPOS_FASE2` somados a `TIPOS`; eventos só de auditoria, `registro` nulo |
+| `sql/sync-central.sql` | D6 | CHECK de `w9_sync.evento.tipo` ampliado |
+| `sql/sync-central-migracao-f2.sql` | D6 | Migração idempotente do central **preparada, não aplicada** |
+| `scripts/validar-sync-postgres.mjs`, `test/provisionar.test.js`, `test/sync-fase2-tipos.test.js` | testes | cobertura de D2 e D6 |
+
+Intactos: `src/calculo.js` (`MOTOR.sha256` confere), fórmulas, regulamentos, protocolo de assinatura, manifesto PostgreSQL v8 da fase 1, workflows.
+
+## Dependências
+
+| # | Estado | Evidência |
+|---|---|---|
+| D1 | Resolvida | Schema `w9_fase2` (tabelas, gatilhos de referência e imutabilidade, sem acesso de PUBLIC nem da Data API), manifesto medido no start, runtime só SELECT/INSERT. `sistema/fase2/test/postgres.e2e.mjs`: 5 testes em PostgreSQL 16 real (fluxo HTTP completo, UPDATE/DELETE negados com 42501, gatilhos mesmo para o dono, drift recusado, schema ausente recusado) |
+| D2 | Resolvida | teste em `provisionar.test.js` |
+| D4 | Resolvida | `sistema/fase2/test/guarda-manifesto.test.js`; sem configuração ou com contagem divergente o manifesto não fecha (409) |
+| D6 | Resolvida no código | `sync-fase2-tipos.test.js` (SQLite) e `validar-sync-postgres.mjs` (origem PG16, central real, 9 tipos transportados e ingeridos). Migração testada: banco com schema antigo + migração == instalação nova (mesmo hash de constraints), duas execuções sem erro |
+| D3 | **Aberta, depende do Will** | Reabrir/reassinar ficha devolvida muda o protocolo de assinatura individual da fase 1. Proposta: nova versão da ficha pelo mesmo avaliador após devolução, com ciclo registrado no log. Não implementada sem decisão |
+| D5 | **Aberta, depende de evidência externa** | Homologação oficial exige regra e resultado oficiais. Nada foi inventado; `homologacaoOficial` continua falso |
+
+## Supabase (somente leitura, projeto "W9 Avaliações", PostgreSQL 17.11)
+
+Só existe o schema `w9_sync` (migração `20261206025033`): `autoridade`, `evento`, `quarentena` com RLS ligada, 0 linhas, papéis
+`anon`, `authenticated` e `service_role` sem USO do schema. O CHECK de tipos ainda é o antigo (sem `f2_*`) e não existe `w9_fase2`.
+Portanto, **antes de sincronizar ações da fase 2 para o Supabase é preciso aplicar `sync-central-migracao-f2.sql`**; isso não foi feito.
+O schema `w9_avaliacao` e o `w9_fase2` de produção também não existem lá: o Supabase hoje é apenas réplica central.
+
+## Itens que dependem do Will
+
+1. Decidir D3 (protocolo de reassinatura) e fornecer regra e evidência oficiais para D5.
+2. Autorizar a migração `sync-central-migracao-f2.sql` no Supabase, depois da auditoria final.
+3. Autorizar a alteração do workflow protegido (jobs propostos em `W9-FASE2-PROPOSTA-CI.md`).
+4. Merge e deploy, só depois da auditoria final do GPT.
+
+## Reprodução
+
+```
+cd sistema/fase1 && npm test                          # fase 1 (inclui D2 e D6 em SQLite)
+cd sistema/fase2 && npm test                          # fase 2 (inclui D4 e isolamento)
+# PostgreSQL 16 descartável (PGHOST=127.0.0.1, W9_PG_TEST_DISPOSABLE=1, banco w9_test_* vazio):
+cd sistema/fase1 && node scripts/validar-postgres.mjs          # inclui sync PG com tipos da fase 2
+cd sistema/fase2 && node --test test/postgres.e2e.mjs
+cd sistema/fase2 && npm run test:navegador                     # Chromium
+```

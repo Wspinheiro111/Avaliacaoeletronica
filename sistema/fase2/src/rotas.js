@@ -4,8 +4,10 @@
 // sem Supabase Realtime no caminho crítico (ADR 001).
 import { readFileSync } from 'node:fs';
 import { transaction } from '../../fase1/src/fase1-db.js';
+import { registrarGuardaManifesto } from '../../fase1/src/apuracao.js';
+import { guardaManifesto } from './guarda-manifesto.js';
 import { fail } from './erros.js';
-import { instalarFase2 } from './esquema.js';
+import { instalarFase2, adaptarBanco } from './esquema.js';
 import { usuarioDaSessao, criarVerificador } from './contexto.js';
 import { lerConfiguracao, salvarConfiguracao, duplicarConfiguracao, eventosDaOrganizacao } from './rodeio.js';
 import { listarParaRevisao, painelRevisao, registrarAcao, liberarQuesito } from './revisao.js';
@@ -47,7 +49,8 @@ export function escritorDeFluxo(res, { limiteBuffer = 1 << 20, esperaMaxMs = 300
   };
 }
 
-export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2000, maxFluxos = 50, limiteBuffer, esperaMaxMs, batidaMs = 15000 }) {
+export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, intervaloMs = 2000, maxFluxos = 50, limiteBuffer, esperaMaxMs, batidaMs = 15000 }) {
+  const db = adaptarBanco(bancoOriginal);
   const verificar = criarVerificador(db, secret);
   const arquivos = Object.fromEntries(Object.entries(ESTATICOS).map(([k, [f, t]]) => [k, [readFileSync(new URL('../public/' + f, import.meta.url)), t]]));
   const fluxos = new Set();
@@ -131,7 +134,7 @@ export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2
       fail(404, 'Não encontrado');
     } catch (e) {
       if (res.headersSent) { res.end(); return true; }
-      const status = Number.isInteger(e.status) ? e.status : (e.code === 'W9_FASE2_MIGRACAO_PG_PENDENTE' ? 503 : 500);
+      const status = Number.isInteger(e.status) ? e.status : 500;
       if (status === 500) console.error('fase2:', e);
       enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}) });
       return true;
@@ -143,8 +146,12 @@ export function criarManipuladorFase2({ db, secret, tls = false, intervaloMs = 2
 // Acopla a fase 2 a um servidor criado por createApp() da fase 1: as rotas da fase 2 são
 // tratadas primeiro e o restante segue intacto para o manipulador original.
 export function montarFase2(app, opcoes) {
-  instalarFase2(opcoes.db);
-  const f2 = criarManipuladorFase2(opcoes);
+  const db = instalarFase2(opcoes.db);
+  const f2 = criarManipuladorFase2({ ...opcoes, db });
+  // D4: o manifesto da fase 1 só fecha com configuração vigente e escala igual à configurada.
+  // O banco da fase 1 é o original (opcoes.db): é nele que fecharManifesto procura as guardas.
+  const removerGuarda = registrarGuardaManifesto(opcoes.db, guardaManifesto);
+  f2.desativarGuardaManifesto = removerGuarda; // somente código/teste: reproduz bancos legados, sem rota HTTP
   const originais = app.listeners('request');
   app.removeAllListeners('request');
   app.on('request', (req, res) => {

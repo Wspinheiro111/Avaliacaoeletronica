@@ -10,8 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { transaction } from '../../fase1/src/fase1-db.js';
 import { fecharManifesto } from '../../fase1/src/apuracao.js';
 import { LIMITES_AVALIADORES, QUESITOS, criarVerificador } from '../src/contexto.js';
-import { exigirSqlite, instalarFase2, CODIGO_MIGRACAO_PENDENTE } from '../src/esquema.js';
-import { criarBanco, iniciar, novaApresentacao, enviar, enviarTodas, SEGREDO } from './apoio.js';
+import { exigirEsquema, instalarFase2 } from '../src/esquema.js';
+import { criarBanco, iniciar, novaApresentacao, enviar, enviarTodas, SEGREDO, configRodeio } from './apoio.js';
 
 const raiz = new URL('../../../', import.meta.url);
 
@@ -23,7 +23,7 @@ test('Motor de cálculo da fase 1 intacto (MOTOR.sha256)', () => {
 
 // Base da fase 1 sobre a qual a fase 2 foi construída. Ao incorporar uma base validada nova, atualize este SHA
 // (ou passe W9_FASE1_BASE) para que o teste continue provando que a fase 2 não altera a fase 1.
-const BASE_FASE1 = process.env.W9_FASE1_BASE || '346b937ff1bf931a5e411a1ea1f8b8b12bec44f6';
+const BASE_FASE1 = process.env.W9_FASE1_BASE || 'dd5ef634b1123ff06da0a5fa6d70118fbdeb7311';
 
 // Caminhos que a fase 2 pode tocar. Todo o resto (fase 1, motor, workflows, docs existentes, raiz) é protegido.
 export const PERMITIDO = c => c.startsWith('sistema/fase2/') || /^docs\/W9-FASE2-[^/]+$/.test(c);
@@ -38,9 +38,26 @@ export function foraDoEscopo(cwd, base) {
   return [...new Set([...alterados, ...novos])].filter(c => !PERMITIDO(c)).sort();
 }
 
-test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1 (inclui não rastreados e renomeações)', () => {
+// Integração fase 1 + fase 2 (autorizada por Will em 06/12/2026): ÚNICOS arquivos da fase 1 que a integração altera,
+// cada um ligado a uma dependência (D2 provisionamento do revisor, D4 gancho de fechamento do manifesto, D6 outbox).
+// Qualquer outro arquivo fora da fase 2 continua proibido; motor, fórmulas e protocolo de assinatura ficam intactos.
+export const INTEGRACAO_FASE1 = [
+  'sistema/fase1/scripts/validar-sync-postgres.mjs', // D6: ensaio PG transporta os 9 tipos da fase 2
+  'sistema/fase1/sql/sync-central-migracao-f2.sql', // D6: migração preparada, NÃO aplicada
+  'sistema/fase1/sql/sync-central.sql', // D6: CHECK de tipo ampliado
+  'sistema/fase1/src/apuracao.js', // D4: gancho registrarGuardaManifesto
+  'sistema/fase1/src/provisionar.js', // D2: perfil revisor
+  'sistema/fase1/src/sync-outbox.js', // D6: TIPOS_FASE2
+  'sistema/fase1/test/provisionar.test.js', // D2
+  'sistema/fase1/test/sync-fase2-tipos.test.js', // D6
+];
+test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
-  assert.deepEqual(foraDoEscopo(fileURLToPath(raiz), BASE_FASE1), []);
+  assert.deepEqual(foraDoEscopo(fileURLToPath(raiz), BASE_FASE1), [...INTEGRACAO_FASE1].sort());
+});
+
+test('A integração não toca motor, fórmulas, regulamentos, assinatura nem workflows', () => {
+  for (const c of INTEGRACAO_FASE1) assert.doesNotMatch(c, /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
 });
 
 test('Regra de isolamento: só sistema/fase2 e docs/W9-FASE2-* são permitidos', () => {
@@ -104,9 +121,10 @@ test('Limites de avaliadores espelham fecharManifesto() da fase 1', t => {
   assert.equal(m.esperado.length, 18);
 });
 
-test('Backend PostgreSQL é recusado explicitamente até a migração da fase 2 ser alinhada', () => {
-  assert.throws(() => exigirSqlite({ backend: 'postgresql' }), e => e.status === 503 && e.code === CODIGO_MIGRACAO_PENDENTE);
-  assert.throws(() => instalarFase2({ backend: 'postgresql' }), e => e.code === CODIGO_MIGRACAO_PENDENTE);
+test('Backend PostgreSQL só é aceito depois de instalarFase2 medir o schema (D1)', () => {
+  assert.throws(() => exigirEsquema({ backend: 'postgresql' }), e => e.status === 500 && e.code === 'W9_FASE2_SCHEMA_NAO_VERIFICADO');
+  assert.doesNotThrow(() => exigirEsquema({ backend: 'sqlite' }));
+  // O ensaio com PostgreSQL real está em test/postgres.e2e.mjs (banco descartável).
 });
 
 test('instalarFase2 é aditivo e idempotente; não altera user_version nem tabelas da fase 1', t => {
@@ -122,6 +140,7 @@ test('instalarFase2 é aditivo e idempotente; não altera user_version nem tabel
 
 test('Verificador da fase 2 concorda com a integridade que a fase 1 publica em /api/planilhas', async t => {
   const env = await iniciar(t);
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
   const m = await novaApresentacao(env, 'Grupo contrato');
   await enviar(env, m, m.esperado[0]);
   const verificar = criarVerificador(env.db, SEGREDO);
@@ -142,6 +161,7 @@ test('Verificador da fase 2 concorda com a integridade que a fase 1 publica em /
 
 test('Rotas da fase 1 continuam respondendo com a fase 2 montada', async t => {
   const env = await iniciar(t);
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
   assert.equal((await env.req('/', 'GET')).status, 200);
   assert.equal((await env.req('/api/preparacao', 'GET', null, env.tokens.coord)).status, 200);
   assert.equal((await env.req('/api/preparacao', 'GET', null, env.tokens['rev-interpretacao'])).status, 403);

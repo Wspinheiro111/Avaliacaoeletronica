@@ -72,8 +72,8 @@ test('P2-F2-01/02: etapasDaApresentacao bloqueia por cada etapa isoladamente', (
   assert.equal(etapasDaApresentacao(ok, cfg, [], tab, { codigo: 'x' }).configuracao.ok, false);
 });
 
-test('P2-F2-02: manifesto com 3 avaliadores de Interpretação numa configuração de 5 bloqueia a prontidão', async t => {
-  const env = await iniciar(t);
+test('P2-F2-02: manifesto com 3 avaliadores de Interpretação numa configuração de 5 bloqueia a prontidão (estado legado, sem o guarda D4)', async t => {
+  const env = await iniciar(t, { semGuarda: true });
   const { req, tokens } = env;
   assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
   const m = await novaApresentacao(env, 'Grupo divergente', { roster: { ...ROSTER, interpretacao: ['i1', 'i2', 'i3'] } });
@@ -91,7 +91,7 @@ test('P2-F2-02: manifesto com 3 avaliadores de Interpretação numa configuraç�
 });
 
 test('P2-F2-03: evento sem configuração e com manifesto fechado fica explicitamente impedido, sem edição retroativa', async t => {
-  const env = await iniciar(t);
+  const env = await iniciar(t, { semGuarda: true });
   const { req, tokens } = env;
   let c = (await req('/api/fase2/configuracao', 'GET', null, tokens.coord)).dados;
   assert.equal(c.situacao.estado, 'aberta');
@@ -536,7 +536,7 @@ test('P3-F2-21: o painel real do servidor passa na validação do cliente em tod
     const q = structuredClone(p); delete q[k];
     assert.equal(painelValido(q), false, 'sem ' + k);
   }
-  const env2 = await iniciar(t);
+  const env2 = await iniciar(t, { semGuarda: true });
   await novaApresentacao(env2, 'Grupo impedido');
   const imp = (await env2.req('/api/fase2/coordenacao', 'GET', null, env2.tokens.coord)).dados;
   assert.ok(imp.impedimento);

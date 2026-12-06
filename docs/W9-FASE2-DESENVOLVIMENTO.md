@@ -173,12 +173,12 @@ navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, 
 
 | # | Dependência | Efeito hoje |
 |---|---|---|
-| D1 | Migração e manifesto PostgreSQL das tabelas `f2_` | Fase 2 recusa PostgreSQL com 503 `W9_FASE2_MIGRACAO_PG_PENDENTE` |
-| D2 | Provisionamento de contas de revisor em `provisionarEvento` | Testes e demo inserem revisores diretamente |
-| D3 | Reabrir/reassinar ficha devolvida (protocolo de assinatura) | Devolução bloqueia a liberação. O revisor pode retirá-la, registrado como decisão dele (`autoria: revisor`). Confirmação do avaliador é recusada com 409 `W9_FASE2_CONFIRMACAO_AVALIADOR_PENDENTE_D3` |
-| D4 | `fecharManifesto` respeitar a configuração do evento | Divergência entre manifesto e configuração bloqueia a prontidão da apresentação; o manifesto em si continua aceito pela fase 1 |
-| D5 | Fluxo oficial de homologação e publicação | Botão "Homologar" fica desabilitado; classificação é só demonstrativa |
-| D6 | Outbox de sincronização (PR #4) aceitar ações da fase 2 | O outbox filtra por `TIPOS`; as ações `f2_*` ficam só no servidor local e não chegam à réplica central |
+| D1 | Migração e manifesto PostgreSQL das tabelas `f2_` | **Resolvida na integração** (`sql/fase2-postgres.sql`, schema próprio `w9_fase2`, manifesto `schema-fase2-postgres-v1.json`, runtime só SELECT/INSERT, teste ponta a ponta `test/postgres.e2e.mjs`) |
+| D2 | Provisionamento de contas de revisor em `provisionarEvento` | **Resolvida na integração** (`perfil: 'revisor'` com `quesito`; teste em `fase1/test/provisionar.test.js`) |
+| D3 | Reabrir/reassinar ficha devolvida (protocolo de assinatura) | **Aberta**: depende de decisão do Will sobre o protocolo de assinatura. Devolução bloqueia a liberação; o revisor pode retirá-la (`autoria: revisor`). Confirmação do avaliador segue recusada com 409 `W9_FASE2_CONFIRMACAO_AVALIADOR_PENDENTE_D3` |
+| D4 | `fecharManifesto` respeitar a configuração do evento | **Resolvida na integração** (gancho `registrarGuardaManifesto` na fase 1 + `guarda-manifesto.js`): sem configuração ou com contagem de avaliadores diferente, o manifesto não fecha (409) |
+| D5 | Fluxo oficial de homologação e publicação | **Aberta**: depende de regra oficial e de evidência externa. Botão "Homologar" continua desabilitado; classificação é só demonstrativa |
+| D6 | Outbox de sincronização (PR #4) aceitar ações da fase 2 | **Resolvida no código** (`TIPOS_FASE2` em `sync-outbox.js`, CHECK em `sync-central.sql`); migração do central **preparada e NÃO aplicada** (`sync-central-migracao-f2.sql`) |
 
 Outras pendências registradas:
 
@@ -203,7 +203,8 @@ pode existir depois da incorporação, porque o outbox não está na base atual.
 ## Limites conhecidos
 
 - Painel ao vivo custa ~150 ms por ciclo com 20 grupos em SQLite local (medido no teste de carga).
-- Tabelas `f2_` só existem em SQLite até D1.
+- Em PostgreSQL as tabelas `f2_` ficam no schema `w9_fase2` (D1); sem esse schema aplicado e medido contra o manifesto, a fase 2 recusa o banco (`W9_FASE2_SCHEMA_*`, 503). O runtime usa DML apenas.
+- O servidor da fase 1 devolve só `{erro}` nas recusas do gancho D4 (status 409); o código `W9_FASE2_*` não chega ao cliente HTTP.
 - As setas de movimento são testadas com relógio controlado no módulo (`movimento.js`), não no navegador.
 - "Duplicar configuração" não tem teste em navegador (precisa de um segundo evento com configuração); a regra de
   versão de origem é a mesma de "Salvar", testada no navegador, e `duplicarConfiguracao` é testada no servidor (não a rota HTTP).

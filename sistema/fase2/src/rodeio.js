@@ -4,7 +4,7 @@
 import { audit, digest, now } from '../../fase1/src/fase1-db.js';
 import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { fail, ensure } from './erros.js';
-import { exigirSqlite } from './esquema.js';
+import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, QUESITOS_DANCA, LIMITES_AVALIADORES, MAXIMO } from './contexto.js';
 
 export const MODALIDADES = {
@@ -115,10 +115,10 @@ function registro(row) {
 }
 
 // Leitura interna (sem checagem de perfil) para revisão e coordenação.
-export function configuracaoVigente(db, eventoId) { exigirSqlite(db); return registro(ultima(db, eventoId)); }
+export function configuracaoVigente(db, eventoId) { exigirEsquema(db); return registro(ultima(db, eventoId)); }
 
 export function lerConfiguracao(db, u) {
-  exigirSqlite(db);
+  exigirEsquema(db);
   if (!['coordenador', 'revisor'].includes(u.perfil)) fail(403, 'Sem acesso');
   const r = registro(ultima(db, u.evento_id));
   const sit = situacaoConfiguracao(db, u.evento_id);
@@ -128,7 +128,7 @@ export function lerConfiguracao(db, u) {
 
 // Chamar dentro de transaction() da fase 1 (BEGIN IMMEDIATE).
 export function salvarConfiguracao(db, u, entrada, { versaoEsperada, origemEventoId = null } = {}) {
-  exigirSqlite(db); coordenacao(u);
+  exigirEsquema(db); coordenacao(u);
   const sit = situacaoConfiguracao(db, u.evento_id);
   if (sit.estado === 'impedido_sem_configuracao') fail(409, sit.motivo, { code: CODIGO_SEM_CONFIGURACAO });
   if (sit.travada) fail(409, 'Configuração travada: o evento já tem apresentações fechadas', { code: CODIGO_TRAVADA });
@@ -146,7 +146,7 @@ export function salvarConfiguracao(db, u, entrada, { versaoEsperada, origemEvent
 
 // Duplica a configuração vigente de outro evento da mesma organização.
 export function duplicarConfiguracao(db, u, origemEventoId, versaoEsperada) {
-  exigirSqlite(db); coordenacao(u);
+  exigirEsquema(db); coordenacao(u);
   ensure(typeof origemEventoId === 'string' && origemEventoId.length <= 120, 400, 'Informe o evento de origem');
   ensure(origemEventoId !== u.evento_id, 400, 'Origem deve ser outro evento');
   const orgs = db.prepare('SELECT id, org_id FROM evento WHERE id IN (?,?)').all(u.evento_id, origemEventoId);
@@ -158,7 +158,7 @@ export function duplicarConfiguracao(db, u, origemEventoId, versaoEsperada) {
 }
 
 export function eventosDaOrganizacao(db, u) {
-  exigirSqlite(db); coordenacao(u);
+  exigirEsquema(db); coordenacao(u);
   return db.prepare(`SELECT e.id, e.nome, e.cidade, (SELECT max(versao) FROM f2_config_evento c WHERE c.evento_id=e.id) versao
     FROM evento e WHERE e.org_id=(SELECT org_id FROM evento WHERE id=?) AND e.id<>? ORDER BY e.nome`).all(u.evento_id, u.evento_id)
     .filter(x => x.versao != null);

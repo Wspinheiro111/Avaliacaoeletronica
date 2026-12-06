@@ -66,7 +66,7 @@ export function provisionarEvento(db,b,catalog){
  ensure(slug(o?.id)&&str(o.nome)&&validUF(o.estado),'Organização inválida');
  ensure(str(r?.versao)&&r.config,'Regulamento inválido');
  ensure(slug(e?.id)&&['nome','promotora','cidade','regiao'].every(k=>str(e[k]))&&validUF(e.estado)&&['truncar','arredondar'].includes(e.arredondamento??'truncar'),'Evento inválido');
- ensure(Array.isArray(users)&&users.length>=1&&users.length<=150&&users.every(u=>slug(u?.login)&&str(u.nome)&&((u.perfil==='coordenador'&&u.quesito==null)||(u.perfil==='avaliador'&&Q.includes(u.quesito))))&&users.some(u=>u.perfil==='coordenador')&&new Set(users.map(u=>u.login)).size===users.length,'Contas inválidas ou sem coordenação');
+ ensure(Array.isArray(users)&&users.length>=1&&users.length<=150&&users.every(u=>slug(u?.login)&&str(u.nome)&&((u.perfil==='coordenador'&&u.quesito==null)||(['avaliador','revisor'].includes(u.perfil)&&Q.includes(u.quesito))))&&users.some(u=>u.perfil==='coordenador')&&new Set(users.map(u=>u.login)).size===users.length,'Contas inválidas ou sem coordenação');
  const modo=e.arredondamento??'truncar';const {clean,avisos}=validarPainel(r.config,catalog,modo);
  ensure(!avisos.length||r.aceitarNormalizacaoDemo===true,`Normalização demonstrativa alteraria ${avisos.length} listas de pesos; revise o catálogo e autorize explicitamente aceitarNormalizacaoDemo para testes.`);
  return transaction(db,()=>{
