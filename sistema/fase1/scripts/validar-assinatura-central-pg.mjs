@@ -22,7 +22,9 @@ export async function validarAssinaturaCentralPg(conectar,roles){
   const construir=(tipo,alvo,d,{antes=null,registro=null,versao=null,quem=ator}={})=>{
    const n=seq+1,em=instante(n),depois=JSON.stringify(d),antesTexto=antes===null?null:JSON.stringify(antes);
    const e={esquema:1,org,evento,epoca:1,seq:n,auditId:n,anterior,hashOrigem:sha256(JSON.stringify([n,evento,quem,tipo,alvo,antesTexto,depois,em])),tipo,alvo,ator:quem,em,regulamento,versaoRegulamento,versao,antes:antesTexto,depois,registro};
-   const corpo=JSON.stringify(Object.fromEntries(Object.entries(e).sort(([a],[b])=>a<b?-1:a>b?1:0)));
+   // Mesmo contrato canônico recursivo da origem; os payloads assinados permanecem strings intactas.
+   const canonical=v=>Array.isArray(v)?v.map(canonical):v!==null&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+   const corpo=JSON.stringify(canonical(e));
    const env={corpo,hash:sha256(corpo)};validarEnvelope(env);return env;
   };
   const confirmar=async env=>{const ack=await ingerir(c,env);assert.equal(ack.status,'confirmado');seq++;anterior=env.hash;return ack;};
