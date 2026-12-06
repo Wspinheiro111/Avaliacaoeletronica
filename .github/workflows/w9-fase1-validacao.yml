@@ -111,6 +111,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U w9_ci -d w9_test_central17"
           --health-interval 5s --health-timeout 5s --health-retries 12
+      origem:
+        image: postgres:16
+        env:
+          POSTGRES_DB: w9_test_cli_source
+          POSTGRES_USER: w9_ci
+          POSTGRES_PASSWORD: disposable_ci_only
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U w9_ci -d w9_test_cli_source"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       W9_PG_TEST_DISPOSABLE: '1'
       PGHOST: 127.0.0.1

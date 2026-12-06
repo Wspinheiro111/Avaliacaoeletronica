@@ -25,20 +25,22 @@ export async function validarCliSyncTls(roles){
  assert.equal(process.env.GITHUB_ACTIONS,'true');
  assert.equal(process.env.PGDATABASE,'w9_test_central17');
  const dir=mkdtempSync(join(tmpdir(),'w9-cli-sync-')),secret=randomBytes(32).toString('hex'),cursor=join(dir,'cursor.sqlite');
- const sourceRole=papelRuntime(),centralRole=papelRuntime();roles.push(sourceRole,centralRole);
- let created=false,db,child,online=true,server;
+ const centralRole=papelRuntime();roles.push(centralRole);
+ // A origem é um serviço PostgreSQL 16 separado, nunca o cluster central 17.
+ const local=fn=>{const port=process.env.PGPORT,banco=process.env.PGDATABASE;try{process.env.PGPORT='5433';process.env.PGDATABASE=dbname;return fn();}finally{process.env.PGPORT=port;process.env.PGDATABASE=banco;}};
+ let sourceRole,sourceDsn,db,child,online=true,server;
  const sockets=new Set();
  const fechar=()=>{for(const s of sockets)s.destroy();};
  const track=s=>{sockets.add(s);s.on('error',()=>{});s.once('close',()=>sockets.delete(s));};
  try{
-  assert.equal(pg('-c',"SELECT count(*) FROM pg_database WHERE datname='"+dbname+"'"),'0');
-  pg('-c','CREATE DATABASE '+dbname);created=true;
+  local(()=>{bancoDescartavel();assert.equal(pg('-c',"SELECT current_setting('server_version_num')::int/10000"),'16');assert.equal(pg('-c',"SELECT count(*) FROM pg_namespace WHERE nspname='w9_avaliacao'"),'0');sourceRole=papelRuntime();sourceDsn=sourceRole.dsn().href;});
   const sqlite=join(dir,'origem.sqlite'),dump=join(dir,'origem.sql');
   db=openDb(sqlite);seedDemo(db,catalogoSintetico(),['123456','234567','345678']);
   // Registros sintéticos de transporte, não simulam julgamento real.
   transaction(db,()=>{for(let i=0;i<105;i++)audit(db,{id:'coord',evento_id:evento},'preparacao_grupo','cli-fixture-'+i,null,{id:'cli-fixture-'+i});});
   db.close();db=null;exportarPostgres(sqlite,dump,secret);
-  pg('-d',dbname,'-f',dump);sourceRole.grants(dbname);
+  local(()=>{pg('-f',dump);sourceRole.grants();});
+  db=openPostgres(sourceDsn);db.close();db=null;
   pg('-v','sync_role='+centralRole.user,'-f',join(root,'sql/sync-central-permissoes.sql'));
   pg('-c',"INSERT INTO w9_sync.autoridade(org,evento,epoca,papel,regulamento,versao_regulamento) VALUES('org-demo','demo',1,'"+centralRole.user+"','reg-demo','2026-demo')");
   server=createServer(socket=>{
@@ -50,13 +52,13 @@ export async function validarCliSyncTls(roles){
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const dsn=centralRole.dsn();dsn.hostname='w9-ci-central.test';dsn.port=String(server.address().port);dsn.search='?sslmode=verify-full';
-  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)&&!['DATABASE_URL','W9_DB','W9_MODO'].includes(k))),NODE_EXTRA_CA_CERTS:process.env.W9_TEST_TLS_CA,W9_SYNC_DEMO:'1',W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:sourceRole.dsn(dbname).href,W9_SIGNING_KEY:secret,W9_SYNC_ORG:org,W9_SYNC_EVENTO:evento,W9_SYNC_EPOCA:'1',W9_SYNC_CURSOR:cursor,W9_SYNC_CENTRAL_URL:dsn.href};
+  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^PG[A-Z_]+$/.test(k)&&!['DATABASE_URL','W9_DB','W9_MODO'].includes(k))),NODE_EXTRA_CA_CERTS:process.env.W9_TEST_TLS_CA,W9_SYNC_DEMO:'1',W9_DB_BACKEND:'postgresql',W9_PG_DEMO:'1',W9_DATABASE_URL:sourceDsn,W9_SIGNING_KEY:secret,W9_SYNC_ORG:org,W9_SYNC_EVENTO:evento,W9_SYNC_EPOCA:'1',W9_SYNC_CURSOR:cursor,W9_SYNC_CENTRAL_URL:dsn.href};
   const args=acao=>[join(root,'scripts/sincronizar-local.mjs'),acao];
   const cli=async(acao,expected=0)=>{
-   let code=0,stdout='';
+   let code=0,stdout='',diagnostico='';
    try{({stdout}=await exec(process.execPath,args(acao),{env,timeout:45000,encoding:'utf8'}));}
-   catch(e){code=e.code;stdout=e.stdout??'';}
-   assert.equal(code,expected,'Código do CLI '+acao);
+   catch(e){code=e.code;stdout=e.stdout??'';diagnostico=String(e.stderr??'').match(/Código: (W9_[A-Z0-9_]+)/)?.[1]??'sem código W9';}
+   assert.equal(code,expected,'Código do CLI '+acao+' — '+diagnostico);
    return stdout.trim().split('\n').filter(Boolean).map(JSON.parse);
   };
   assert.equal((await cli('iniciar'))[0].estado,'cursor_inicializado');
@@ -79,7 +81,7 @@ export async function validarCliSyncTls(roles){
   const rec=(await cli('reconciliar'))[0];assert.equal(rec.total,105);assert.equal(rec.pendenciasLocais,false);
   assert.equal((await cli('drenar'))[0].confirmados,0);
   console.log('CLI TLS: queda real de transporte, retry, 105 eventos em lotes, reconciliação e parada por SIGTERM; ms='+ (Date.now()-inicio));
-  db=openPostgres(sourceRole.dsn(dbname).href);
+  db=openPostgres(sourceDsn);
   transaction(db,()=>audit(db,{id:'coord',evento_id:evento},'preparacao_grupo','cli-fixture-105',null,{id:'cli-fixture-105'}));
   db.close();db=null;
   pg('-c','CREATE POLICY cli_drift ON w9_sync.evento USING(true)');
@@ -90,7 +92,7 @@ export async function validarCliSyncTls(roles){
   console.log('CLI TLS: drift bloqueia checkpoint; reinício não libera fila; central preservada');
  }finally{
   child?.kill('SIGKILL');db?.close();fechar();if(server?.listening)await new Promise(r=>server.close(r));
-  if(created)pg('-c','DROP DATABASE '+dbname);
+  // O serviço de origem é descartado pelo runner; não executar DROP DATABASE.
   rmSync(dir,{recursive:true,force:true});
  }
 }
