@@ -60,10 +60,14 @@ Acrescentar ao job `postgres-runtime` do workflow da fase 1 (protegido, não alt
 
 ```yaml
       - run: createdb w9_test_fase2
-      - run: cd sistema/fase2 && npm run test:postgres
+      - run: npm run test:postgres
+        working-directory: sistema/fase2
         env:
           PGDATABASE: w9_test_fase2
 ```
+
+O workflow protegido define `defaults.run.working-directory: sistema/fase1`; por isso o passo da fase 2 usa `working-directory: sistema/fase2`
+em vez de `cd`.
 
 Executar `npm run test:postgres` num banco só usa os três arquivos em sequência no mesmo banco, o que funciona porque cada um limpa o seu schema.
 Regerar o manifesto depois de qualquer mudança em `sql/fase2-postgres.sql`: `PGDATABASE=<banco vazio> W9_PG_TEST_DISPOSABLE=1 node scripts/gerar-manifesto-fase2.mjs --gravar`.
