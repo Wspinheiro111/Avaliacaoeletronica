@@ -1,4 +1,5 @@
 // Reconciliação do prefixo confirmado da MESMA autoridade, sem transferência de época.
+import {verificarPapelCentral} from './sync-privilegios.js';
 import {identidade,lerProximoEvento,cursorInicial,cursorDoEnvelope,validarEnvelope} from './sync-outbox.js';
 const fail=m=>{throw Object.assign(Error(m),{code:'W9_SYNC_RECONCILIACAO'});};
 const safe=x=>{const n=Number(x);if(!Number.isSafeInteger(n)||n<0)fail('Cursor central inválido');return n;};
@@ -9,6 +10,7 @@ export async function reconciliarPrefixo(client,source,scope,secret){
  let cursor=cursorInicial(),total=0;
  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
  try{
+  await verificarPapelCentral(client);
   const {rows:[a]}=await client.query('SELECT epoca,seq,audit_id,hash,ativa,bloqueada,regulamento,versao_regulamento FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user',[i.org,i.evento]);
   const local=source.prepare('SELECT e.regulamento_id,r.versao FROM evento e JOIN regulamento r ON r.id=e.regulamento_id AND r.org_id=e.org_id WHERE e.id=? AND e.org_id=?').get(i.evento,i.org);
   if(!local||!a||safe(a.epoca)!==i.epoca||a.regulamento!==local.regulamento_id||a.versao_regulamento!==local.versao)fail('Autoridade ou regulamento divergente');
