@@ -1,6 +1,7 @@
 // Ingestão exclusiva servidor-servidor. A conexão pg deve pertencer a um LOGIN
 // dedicado à organização/evento (RLS), não ao proprietário do schema.
 import {validarEnvelope} from './sync-outbox.js';
+import {verificarPapelCentral} from './sync-privilegios.js';
 const confirm=(e,hash,repeticao=false)=>({status:'confirmado',seq:e.seq,auditId:e.auditId,hash,repeticao});
 const n=x=>{const v=Number(x);if(!Number.isSafeInteger(v)||v<0)throw Error('Cursor central fora da faixa');return v;};
 async function verificarDurabilidade(client){
@@ -13,6 +14,7 @@ export async function ingerir(client,envelope){
  try{
   await client.query("SET LOCAL synchronous_commit='on'");
   await verificarDurabilidade(client);
+  await verificarPapelCentral(client);
   const {rows:[a]}=await client.query('SELECT epoca,regulamento,versao_regulamento,ativa,bloqueada,seq,audit_id,hash FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user FOR UPDATE',key);
   // Nenhuma informação sobre outro tenant; autoridade nunca é transferida automaticamente.
   if(!a||!a.ativa||n(a.epoca)!==e.epoca||a.regulamento!==e.regulamento||a.versao_regulamento!==e.versaoRegulamento){await client.query('ROLLBACK');return {status:'negado',codigo:'AUTORIDADE'};}
