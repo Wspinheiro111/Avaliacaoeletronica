@@ -8,6 +8,7 @@ import {verificarPapelCentral} from '../src/sync-privilegios.js';
 import {ZERO,validarEnvelope} from '../src/sync-outbox.js';
 import {sha256} from '../src/seguranca-registros.js';
 import driver from 'pg';
+import {validarAssinaturaCentralPg} from './validar-assinatura-central-pg.mjs';
 
 bancoDescartavel();
 assert.equal(pg('-c',"SELECT current_setting('server_version_num')::int/10000"),'17');
@@ -15,6 +16,7 @@ assert.equal(pg('-c',"SELECT count(*) FROM pg_namespace WHERE nspname='w9_sync'"
 assert.equal(pg('-c','SHOW ssl'),'on');
 const ca=readFileSync(process.env.W9_TEST_TLS_CA,'utf8');
 let a,b,one,two,schemaCriado=false;
+const papeisAssinatura=[];
 const conectar=async(role,options={})=>{
  const c=new driver.Client({connectionString:role.dsn().href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,statement_timeout:5000,...options});
  try{await c.connect();return c;}catch(e){await c.end().catch(()=>{});throw e;}
@@ -79,9 +81,10 @@ try{
   assert.equal(pg('-c',"SELECT has_schema_privilege('"+role+"','w9_sync','USAGE')"),'f');
   assert.equal(pg('-c',"SELECT has_table_privilege('"+role+"','w9_sync.evento','SELECT')"),'f');
  }
+ await validarAssinaturaCentralPg(conectar,papeisAssinatura);
  console.log('PostgreSQL 17/TLS: CA confiável e identidade verificada, certificado não confiável e hostname incorreto recusados; RLS, recusa de papel excessivamente privilegiado, idempotência e quarentena aprovados');
 }finally{
  await Promise.allSettled([one?.end(),two?.end()]);
  if(schemaCriado)pg('-c','DROP SCHEMA w9_sync CASCADE');
- a?.close();b?.close();
+ a?.close();b?.close();for(const role of papeisAssinatura)role.close();
 }

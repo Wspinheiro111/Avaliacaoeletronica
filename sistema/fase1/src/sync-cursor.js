@@ -39,7 +39,7 @@ function abrirCursorInterno(path,scope,{criar=false,inicial=cursorInicial()}={})
      const tentativas=Math.min(r.tentativas+1,30),atraso=Math.min(60000,1000*2**Math.min(tentativas-1,6));
      db.prepare('UPDATE checkpoint SET tentativas=?,proxima=? WHERE id=1').run(tentativas,agora+atraso);return true;});
    },
-   bloquear(envelope,codigo){return tx(()=>{const r=read();if(!same(r.pendente,envelope))return false;db.prepare('UPDATE checkpoint SET bloqueio=? WHERE id=1').run(['CONFLITO','LACUNA','VERSAO','AUTORIDADE','ACK_INVALIDO','ORIGEM'].includes(codigo)?codigo:'CONFLITO');return true;});},
+   bloquear(envelope,codigo){return tx(()=>{const r=read();if(!same(r.pendente,envelope))return false;db.prepare('UPDATE checkpoint SET bloqueio=? WHERE id=1').run(['CONFLITO','LACUNA','VERSAO','AUTORIDADE','ACK_INVALIDO','ORIGEM','PRIVILEGIOS'].includes(codigo)?codigo:'CONFLITO');return true;});},
    close:()=>db.close()
   };
  }catch(e){db.close();throw e;}
@@ -55,7 +55,10 @@ export async function reconstruirCursor(path,scope,source,secret,client){
 }
 export async function sincronizarUm({source,cursor,secret,ingestao,agora=Date.now()}){
  const e=cursor.reservar(source,secret,agora);if(!e)return {estado:'sem_envio'};
- let ack;try{ack=await ingestao(e);}catch{cursor.falha(e,agora);return {estado:'retry'};}
+ let ack;try{ack=await ingestao(e);}catch(err){
+  if(err?.code==='W9_SYNC_PRIVILEGIOS'){cursor.bloquear(e,'PRIVILEGIOS');return {estado:'quarentena'};}
+  cursor.falha(e,agora);return {estado:'retry'};
+ }
  if(ack?.status==='conflito'||ack?.status==='negado'){cursor.bloquear(e,ack.codigo??'AUTORIDADE');return {estado:'quarentena'};}
  try{cursor.confirmar(e,ack);}catch{cursor.bloquear(e,'ACK_INVALIDO');return {estado:'quarentena'};}
  return {estado:'confirmado',seq:ack.seq};
