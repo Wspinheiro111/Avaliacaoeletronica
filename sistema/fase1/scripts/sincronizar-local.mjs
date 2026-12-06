@@ -5,6 +5,7 @@ import {abrirCursor,reconstruirCursor,sincronizarUm} from '../src/sync-cursor.js
 import {identidade} from '../src/sync-outbox.js';
 import {reconciliarPrefixo} from '../src/sync-reconciliacao.js';
 import {ingerir} from '../src/sync-central.js';
+import {verificarPapelCentral} from '../src/sync-privilegios.js';
 const env=process.env;
 let source,cursor;
 const fail=m=>{throw Error(m);};
@@ -29,7 +30,7 @@ try{
  delete env.W9_SYNC_CENTRAL_URL;
  source=openConfiguredDb();
  const {default:pg}=await import('pg');
- const connect=async()=>{const c=new pg.Client({connectionString:central,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:5000,statement_timeout:10000,lock_timeout:3000,application_name:'w9-sync-demonstracao'});await c.connect();return c;};
+ const connect=async()=>{const c=new pg.Client({connectionString:central,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:5000,statement_timeout:10000,lock_timeout:3000,application_name:'w9-sync-demonstracao'});try{await c.connect();await verificarPapelCentral(c);return c;}catch(e){await c.end().catch(()=>{});throw e;}};
  if(acao==='iniciar'){
   // Impede criar checkpoint novo sobre origem/autoridade já em uso ou incompatível.
   const c=await connect();
