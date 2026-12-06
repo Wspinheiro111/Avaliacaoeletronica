@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDb,seedDemo} from '../src/fase1-db.js';
+import {createApp,avaliarCorrecao} from '../src/server.js';
+const fixture=Object.fromEntries(Array.from({length:28},(_,i)=>['Dança '+i,{correcao:[{item:'Figura',pesos:[.05,.1]},{item:'Outros',pesos:[]}]}]));
+const payload=(valor=.1,desc='Passo incorreto')=>({itens:[{estado:'desconto',ocorrencias:[{valor,quem:'peao'}],descritivo:desc},{estado:'zero',ocorrencias:[],descritivo:''}],parecer:'Parecer da dança'});
+test('fluxo HTTP de login, notas cegas, validação, revisão otimista e envio bloqueado',async t=>{
+ const db=openDb(':memory:');seedDemo(db,fixture,['112233','223344','334455']);
+ const server=createApp({db,secret:'test-only-secret-0123456789abcdef'});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));db.close();});
+ const base='http://127.0.0.1:'+server.address().port+'/api/';
+ async function req(path,method='GET',body,token){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,data:await r.json()};}
+ const login=async(login,pin)=>(await req('login','POST',{evento:'demo',login,pin})).data.token;
+ const a=await login('a1','112233'),b=await login('a2','223344'),c=await login('coord','334455');assert.ok(a&&b&&c);
+ assert.equal((await req('planilhas')).status,401);assert.equal((await req('login','POST',{evento:'demo',login:'a1',pin:'000000'})).status,401);
+ assert.equal((await req('dancas','GET',undefined,a)).data.length,28);
+ const aa=(await req('planilhas','GET',undefined,a)).data,bb=(await req('planilhas','GET',undefined,b)).data;assert.equal(aa.length,3);assert.equal(bb.length,3);assert.equal((await req('planilhas','GET',undefined,c)).data.length,6);
+ const p='planilhas/'+aa[0].id;assert.equal((await req(p,'GET',undefined,b)).status,404);assert.equal((await req(p,'PUT',{versao:0,dados:payload()},c)).status,403);
+ assert.equal((await req(p+'/calcular','POST',{dados:payload()},a)).data.nota,2.9);
+ assert.equal((await req(p,'PUT',{versao:0,dados:payload(.9)},a)).status,400);
+ const d=await req(p,'PUT',{versao:0,dados:payload(.1,''),nota:99},a);assert.equal(d.status,200);assert.equal(d.data.nota,2.9);assert.equal(d.data.versao,1);
+ assert.equal((await req(p+'/enviar','POST',{versao:1,dados:payload(.1,'')},a)).status,400);
+ assert.equal((await req(p,'PUT',{versao:0,dados:payload()},a)).status,409);
+ const r=await req(p+'/enviar','POST',{versao:1,dados:payload()},a);assert.equal(r.status,200);assert.equal(r.data.status,'enviada');assert.equal(r.data.assinatura.length,64);assert.ok(r.data.assinado_em);
+ assert.equal((await req(p,'PUT',{versao:2,dados:payload()},a)).status,409);assert.equal((await req(p+'/enviar','POST',{versao:2,dados:payload()},a)).status,409);
+ assert.equal((await req(p,'GET',undefined,b)).status,404);assert.equal((await req(p,'GET',undefined,c)).data.planilha.nota,2.9);
+ assert.throws(()=>db.prepare('UPDATE planilha SET nota=0 WHERE escala_id=?').run(aa[0].id),/planilha enviada/);
+ assert.throws(()=>db.prepare('UPDATE regulamento SET versao=?').run('novo'),/nova versão/);
+ assert.equal(db.prepare("SELECT count(*) n FROM auditoria WHERE acao='enviar'").get().n,1);
+ assert.equal((await req('logout','POST',undefined,a)).status,200);assert.equal((await req(p,'GET',undefined,a)).status,401);
+});
+test('catálogo inválido não deixa cadastro parcial',()=>{const db=openDb(':memory:');const bad=structuredClone(fixture);bad['Dança 0'].correcao[0].pesos=[999];assert.throws(()=>seedDemo(db,bad,['112233','223344','334455']),/Catálogo inválido/);assert.equal(db.prepare('SELECT count(*) n FROM org').get().n,0);db.close();});
+test('vínculo composto impede escala com dança de outra organização',()=>{const db=openDb(':memory:');seedDemo(db,fixture,['112233','223344','334455']);db.exec("INSERT INTO org VALUES('org-b','Outro','SC');INSERT INTO regulamento VALUES('reg-b','org-b','2026','{}');INSERT INTO danca VALUES('d-b','reg-b','Dança','{}');");assert.throws(()=>db.prepare('INSERT INTO escala VALUES(?,?,?,?,?,?,?)').run('x','demo','reg-demo','grupo-demo','d-b','a1','correcao'),/FOREIGN KEY/);db.close();});
+test('parecer, pendência e peso sem configuração bloqueiam envio',()=>{const ficha=fixture['Dança 0'];const regra={motor:'enart-legado',correcao:{maximo:3,parecerObrigatorio:true,descritivoObrigatorio:true}};const d=payload();d.parecer='';assert.throws(()=>avaliarCorrecao(ficha,d,regra,true),/Parecer/);d.parecer='ok';d.itens[1].estado='pendente';assert.throws(()=>avaliarCorrecao(ficha,d,regra,true),/avaliados/);d.itens[1]={estado:'desconto',ocorrencias:[{valor:.1,quem:'grupo'}],descritivo:'x'};assert.throws(()=>avaliarCorrecao(ficha,d,regra,true),/configuração/);});

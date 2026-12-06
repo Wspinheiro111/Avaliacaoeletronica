@@ -1,0 +1,170 @@
+// Tela 09 — coordenação geral em tempo real.
+// Recebe o painel por streaming HTTP do servidor local; se cair, reconecta e, no intervalo, consulta.
+import { $, h, limpar, n3, mmss, hora, tag, api, exigirLogin, sair, sessao, perderSessao, repetir, controle, liberarControle } from './comum.js';
+import { criarMovimentos } from './movimento.js';
+import { painelValido, estadoLigacao, motivoDeDerrubar, comPrazo, SEM_SINAL_MS, SILENCIO_MS, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS, PRAZO_RESERVA_MS } from './ligacao.js';
+
+const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
+const CURTO = { correcao: 'Correção', interpretacao: 'Interpretação', harmonia: 'Harmonia', musica: 'Música', indumentaria: 'Indument.', entrada: 'Entrada', saida: 'Saída' };
+// Ajustes opcionais para teste (o navegador de teste encurta os tempos); em produção valem os padrões.
+const AJ = globalThis.W9_FASE2_AJUSTES ?? {};
+const SEM_SINAL = AJ.semSinalMs ?? SEM_SINAL_MS, SILENCIO = AJ.silencioMs ?? SILENCIO_MS;
+const LIMITES = { silencio: SILENCIO, cabecalhos: AJ.cabecalhosMs ?? PRAZO_CABECALHOS_MS, painel: AJ.primeiroPainelMs ?? PRAZO_PAINEL_MS, reserva: AJ.reservaMs ?? PRAZO_RESERVA_MS };
+const movimentos = criarMovimentos();
+let painel = null, recebidoEm = 0, ultimoSinal = 0, aberta = false, tentando = false, painelNaConexao = false, conexaoAtual = null, selecionada = null, ativo = true, inicioConexao = 0, cabecalhosEm = 0, cancelarEspera = null, reservaAtual = null;
+$('#sair').addEventListener('click', sair);
+document.addEventListener('w9-sessao-perdida', () => { ativo = false; painel = null; movimentos.limpar(); conexaoAtual?.abort(); reservaAtual?.abort(); cancelarEspera?.(); });
+
+exigirLogin(['coordenador'], s => {
+  $('#usuario').textContent = s.nome;
+  conectar();
+  repetir(tique, 1000);
+});
+
+function status(t) { $('#conexao').textContent = '● ' + t; }
+function semSinalMs() { return Date.now() - ultimoSinal; }
+function atualizarIndicador() { status(estadoLigacao({ aberta, painelNaConexao, semSinalMs: semSinalMs(), tentando }, SEM_SINAL)); }
+
+// Uma conexão por laço. Cada conexão tem o próprio controle, liberado em finally (sem acúmulo, P3-F2-18),
+// e um vigia: silêncio acima de SILENCIO derruba a conexão pendurada e o laço reconecta.
+async function conectar() {
+  for (let espera = 1000; ativo; espera = Math.min(espera * 2, 15000)) {
+    const c = controle();
+    conexaoAtual = c;
+    aberta = false; painelNaConexao = false; tentando = true; inicioConexao = Date.now(); atualizarIndicador();
+    try {
+      const s = sessao(); if (!s) return perderSessao('Login necessário');
+      const r = await fetch('/api/fase2/coordenacao/ao-vivo', { headers: { Authorization: 'Bearer ' + s.token }, signal: c.signal });
+      if (r.status === 401 || r.status === 403) return perderSessao('Sessão inválida ou revogada');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      aberta = true; tentando = false; ultimoSinal = cabecalhosEm = Date.now(); atualizarIndicador(); // cabeçalhos recebidos: ainda não é "ao vivo"
+      espera = 1000;
+      const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await leitor.read();
+        if (done) break;
+        ultimoSinal = Date.now(); // painel ou batida ": ativo" do servidor
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) { tratarEvento(buf.slice(0, i)); buf = buf.slice(i + 2); }
+        atualizarIndicador();
+      }
+    } catch (e) { /* reconecta abaixo */ }
+    finally { liberarControle(c); if (conexaoAtual === c) conexaoAtual = null; }
+    aberta = false; tentando = false;
+    if (!ativo) return;
+    atualizarIndicador();
+    // Consulta de reserva com prazo cancelável (P2-F2-19): se não responder, é abortada e a reconexão segue.
+    if (!(await consultaDeReserva())) return;
+    // Sessão conferida antes de esperar: sem sessão não há espera nem nova conexão.
+    if (!ativo) return;
+    if (!sessao()) return perderSessao('Login necessário');
+    await new Promise(r => { const t = setTimeout(() => { cancelarEspera = null; r(); }, espera); cancelarEspera = () => { clearTimeout(t); cancelarEspera = null; r(); }; });
+  }
+}
+
+// Devolve false quando a tela deve parar (sessão perdida); true para seguir reconectando, tenha a consulta
+// respondido, falhado ou estourado o prazo. Controle e temporizador são sempre liberados.
+async function consultaDeReserva() {
+  const c = controle(); reservaAtual = c;
+  try {
+    const r = await comPrazo(sinal => api('fase2/coordenacao', 'GET', undefined, { sinal }), LIMITES.reserva, c);
+    if (r.ok) receber(r.valor, false);
+    else if (r.erro?.status === 401 || r.erro?.status === 403 || r.erro?.descartada) return false;
+  } finally { liberarControle(c); if (reservaAtual === c) reservaAtual = null; }
+  return ativo;
+}
+
+function tratarEvento(bloco) {
+  const ev = bloco.match(/^event: (.+)$/m)?.[1], dados = bloco.match(/^data: (.+)$/m)?.[1];
+  if (!ev || !dados) return;
+  let x; try { x = JSON.parse(dados); } catch { return; }
+  if (ev === 'painel') { if (painelValido(x)) receber(x, true); else status('painel inválido recebido'); }
+  if (ev === 'erro') { if (x.status === 401 || x.status === 403) return perderSessao('Sessão inválida ou revogada'); status(x.erro); }
+}
+
+// Movimento de classificação: só entre dois rankings distintos e por tempo limitado (P3-F2-16, ver movimento.js).
+// "doFluxo": o painel chegou pela conexão ao vivo (só então a tela pode dizer "ao vivo").
+function receber(p, doFluxo) {
+  if (!ativo || !painelValido(p)) return;
+  // Só depois de validado o painel toca em indicadores, tela e histórico de movimentos; se não puder ser
+  // desenhado, tudo volta ao estado anterior, inclusive os movimentos (P3-F2-21).
+  const agora = Date.now(), anterior = painel, recebidoAntes = recebidoEm, movAntes = movimentos.copiar();
+  const pnAntes = painelNaConexao, sinalAntes = ultimoSinal;
+  movimentos.atualizar(p.classificacao.flatMap(c => c.ranking.map(r => ({ chave: c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, posicao: r.posicao }))), agora);
+  painel = p; recebidoEm = agora;
+  if (doFluxo) { ultimoSinal = agora; painelNaConexao = true; }
+  try { desenhar(); } catch (e) { painel = anterior; recebidoEm = recebidoAntes; painelNaConexao = pnAntes; ultimoSinal = sinalAntes; movimentos.restaurar(movAntes); status('painel recebido não pôde ser exibido'); return; }
+  if (doFluxo) atualizarIndicador();
+}
+
+// Cronômetro local entre atualizações. O servidor é a referência: sem sinal recente o tempo aparece
+// como estimado; com silêncio excessivo a conexão é derrubada e refeita (P3-F2-12).
+function vigia() {
+  if (!ativo || !conexaoAtual) return false;
+  const agora = Date.now();
+  const motivo = motivoDeDerrubar({ aberta, tentando, painelNaConexao, desdeInicioMs: agora - inicioConexao, desdeCabecalhosMs: agora - cabecalhosEm, semSinalMs: semSinalMs() }, LIMITES);
+  if (!motivo) return false;
+  status('reconectando (' + motivo + ')'); conexaoAtual.abort();
+  return true;
+}
+function tique() {
+  if (!ativo) return;
+  if (vigia() || !painel) return; // o vigia roda mesmo antes do primeiro painel (P2-F2-19)
+  atualizarIndicador();
+  if (movimentos.expirar(Date.now())) return desenhar();
+  const el = $('#relogio'), aviso = $('#relogio-aviso');
+  if (!el || !painel.tablado) return;
+  const desatualizado = !aberta || !painelNaConexao || semSinalMs() > SEM_SINAL;
+  const s = painel.tablado.segundos + Math.floor((Date.now() - recebidoEm) / 1000);
+  el.textContent = mmss(s);
+  el.classList.toggle('excedido', painel.tablado.limiteSegundos != null && s > painel.tablado.limiteSegundos);
+  el.classList.toggle('desatualizado', desatualizado);
+  if (aviso) aviso.textContent = desatualizado ? `estimado · sem confirmação do servidor há ${Math.round(semSinalMs() / 1000)} s` : '';
+}
+
+function desenhar() {
+  const p = painel, main = $('#conteudo');
+  if (!p || !ativo) return;
+  const n = p.numeros;
+  $('#subtitulo').textContent = p.configuracao ? `Configuração v${p.configuracao.versao} · ${p.configuracao.tipo} · ${p.configuracao.tempoMinutos} min por grupo` : 'Evento sem configuração (tela 16)';
+  const numeros = h('div', { class: 'numeros' },
+    numero(`${n.dancaram} / ${n.apresentacoes}`, 'grupos já dançaram' + (n.gruposPrevistos != null ? ` (${n.gruposPrevistos} previstos)` : '')),
+    numero(n.revisaoConcluida, 'com revisão concluída'),
+    numero(n.prontasParaHomologar, 'prontos para homologar'),
+    numero(n.pendenciasRevisao, 'pendências de revisão'),
+    numero(`${n.avaliadoresComSessao} / ${n.avaliadores}`, 'avaliadores com sessão ativa'));
+  const mapa = h('div', { class: 'card' }, h('h2', {}, 'Andamento por quesito'), h('div', { class: 'muted' }, 'Toque em uma célula para abrir a revisão daquele quesito (somente leitura).'),
+    h('table', {}, h('tr', {}, h('th', {}, 'Grupo'), h('th', {}, 'Etapa'), Q.map(q => h('th', {}, CURTO[q])), h('th', {}, 'Tablado')),
+      p.mapa.map(x => h('tr', { class: x.apresentacao_id === selecionada ? 'sel' : '' },
+        h('td', { class: 'celula', title: x.bloqueios.length ? 'Bloqueios: ' + x.bloqueios.join('; ') : 'Pronta para homologar', onclick: () => { selecionada = x.apresentacao_id; desenhar(); } }, x.grupo, x.divergencias.length ? h('div', {}, tag('urgente'), ' escala ≠ configuração') : null),
+        h('td', {}, `${x.etapa} · ${x.categoria}`),
+        Q.map(q => { const c = x.quesitos[q]; return h('td', { class: 'celula', title: `${c.recebidas}/${c.esperadas} fichas`, onclick: () => { if (c.estado !== 'sem_escala') open(`/fase2/revisor?ap=${encodeURIComponent(x.apresentacao_id)}&quesito=${q}`, '_blank', 'noopener'); } }, c.estado === 'liberado' || c.estado === 'dispensado' ? '✓' : tag(c.estado)); }),
+        h('td', {}, x.tablado.estado === 'encerrado' ? `${mmss(x.tablado.segundos)}${x.tablado.tpo ? ' · TPO −' + n3(x.tablado.tpo) : ''}` : tag(x.tablado.estado))))));
+  const classificacao = p.classificacao.map(c => h('div', { class: 'card' }, h('h2', {}, `Classificação ao vivo · ${c.etapa} · ${c.categoria}`), h('div', { class: 'aviso' }, tag('demonstrativo'), ' ' + c.aviso),
+    h('table', {}, h('tr', {}, h('th', {}, 'Clas.'), h('th', {}, 'Entidade'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Situação'), h('th', {}, 'Mov.')),
+      c.ranking.map(r => { const mv = movimentos.seta(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, Date.now()); return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), r.tpoApurado ? '' : h('span', { class: 'muted' }, ' TPO pendente'), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
+    c.aguardando.length ? h('div', { class: 'muted' }, 'Aguardando: ' + c.aguardando.map(a => `${a.grupo} (${a.motivo})`).join('; ')) : null));
+  const t = p.tablado;
+  const sel = p.mapa.find(x => x.apresentacao_id === selecionada);
+  const tablado = h('div', { class: 'card' }, h('h2', {}, 'Agora no tablado'),
+    t ? [h('div', {}, h('b', {}, t.grupo)), h('div', { class: 'linha' }, h('span', { id: 'relogio', class: 'relogio' }, mmss(t.segundos)), h('span', { class: 'muted' }, t.limiteSegundos ? 'de ' + mmss(t.limiteSegundos) : 'tempo não configurado')),
+      h('div', { id: 'relogio-aviso', class: 'erro-texto' }),
+      h('div', { class: 'linha' }, h('button', { type: 'button', onclick: () => tablar(t.apresentacao_id, 'encerrar') }, 'Encerrar apresentação'), h('button', { type: 'button', class: 'sec', onclick: () => { const j = prompt('Justificativa do cancelamento do cronômetro'); if (j) tablar(t.apresentacao_id, 'cancelar', j); } }, 'Cancelar cronômetro'))]
+      : h('div', { class: 'muted' }, 'Nenhum grupo no tablado.'),
+    h('div', { class: 'muted' }, 'Próximo: ' + p.proximo.motivo),
+    !t && sel && sel.tablado.estado !== 'encerrado' ? h('button', { type: 'button', onclick: () => tablar(sel.apresentacao_id, 'iniciar') }, `Iniciar ${sel.grupo}`) : (!t ? h('div', { class: 'muted' }, 'Selecione um grupo no mapa para iniciar o cronômetro.') : null));
+  const alertas = h('div', { class: 'card' }, h('h2', {}, 'Alertas'), p.alertas.length ? p.alertas.slice(0, 30).map(a => h('div', { class: 'pend ' + (a.gravidade === 'urgente' ? 'urgente' : '') }, h('div', { class: 'linha' }, h('span', {}, a.texto), h('div', { class: 'grow' }), a.minutos != null ? h('span', { class: 'muted' }, a.minutos + ' min') : null, tag(a.gravidade)))) : h('div', { class: 'muted' }, 'Sem alertas.'));
+  const revisores = h('div', { class: 'card' }, h('h2', {}, 'Revisores'), h('table', {}, p.revisores.map(r => h('tr', {}, h('td', {}, r.nome), h('td', {}, r.revisorLigado ? (r.revisores.join(', ') || h('span', { class: 'muted' }, 'sem conta')) : h('span', { class: 'muted' }, 'desligado')), h('td', {}, r.abertas ? tag('aberto') : tag('ok'), r.abertas ? ` ${r.abertas}` : '', r.aguardandoLiberacao ? ` · ${r.aguardandoLiberacao} p/ liberar` : '')))));
+  const homologar = h('div', { class: 'card linha' }, h('div', {}, h('b', {}, 'Homologar resultado final'), h('div', { class: 'muted' }, `${p.homologacao.revisadas} de ${p.homologacao.total} com revisão concluída · ${p.homologacao.prontas} prontas para homologar. ${p.homologacao.motivo}`)), h('div', { class: 'grow' }), h('button', { type: 'button', disabled: true }, 'Homologar →'));
+  const impedimento = p.impedimento ? h('div', { class: 'erro', id: 'impedimento' }, p.impedimento.texto) : null;
+  limpar(main, impedimento, numeros, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px' }, mapa, ...classificacao), h('div', { style: 'display:grid;gap:16px;align-content:start' }, tablado, alertas, revisores)), homologar);
+  tique();
+}
+const numero = (v, r) => h('div', { class: 'numero' }, h('b', {}, String(v)), h('span', { class: 'muted' }, r));
+
+async function tablar(ap, acao, justificativa) {
+  try { await api('fase2/tablado/' + encodeURIComponent(ap), 'POST', { acao, ...(justificativa ? { justificativa } : {}) }); receber(await api('fase2/coordenacao')); }
+  catch (e) { if (e.status !== 401 && e.status !== 403) alert(e.message); }
+}

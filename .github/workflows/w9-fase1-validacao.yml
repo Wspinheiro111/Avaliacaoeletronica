@@ -1,0 +1,94 @@
+name: W9 validação de infraestrutura
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: ["w9/fase1-integracao", "w9/fase1-infra", "w9/fase1-regulamentos", "w9/fase1-qualidade"]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: sistema/fase1
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: cmp src/calculo.js sistema/fase1/src/calculo.js && npm test
+        working-directory: .
+      - run: sha256sum -c MOTOR.sha256 && npm test
+      - run: python3 scripts/test-sanear-catalogo.py
+  postgres-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: w9_test_ci
+          POSTGRES_USER: w9_ci
+          POSTGRES_PASSWORD: disposable_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U w9_ci -d w9_test_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      W9_PG_TEST_DISPOSABLE: '1'
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGDATABASE: w9_test_ci
+      PGUSER: w9_ci
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.62.0 && /usr/bin/google-chrome --version
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/validar-postgres.mjs
+        env:
+          W9_PG_CARGA: '1'
+          W9_PG_CI_CLUSTER_DISPOSABLE: '1'
+          W9_PG_BROWSER: '1'
+          W9_CHROMIUM: /usr/bin/google-chrome
+      - run: createdb w9_test_competicao
+      - run: node --test --test-name-pattern '^Competição' test/competicao-integrada.test.js
+        env:
+          W9_PG_COMPETICAO: '1'
+          PGDATABASE: w9_test_competicao
+  navegador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      W9_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.62.0 && "$W9_CHROMIUM" --version
+      - run: node scripts/catalogo-sintetico.mjs "$RUNNER_TEMP/catalogo.json"
+      - run: python scripts/e2e-local.py "$RUNNER_TEMP/catalogo.json"
+      - run: python scripts/e2e-pacote.py "$RUNNER_TEMP/catalogo.json"
+      - run: |
+          for rodada in 1 2 3; do
+            echo "Regressão de rascunhos — execução $rodada"
+            python scripts/e2e-rascunhos.py "$RUNNER_TEMP/catalogo.json" || exit 1
+          done
+      - run: python scripts/e2e-envio-reservado.py "$RUNNER_TEMP/catalogo.json"
