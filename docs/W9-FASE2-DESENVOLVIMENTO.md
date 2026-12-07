@@ -177,7 +177,7 @@ navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, 
 | D2 | Provisionamento de contas de revisor em `provisionarEvento` | **Resolvida na integração** (`perfil: 'revisor'` com `quesito`; teste em `fase1/test/provisionar.test.js`) |
 | D3 | Reabrir/reassinar ficha devolvida (protocolo de assinatura) | **Aberta**: depende de decisão do Will sobre o protocolo de assinatura. Devolução bloqueia a liberação; o revisor pode retirá-la (`autoria: revisor`). Confirmação do avaliador segue recusada com 409 `W9_FASE2_CONFIRMACAO_AVALIADOR_PENDENTE_D3` |
 | D4 | `fecharManifesto` respeitar a configuração do evento | **Resolvida na integração** (gancho `registrarGuardaManifesto` na fase 1 + `guarda-manifesto.js`): sem configuração ou com contagem de avaliadores diferente, o manifesto não fecha (409) |
-| D5 | Fluxo oficial de homologação e publicação | **Aberta**: depende de regra oficial e de evidência externa. Botão "Homologar" continua desabilitado; classificação é só demonstrativa |
+| D5 | Fluxo oficial de homologação e publicação | **Parcial**: o recálculo dos resultados já publicados (Sistema Avaliar, 39º ENART 2026) está em PR rascunho, com zero divergência (`docs/W9-FASE2-D5-RECALCULO-PUBLICADOS.md`). A homologação oficial continua **aberta**: depende de regra oficial. Botão "Homologar" continua desabilitado; classificação é só demonstrativa |
 | D6 | Outbox de sincronização (PR #4) aceitar ações da fase 2 | **Resolvida no código** (`TIPOS_FASE2` em `sync-outbox.js`, CHECK em `sync-central.sql`); migração do central **preparada e NÃO aplicada** (`sync-central-migracao-f2.sql`) |
 
 Outras pendências registradas:
