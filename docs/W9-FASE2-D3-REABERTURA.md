@@ -73,3 +73,12 @@ Fase 1, motor, fórmulas, regulamentos e assinatura: sem nenhuma alteração nes
 | P3-007-04 smoke do deploy | `verificar-no-ar.mjs` exige HTTP 200 e corpo JSON nas rotas do coordenador e inclui `GET /api/fase2/reaberturas` com o formato esperado | `verificar-no-ar.test.js`: aprova com o servidor real e reprova quando o coordenador recebe 403 na rota da D3 |
 
 O deploy já em execução não foi alterado nem reaplicado.
+
+## 8. Rodada 2 de auditoria (SHA auditado e48c149): residual P2-007-01
+
+| Achado | Correção | Regressão |
+|---|---|---|
+| P2-007-01 residual: o `catch` da primeira leitura de sessão devolvia `false` e a fase 1 assumia uma rota já reaberta | A leitura da sessão passou para dentro do `try` de `assumirRotaFase1`. Depois de reconhecida uma das quatro rotas a requisição nunca mais volta à fase 1: sessão inválida → 401; PostgreSQL indisponível → 503 (mensagem da fase 1); demais erros → 500 "Erro interno" | `reabertura.test.js`: falha injetada só na primeira leitura da sessão nas 4 rotas (status 500, nenhuma classificação gravada, e após a recuperação a resposta usa a versão vigente) e 401 para sessão ausente/inválida. Falham em e48c149 |
+| Espera fixa de 120 ms nos testes de corpo fragmentado | Barreira determinística: o teste só segue quando `bytesRead` do socket do servidor alcança `bytesWritten` do cliente (cabeçalhos + 1ª parte do corpo recebidos) | os dois testes de corpo fragmentado |
+
+Efeito colateral declarado: sem sessão, `POST /api/comprovantes/verificar` agora responde 401 antes de validar o formato do código (a fase 1 validava o código primeiro e respondia 400). Os três achados já encerrados, fase 1, motor, fórmulas, assinatura e schema não foram tocados.
