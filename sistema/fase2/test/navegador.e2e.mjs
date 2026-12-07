@@ -8,8 +8,11 @@ import { mkdirSync, mkdtempSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins } from './apoio.js';
+import { generateKeyPairSync } from 'node:crypto';
+import { hashChave } from '../../fase1/src/assinatura-individual.js';
+import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
+import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
 
 // Playwright vem do ambiente ("playwright" ou "playwright-core"); W9_CHROMIUM aponta outro Chromium (ex.: CI).
@@ -921,8 +924,345 @@ test('Tela de reabertura (D3): a coordenação reabre uma ficha devolvida, com f
   await foto(page, 'reabertura-depois');
   assert.deepEqual(erros, []);
   // O avaliador não tem acesso à tela.
-  const outro = await abrir(env, 'reabertura', 'i1', pins[0], { esperar: false });
+  const outro = await abrir(env, 'reabertura', 'i2', PIN_EXTRA, { esperar: false });
   t.after(() => outro.ctx.close());
   await outro.page.waitForSelector('#login .erro:not(.oculto)');
-  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso|credenciais inválidas/i);
+  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso/i);
+});
+
+// D3 · tela do avaliador para reconfirmar a ficha reaberta (reenvia os mesmos dados; o servidor recalcula a nota).
+async function prepararReaberta(env, a, idx = 0, texto = 'Rever o item 2') {
+  const alvo = a.esperado.find(x => x.quesito === 'interpretacao' && x.usuario_id === 'i2' && x.danca_id === a.dancas[idx].id);
+  const ri = env.tokens['rev-interpretacao'], base = '/api/fase2/revisao/' + a.id;
+  const versao = async () => (await env.req(base + '?quesito=interpretacao', 'GET', null, ri)).dados.versao;
+  assert.equal((await env.req(base + '/acoes', 'POST', { quesito: 'interpretacao', acao: 'devolver', escala_id: alvo.id, texto, versao: await versao() }, ri)).status, 201);
+  return alvo;
+}
+const reabrirPorApi = async (env, a, alvo) => {
+  const r = await env.req('/api/fase2/apresentacoes/' + a.id + '/reabrir', 'POST', { escala_id: alvo.id, fundamento: 'erro_formal_preenchimento', motivo: 'Descritivo do item 2 lançado no quesito errado' }, env.tokens.coord);
+  assert.equal(r.status, 201); return r.dados;
+};
+
+test('Tela de reconfirmação (D3): o avaliador vê o motivo e os dados, só assina depois de conferir, e a nota segue a calculada pelo servidor', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const antes = (await env.req('/api/planilhas/' + alvo.id, 'GET', null, env.tokens.i2)).dados.planilha.nota;
+  const r = await reabrirPorApi(env, a, alvo);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  await page.waitForSelector(`[data-reabertura="${r.id}"]`);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  assert.match(await cartao.innerText(), /Descritivo do item 2 lançado no quesito errado/);
+  assert.match(await cartao.innerText(), /Rever o item 2/);
+  assert.match(await cartao.innerText(), /Critério \/ ocorrência/);
+  assert.equal(await cartao.locator('[data-ficha-completa] tbody tr').count() > 0, true);
+  assert.match(await cartao.locator('h2').innerText(), /versão 1/);
+  assert.equal(await cartao.locator('button').isDisabled(), true, 'sem conferir, o botão fica desabilitado');
+  await foto(page, 'reconfirmar-antes');
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  await page.waitForSelector(`[data-assinada="${r.id}"]`);
+  assert.match(await page.locator(`[data-assinada="${r.id}"]`).innerText(), new RegExp('versão 2 · nota ' + antes.toFixed(3).replace('.', ',')));
+  await foto(page, 'reconfirmar-depois');
+  assert.deepEqual(erros, []);
+  const lista = (await env.req('/api/fase2/reaberturas', 'GET', null, env.tokens.i2)).dados.reaberturas;
+  assert.deepEqual(lista.map(x => x.situacao), ['reassinada']);
+  // Outro avaliador não vê a ficha; a coordenação não entra nesta tela.
+  const outro = await abrir(env, 'reconfirmar', 'coord', PIN_COORD, { esperar: false });
+  t.after(() => outro.ctx.close());
+  await outro.page.waitForSelector('#login .erro:not(.oculto)');
+  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso/i);
+});
+
+test('Tela de reconfirmação (D3): com chave individual vinculada, o navegador assina o desafio sem pedir nada além da conferência', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  // A chave nasce neste navegador (não exportável) e a coordenação a vincula conferindo o fingerprint.
+  const par = await page.evaluate(async () => {
+    const m = await import('/assinatura-local.js');
+    const escopo = JSON.parse(sessionStorage.getItem('w9-fase2-sessao')).escopo;
+    const p = await m.obterOuCriarPar(escopo);
+    return { spki: p.spki, fingerprint: p.fingerprint };
+  });
+  vincularChave(env.db, 'demo', 'i2', par.spki, par.fingerprint);
+  const r = await reabrirPorApi(env, a, alvo);
+  await page.waitForSelector(`[data-reabertura="${r.id}"]`);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  await page.waitForSelector(`[data-assinada="${r.id}"]`);
+  assert.deepEqual(erros, []);
+  const snap = JSON.parse(env.db.prepare('SELECT payload FROM f2_ficha_versao WHERE reabertura_id=?').get(r.id).payload);
+  assert.equal(snap.assinatura_individual.fingerprint, par.fingerprint);
+});
+
+// ---- Rodada 2 do PR #9 (auditoria 8,0): P1-009-01, P2-009-02, P2-009-03, P2-009-04, P3-009-05 ----
+const reabrirOutra = (env, a, alvo, motivo) => env.req('/api/fase2/apresentacoes/' + a.id + '/reabrir', 'POST', { escala_id: alvo.id, fundamento: 'erro_formal_preenchimento', motivo }, env.tokens.coord);
+const versoes = (env, escalaId) => env.db.prepare('SELECT versao, payload FROM f2_ficha_versao WHERE escala_id=? ORDER BY versao').all(escalaId);
+
+test('Tela de reconfirmação (P1-009-01): em segunda reabertura a tela mostra e reenvia a versão 2 corrigida, não a original', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const original = (await env.req('/api/planilhas/' + alvo.id, 'GET', null, env.tokens.i2)).dados;
+  const r1 = await reabrirPorApi(env, a, alvo);
+  // Ciclo 1: o avaliador corrige para 3,400 por API (a tela não edita valores) e a ficha é reassinada (versão 2).
+  const dadosCorrigidos = dados('interpretacao', { interp: 3.4 });
+  const v2 = await env.req(`/api/fase2/reaberturas/${r1.id}/enviar`, 'POST', { versao: 1, manifesto_hash: a.hash, dados: dadosCorrigidos, requisicao: 'c1'.padEnd(20, 'x') }, env.tokens.i2);
+  assert.equal(v2.status, 200, JSON.stringify(v2.dados)); assert.equal(v2.dados.versao, 2);
+  assert.notEqual(v2.dados.nota, original.planilha.nota);
+  assert.equal((await env.req('/api/fase2/revisao/' + a.id + '/acoes', 'POST', { quesito: 'interpretacao', acao: 'devolver', escala_id: alvo.id, texto: 'Conferir de novo', versao: (await env.req('/api/fase2/revisao/' + a.id + '?quesito=interpretacao', 'GET', null, env.tokens['rev-interpretacao'])).dados.versao }, env.tokens['rev-interpretacao'])).status, 201);
+  const r2 = (await reabrirOutra(env, a, alvo, 'Segunda conferência no vídeo oficial')).dados;
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  const cartao = page.locator(`[data-reabertura="${r2.id}"]`);
+  await cartao.waitFor();
+  assert.match(await cartao.innerText(), new RegExp('nota ' + v2.dados.nota.toFixed(3).replace('.', ',')));
+  assert.match(await cartao.locator('h2').innerText(), /versão 2/);
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  await page.waitForSelector(`[data-assinada="${r2.id}"]`);
+  assert.deepEqual(erros, []);
+  const vs = versoes(env, alvo.id);
+  assert.deepEqual(vs.map(x => x.versao), [2, 3]);
+  assert.deepEqual(JSON.parse(vs[1].payload).dados, JSON.parse(vs[0].payload).dados, 'a versão 3 repete a 2, não a original');
+  assert.equal(JSON.parse(vs[1].payload).nota, v2.dados.nota);
+  await foto(page, 'reconfirmar-segundo-ciclo');
+});
+
+test('Tela de reconfirmação (P2-009-02 e P3-009-05): mostra todos os campos da ficha e identifica a dança quando há duas reabertas do mesmo quesito', async t => {
+  const { env, a } = await cenario(t);
+  const alvo0 = await prepararReaberta(env, a, 0, 'Rever a dança 1');
+  const alvo1 = await prepararReaberta(env, a, 1, 'Rever a dança 2');
+  const r0 = await reabrirPorApi(env, a, alvo0);
+  const r1 = (await reabrirOutra(env, a, alvo1, 'Equívoco na segunda dança, conferido no vídeo')).dados;
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  await page.waitForSelector(`[data-reabertura="${r1.id}"]`);
+  const titulos = await page.locator('[data-reabertura] h2').allInnerTexts();
+  assert.equal(titulos.length, 2); assert.notEqual(titulos[0], titulos[1], 'dois cartões do mesmo quesito precisam ser distinguíveis');
+  for (const [r, alvo] of [[r0, alvo0], [r1, alvo1]]) {
+    const nomeDanca = a.dancas.find(d => d.id === alvo.danca_id).nome;
+    assert.match(await page.locator(`[data-reabertura="${r.id}"] h2`).innerText(), new RegExp(nomeDanca));
+  }
+  // Mesmas linhas do comprovante (A · / B · da Interpretação, C · Tradicionalidade) e o parecer, em modo somente leitura.
+  const c0 = page.locator(`[data-reabertura="${r0.id}"]`);
+  const txt = await c0.innerText();
+  assert.match(txt, /A · /); assert.match(txt, /B · /); assert.match(txt, /C · Tradicionalidade/); assert.match(txt, /Parecer:/);
+  assert.equal(await c0.locator('[data-ficha-completa] input, [data-ficha-completa] textarea, [data-ficha-completa] select').count(), 0);
+  assert.deepEqual(erros, []);
+  await foto(page, 'reconfirmar-ficha-completa');
+});
+
+test('Tela de reconfirmação (P2-009-03): resposta perdida após a gravação — o reenvio com o mesmo identificador conclui sem nova versão (assinatura interna e individual)', async t => {
+  for (const modo of ['interno', 'individual']) {
+    const { env, a } = await cenario(t);
+    const alvo = await prepararReaberta(env, a);
+    const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+    t.after(() => ctx.close());
+    if (modo === 'individual') {
+      const par = await page.evaluate(async () => { const m = await import('/assinatura-local.js'); const e = JSON.parse(sessionStorage.getItem('w9-fase2-sessao')).escopo; const p = await m.obterOuCriarPar(e); return { spki: p.spki, fingerprint: p.fingerprint }; });
+      vincularChave(env.db, 'demo', 'i2', par.spki, par.fingerprint);
+    }
+    const r = await reabrirPorApi(env, a, alvo);
+    const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+    await cartao.waitFor();
+    let perdida = 0;
+    await page.route('**/api/fase2/reaberturas/*/enviar', async rota => {
+      const corpo = JSON.parse(rota.request().postData() ?? '{}');
+      if (corpo.preparar_assinatura || perdida) return rota.continue();
+      perdida++; await rota.fetch(); await rota.abort('connectionreset'); // o servidor grava, mas a resposta nunca chega
+    });
+    await cartao.locator('input[name=conferi]').check();
+    await cartao.locator('button').click();
+    await page.waitForSelector(`[data-erro-reabertura="${r.id}"]`);
+    assert.equal(versoes(env, alvo.id).length, 1, modo + ': o servidor gravou uma vez');
+    await cartao.locator('button').click(); // nova tentativa com o mesmo identificador
+    await page.waitForSelector(`[data-assinada="${r.id}"]`);
+    assert.equal(versoes(env, alvo.id).length, 1, modo + ': a repetição não cria nova versão');
+    assert.doesNotMatch(await page.locator('#conteudo').innerText(), /Modo de assinatura desconhecido/);
+    assert.deepEqual(erros.filter(e => !/Failed to load resource/.test(e)), []);
+  }
+});
+
+test('Tela de reconfirmação (P2-009-04): a mensagem de erro continua na tela depois das atualizações periódicas (chave ausente, chave incompatível, falha de comunicação, recusa do servidor)', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  const alheia = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const spki = alheia.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  vincularChave(env.db, 'demo', 'i2', spki, hashChave(spki)); // chave vinculada que NÃO existe neste aparelho
+  const r = await reabrirPorApi(env, a, alvo);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.waitFor();
+  const clicar = async () => { await cartao.locator('button').click(); await page.waitForSelector(`[data-erro-reabertura="${r.id}"]`); };
+  const persiste = async rx => { await page.waitForTimeout(5800); assert.match(await page.locator(`[data-erro-reabertura="${r.id}"]`).innerText(), rx, 'o erro sobrevive à atualização de 5 s'); };
+  await cartao.locator('input[name=conferi]').check();
+  // 1) chave individual vinculada, ausente neste aparelho
+  await clicar(); await persiste(/Chave individual deste aparelho não encontrada.*coordenação/);
+  // 2) aparelho com outra chave (incompatível com a vinculada)
+  await page.evaluate(async () => { const m = await import('/assinatura-local.js'); await m.obterOuCriarPar(JSON.parse(sessionStorage.getItem('w9-fase2-sessao')).escopo); });
+  await clicar(); await persiste(/não corresponde à vinculada.*coordenação/);
+  // 3) falha de comunicação
+  await page.route('**/api/fase2/reaberturas/*/enviar', rota => rota.abort('connectionreset'));
+  await clicar(); await persiste(/.+/);
+  // 4) recusa do servidor
+  await page.unroute('**/api/fase2/reaberturas/*/enviar');
+  await page.route('**/api/fase2/reaberturas/*/enviar', rota => rota.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ erro: 'Versão desatualizada; recarregue' }) }));
+  await clicar(); await persiste(/Versão desatualizada/);
+  assert.equal(versoes(env, alvo.id).length, 0, 'nenhuma versão foi gravada');
+  await foto(page, 'reconfirmar-erro-persistente');
+});
+
+test('Tela de reconfirmação (P2-009-04): atualização periódica durante a assinatura não derruba o estado da operação', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  const r = await reabrirPorApi(env, a, alvo);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.waitFor();
+  await page.route('**/api/fase2/reaberturas/*/enviar', async rota => {
+    const corpo = JSON.parse(rota.request().postData() ?? '{}');
+    if (!corpo.preparar_assinatura) await new Promise(ok => setTimeout(ok, 6500)); // uma atualização de 5 s acontece no meio
+    await rota.continue();
+  });
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  await page.waitForTimeout(5800);
+  assert.equal(await cartao.locator('button').isDisabled(), true, 'durante a assinatura o botão continua bloqueado');
+  await page.waitForSelector(`[data-assinada="${r.id}"]`);
+  assert.equal(versoes(env, alvo.id).length, 1);
+  assert.deepEqual(erros, []);
+});
+
+// ---- Rodada 3 do PR #9 (reauditoria 8,9): residuais P2-009-02, P2-009-03 e P2-009-04 ----
+test('Tela de reconfirmação (P2-009-02 r3): ficha que não pôde ser exibida por completo bloqueia a conferência e a assinatura, mesmo com o módulo carregado', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA, {
+    // O módulo de apresentação carrega, mas linhasComprovante() lança exceção.
+    pronto: p => p.route('**/comprovante-layout.js', rota => rota.fulfill({ status: 200, contentType: 'text/javascript', body: 'export function linhasComprovante(){ throw new Error("formato quebrado"); } export function matrizDescontos(){ return null; }' })),
+  });
+  t.after(() => ctx.close());
+  const r = await reabrirPorApi(env, a, alvo);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.waitFor();
+  assert.match(await cartao.locator('[data-ficha-ilegivel]').innerText(), /não pôde ser exibida por completo/);
+  assert.equal(await cartao.locator('input[name=conferi]').isDisabled(), true);
+  assert.equal(await cartao.locator('button').isDisabled(), true);
+  // Mesmo forçando a habilitação pela página, o manipulador revalida e não envia nada.
+  let envios = 0; await page.route('**/api/fase2/reaberturas/*/enviar', rota => { envios++; rota.continue(); });
+  await cartao.locator('button').evaluate(b => { b.disabled = false; b.click(); });
+  await page.waitForSelector(`[data-erro-reabertura="${r.id}"]`);
+  assert.match(await page.locator(`[data-erro-reabertura="${r.id}"]`).innerText(), /não pôde ser exibida por completo/);
+  assert.equal(envios, 0, 'nenhuma requisição de assinatura');
+  assert.equal(versoes(env, alvo.id).length, 0);
+});
+
+test('Tela de reconfirmação (P2-009-03 r3): resposta perdida e nenhuma nova tentativa — a atualização periódica reconcilia com a versão gravada (interna e individual)', async t => {
+  for (const modo of ['interno', 'individual']) {
+    const { env, a } = await cenario(t);
+    const alvo = await prepararReaberta(env, a);
+    const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+    t.after(() => ctx.close());
+    if (modo === 'individual') {
+      const par = await page.evaluate(async () => { const m = await import('/assinatura-local.js'); const e = JSON.parse(sessionStorage.getItem('w9-fase2-sessao')).escopo; const p = await m.obterOuCriarPar(e); return { spki: p.spki, fingerprint: p.fingerprint }; });
+      vincularChave(env.db, 'demo', 'i2', par.spki, par.fingerprint);
+    }
+    const r = await reabrirPorApi(env, a, alvo);
+    const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+    await cartao.waitFor();
+    let perdida = 0;
+    await page.route('**/api/fase2/reaberturas/*/enviar', async rota => {
+      const corpo = JSON.parse(rota.request().postData() ?? '{}');
+      if (corpo.preparar_assinatura || perdida) return rota.continue();
+      perdida++; await rota.fetch(); await rota.abort('connectionreset');
+    });
+    await cartao.locator('input[name=conferi]').check();
+    await cartao.locator('button').click();
+    await page.waitForSelector(`[data-erro-reabertura="${r.id}"]`);
+    assert.equal(versoes(env, alvo.id).length, 1, modo + ': gravada uma vez');
+    // Sem clicar de novo: ao menos duas atualizações periódicas depois, a operação termina de forma inequívoca.
+    await page.waitForSelector(`[data-assinada="${r.id}"]`, { timeout: 15000 });
+    assert.match(await page.locator(`[data-assinada="${r.id}"]`).innerText(), /versão 2 · nota/);
+    assert.equal(await page.locator(`[data-erro-reabertura="${r.id}"]`).count(), 0, 'a mensagem de erro da tentativa some ao concluir');
+    await page.waitForTimeout(5600);
+    assert.equal(versoes(env, alvo.id).length, 1, modo + ': nenhuma segunda versão');
+    assert.equal(await page.locator(`[data-assinada="${r.id}"]`).count(), 1);
+    assert.deepEqual(erros.filter(e => !/Failed to load resource/.test(e)), []);
+  }
+});
+
+test('Tela de reconfirmação (P2-009-03 r4): reconciliação que falha aparece como confirmação pendente (não como reassinada confirmada) e some ao concluir', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  const r = await reabrirPorApi(env, a, alvo);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.waitFor();
+  let perdida = 0, bloquear = false;
+  await page.route('**/api/fase2/reaberturas/*/enviar', async rota => {
+    const corpo = JSON.parse(rota.request().postData() ?? '{}');
+    if (!perdida && !corpo.preparar_assinatura) { perdida++; bloquear = true; await rota.fetch(); return rota.abort('connectionreset'); }
+    if (bloquear) return rota.abort('connectionreset');
+    return rota.continue();
+  });
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  // O servidor gravou, a resposta se perdeu e a reconciliação também falha: estado intermediário explícito, com o motivo.
+  const pendente = page.locator(`[data-confirmacao-pendente="${r.id}"]`);
+  await pendente.waitFor({ timeout: 20000 });
+  assert.match(await pendente.innerText(), /Confirmação pendente/);
+  assert.match(await pendente.locator(`[data-erro-reabertura="${r.id}"]`).innerText(), /não pôde ser confirmado/);
+  assert.equal(await page.locator(`[data-assinada="${r.id}"]`).count(), 0, 'não aparece como reassinada confirmada');
+  assert.doesNotMatch(await page.locator('#conteudo').innerText(), /Já reassinadas/, 'e também não vai para a lista de já reassinadas');
+  assert.equal(versoes(env, alvo.id).length, 1, 'gravada uma única vez');
+  // A comunicação volta: a recuperação automática conclui, mostra a versão e a nota e remove o aviso.
+  bloquear = false;
+  await page.waitForSelector(`[data-assinada="${r.id}"]`, { timeout: 20000 });
+  assert.match(await page.locator(`[data-assinada="${r.id}"]`).innerText(), /versão 2 · nota/);
+  assert.equal(await page.locator(`[data-confirmacao-pendente="${r.id}"]`).count(), 0);
+  assert.equal(await page.locator(`[data-erro-reabertura="${r.id}"]`).count(), 0);
+  assert.equal(versoes(env, alvo.id).length, 1, 'nenhuma segunda versão');
+  assert.deepEqual(erros.filter(e => !/Failed to load resource/.test(e)), []);
+});
+
+test('Tela de reconfirmação (P2-009-04 r3): ficha inválida não impede as demais; erro de atualização atrasada não altera a tela', async t => {
+  const { env, a } = await cenario(t);
+  const alvo0 = await prepararReaberta(env, a, 0, 'Rever a dança 1');
+  const alvo1 = await prepararReaberta(env, a, 1, 'Rever a dança 2');
+  const r0 = await reabrirPorApi(env, a, alvo0);
+  const r1 = (await reabrirOutra(env, a, alvo1, 'Equívoco na segunda dança, conferido no vídeo')).dados;
+  // A versão anterior da 2ª ficha perde a integridade: a leitura dela passa a responder 409.
+  env.db.exec('DROP TRIGGER IF EXISTS registro_imutavel');
+  env.db.prepare("UPDATE registro_enviado SET payload=replace(payload,'\"status\":\"enviada\"','\"status\":\"enviada \"') WHERE escala_id=?").run(alvo1.id);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  const boa = page.locator(`[data-reabertura="${r0.id}"]`), ruim = page.locator(`[data-reabertura="${r1.id}"]`);
+  await boa.waitFor();
+  await ruim.waitFor();
+  assert.equal(await boa.locator('[data-ficha-completa]').count(), 1, 'a ficha válida é exibida');
+  assert.equal(await page.locator(`[data-indisponivel="${r1.id}"]`).count(), 1, 'a inválida mostra o erro no próprio cartão');
+  assert.equal(await ruim.locator('button, input').count(), 0, 'e não oferece assinatura');
+  // Atualização atrasada que termina com erro (500) enquanto a assinatura da ficha válida acontece.
+  let listas = 0, avisa; const segundaIniciou = new Promise(ok => { avisa = ok; });
+  await page.route('**/api/fase2/reaberturas', async rota => {
+    if (rota.request().method() !== 'GET') return rota.continue();
+    if (++listas === 1) { avisa(); await new Promise(ok => setTimeout(ok, 4000)); return rota.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ erro: 'falha simulada' }) }); }
+    return rota.continue();
+  });
+  await segundaIniciou;
+  await boa.locator('input[name=conferi]').check();
+  await boa.locator('button').click();
+  await page.waitForSelector(`[data-assinada="${r0.id}"]`);
+  await page.waitForTimeout(4500); // a resposta atrasada com erro chega depois
+  assert.doesNotMatch(await page.locator('#conexao').innerText(), /sem conexão/);
+  assert.equal(await page.locator(`[data-assinada="${r0.id}"]`).count(), 1);
+  assert.equal(versoes(env, alvo0.id).length, 1);
+  assert.deepEqual(erros.filter(e => !/Failed to load resource/.test(e)), []);
+  await foto(page, 'reconfirmar-ficha-invalida-e-valida');
 });

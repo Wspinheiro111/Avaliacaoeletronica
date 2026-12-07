@@ -159,6 +159,13 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   const requisicao = b.requisicao === undefined ? null : b.requisicao;
   if (requisicao !== null && (typeof requisicao !== 'string' || !/^[-a-zA-Z0-9_]{16,100}$/.test(requisicao))) fail(400, 'Identificador de envio inválido');
   const hashRequisicao = requisicao === null ? null : digest(JSON.stringify({ versao: b.versao, manifesto_hash: b.manifesto_hash ?? null, dados: b.dados }));
+  // Contrato do envio (validado ANTES de qualquer retorno idempotente, P3-009-06). Reconfirmação (b.modo === 'reconfirmacao', usada pela
+  // tela do avaliador): vínculo OBRIGATÓRIO com o hash da versão anterior e, adiante, dados idênticos aos da versão anterior verificada.
+  // Sem `modo`, a correção legítima de valores pela API continua permitida.
+  const reconfirmacao = b.modo === 'reconfirmacao';
+  if (b.modo !== undefined && !reconfirmacao) fail(400, 'Modo de envio inválido');
+  if (reconfirmacao && typeof b.hash_anterior !== 'string') fail(400, 'Reconfirmação exige o hash da versão anterior');
+  if (b.hash_anterior !== undefined && b.hash_anterior !== r.hash_anterior) fail(409, 'A ficha mostrada não é a versão anterior desta reabertura; recarregue');
   const jaAssinada = get(db, 'SELECT * FROM f2_ficha_versao WHERE reabertura_id=?', r.id);
   if (jaAssinada) {
     // Repetição do mesmo envio (mesma requisição e mesmos dados) devolve a versão gravada; qualquer outra tentativa é recusada.
@@ -166,6 +173,13 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
       const ver = verificarVersao(db, mac, s, r, jaAssinada);
       if (ver.estado === 'verificado' && ver.snapshot.requisicao?.id === requisicao) {
         if (ver.snapshot.requisicao.hash !== hashRequisicao) fail(409, 'Identificador de envio reutilizado com dados diferentes');
+        // P3-009-06 (rodada 5): a repetição como reconfirmação só vale se a versão gravada tem os mesmos dados da versão anterior autenticada;
+        // uma correção de valores gravada sem `modo` não pode ser reapresentada como reconfirmação.
+        if (reconfirmacao) {
+          const ant = versaoAnteriorDaReabertura(db, secret, s, r);
+          if (!ant) fail(409, 'Versão anterior da ficha não confere com a reabertura; procure a coordenação');
+          if (JSON.stringify(ver.snapshot.dados) !== JSON.stringify(ant.snapshot.dados)) fail(409, 'Reconfirmação exige os mesmos dados da versão anterior; esta versão foi gravada como correção de valores');
+        }
         return { repeticao: true, reabertura_id: r.id, versao: jaAssinada.versao, hash: jaAssinada.hash, assinado_em: jaAssinada.em, nota: ver.snapshot.nota };
       }
     }
@@ -176,6 +190,11 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   if ((b.manifesto_hash ?? null) !== atual) fail(409, 'Manifesto alterado; reabra a ficha antes de confirmar');
   if (!Number.isInteger(b.versao) || b.versao !== r.versao_anterior) fail(409, 'Versão desatualizada; recarregue');
   const res = avaliar(s.quesito, fichaEfetiva(s), b.dados, JSON.parse(s.config), s.arredondamento, true);
+  if (reconfirmacao) {
+    const ant = versaoAnteriorDaReabertura(db, secret, s, r);
+    if (!ant) fail(409, 'Versão anterior da ficha não confere com a reabertura; procure a coordenação');
+    if (JSON.stringify(res.dados) !== JSON.stringify(ant.snapshot.dados)) fail(409, 'Reconfirmação exige os mesmos dados da versão anterior; para corrigir valores use o envio de correção');
+  }
   const estado = estadoChave(db, u);
   if (estado.estado === 'revogada') fail(409, 'Chave individual revogada; procure a coordenação para recuperação presencial');
   const chave = estado.ultima ?? null;
@@ -197,6 +216,41 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   audit(db, u, 'f2_reassinar_ficha', r.apresentacao_id, { versao: r.versao_anterior, hash: r.hash_anterior },
     { reabertura_id: r.id, ciclo: r.ciclo, escala_id: s.id, quesito: s.quesito, versao, hash, assinatura_individual: !!prova });
   return { repeticao: false, id: vid, reabertura_id: r.id, versao, hash, assinado_em: em, nota: res.nota, dados: res.dados, status: 'enviada' };
+}
+
+// ---- Ficha a reconfirmar (P1-009-01) ----
+// A versão que o avaliador confere e reenvia é SEMPRE a imediatamente anterior à reabertura: a original da fase 1 no 1º ciclo e,
+// depois, a última reassinada. Toda a cadeia é revalidada (HMAC, hash, vínculo da chave, elo reabertura→versão) e a versão
+// precisa ter exatamente a versão e o hash que a reabertura registrou (versao_anterior, hash_anterior). Somente leitura;
+// nunca devolve assinatura nem o payload bruto.
+function versaoAnteriorDaReabertura(db, secret, s, r) {
+  const b = criarVerificador(db, secret)(s.evento_id, s.id);
+  if (b.estado !== 'verificado') return null;
+  const mac = chaveRegistro(secret);
+  let ant = { versao: b.snapshot.versao, hash: b.hash, snapshot: b.snapshot };
+  for (const x of all(db, 'SELECT * FROM f2_reabertura WHERE escala_id=? AND ciclo<? ORDER BY ciclo', s.id, r.ciclo)) {
+    if (x.versao_anterior !== ant.versao || x.hash_anterior !== ant.hash) return null;
+    const v = get(db, 'SELECT * FROM f2_ficha_versao WHERE reabertura_id=?', x.id);
+    if (!v) return null;
+    const ver = verificarVersao(db, mac, s, x, v);
+    if (ver.estado !== 'verificado') return null;
+    ant = { versao: v.versao, hash: v.hash, snapshot: ver.snapshot };
+  }
+  return r.versao_anterior === ant.versao && r.hash_anterior === ant.hash ? ant : null;
+}
+
+export function fichaParaReconfirmar(db, u, secret, reaberturaId) {
+  exigirEsquema(db);
+  if (u.perfil !== 'avaliador') fail(403, 'Somente o avaliador designado reconfirma');
+  const r = get(db, 'SELECT * FROM f2_reabertura WHERE id=? AND evento_id=?', reaberturaId, u.evento_id);
+  const s = r && get(db, 'SELECT * FROM escala WHERE id=? AND evento_id=?', r.escala_id, u.evento_id);
+  if (!s || s.usuario_id !== u.id || s.quesito !== u.quesito) fail(404, 'Reabertura indisponível');
+  if (get(db, 'SELECT 1 AS x FROM f2_ficha_versao WHERE reabertura_id=?', r.id)) fail(409, 'Reabertura já reassinada');
+  if (get(db, 'SELECT 1 AS x FROM f2_reabertura WHERE escala_id=? AND ciclo>?', s.id, r.ciclo)) fail(409, 'Reabertura superada por ciclo posterior');
+  const ant = versaoAnteriorDaReabertura(db, secret, s, r);
+  if (!ant) fail(409, 'Versão anterior da ficha não confere com a reabertura; procure a coordenação');
+  const { cabecalho, ficha, dados, nota } = ant.snapshot;
+  return { reabertura_id: r.id, ciclo: r.ciclo, versao: ant.versao, hash: ant.hash, manifesto_hash: cabecalho?.manifesto_hash ?? null, nota, snapshot: { cabecalho, ficha, dados, nota } };
 }
 
 // ---- Consulta ----

@@ -55,11 +55,22 @@ Schema `w9_fase2` v2 (`sql/fase2-postgres.sql`, manifesto `schema-fase2-postgres
 
 ## 5. O que NÃO está pronto (declarado)
 
-1. **Tela do avaliador para reassinar.** A fase 1 está congelada e a tela dela (`fase1.js`) só conhece `/api/planilhas/:id/enviar`. A API de reassinatura aceita o mesmo corpo; falta a tela (fase 2 ou ajuste futuro da fase 1). Hoje a reassinatura é por API e o aviso ao avaliador é a lista `GET /api/fase2/reaberturas`.
+1. **Tela do avaliador para reassinar:** existe a tela de **reconfirmação** (`/fase2/reconfirmar`, seção 6). Ela reenvia os dados da ficha como estão. **Corrigir valores** (caso do fundamento "equívoco verificado em vídeo") ainda exige um formulário por quesito, que não existe; a API aceita dados novos.
 2. **Leitura direta da fase 1.** `GET /api/planilhas` e `GET /api/planilhas/:id` continuam mostrando a ficha **original** como enviada e verificada (é o histórico preservado). Quem consumir só a fase 1 não vê a reabertura. Precisa de decisão se a fase 1 deve passar a ler a versão vigente.
 3. **Classificação demonstrativa já gerada** antes da reabertura permanece como registro imutável; não é recalculada. A nova classificação usa a versão vigente.
 4. **Quesito já liberado** não reabre por este fluxo (exigiria decisão da comissão sobre o efeito da liberação).
 5. **Confirmação do avaliador por ação própria** (`confirmar_avaliador`) continua recusada: o único caminho é a reassinatura.
+
+## 6. Tela do avaliador: reconfirmar ficha reaberta (`/fase2/reconfirmar`)
+
+Aprovada pelo Will em 07/12/2026: o avaliador, já logado, reconfirma a ficha reaberta sem etapa extra além de conferir.
+
+* Lista só as reaberturas do avaliador logado que aguardam reassinatura: mostra grupo, quesito, fundamento, motivo da coordenação, comentário do revisor, a nota anterior (que fica preservada e deixa de valer) e os itens, descritivos e parecer.
+* O botão só habilita depois do "conferi os dados acima". Ao clicar, a tela envia a **mesma** ficha que ele já assinou (a versão IMEDIATAMENTE anterior à reabertura, lida de `GET /api/fase2/reaberturas/:id/ficha`; ver §9) para `POST /api/fase2/reaberturas/:id/enviar`, com o protocolo da fase 1: `preparar_assinatura`, depois o envio. A nota vem sempre calculada pelo servidor.
+* Sem exigência de assinatura individual no evento: nenhum passo a mais (assinatura interna do servidor, como na fase 1). Com chave individual vinculada: o navegador assina o desafio com a chave deste aparelho (a mesma de `/assinatura-local.js`), sem pergunta adicional. Chave ausente neste aparelho: erro claro, "procure a coordenação".
+* Identificador de envio reaproveitado em nova tentativa (idempotência); repetição devolve a versão gravada.
+* **Não mexe na fase 1 nem na regra de assinatura.** Fase 2 só: `public/reconfirmar.{html,js}`, rotas estáticas, o `comum.js` passou a guardar o escopo local do login (usado só para achar a chave do aparelho).
+* Testes: contrato HTTP (`reabertura.test.js`, dados lidos da fase 1 reenviados como estão, nota igual) e dois testes em Chromium (modo interno e modo individual com chave gerada no navegador e vinculada pela coordenação).
 
 ## 7. Rodada 1 de auditoria independente (SHA auditado 7c7d2d7): matriz de encerramento
 
@@ -82,3 +93,47 @@ O deploy já em execução não foi alterado nem reaplicado.
 | Espera fixa de 120 ms nos testes de corpo fragmentado | Barreira determinística: o teste só segue quando `bytesRead` do socket do servidor alcança `bytesWritten` do cliente (cabeçalhos + 1ª parte do corpo recebidos) | os dois testes de corpo fragmentado |
 
 Efeito colateral declarado: sem sessão, `POST /api/comprovantes/verificar` agora responde 401 antes de validar o formato do código (a fase 1 validava o código primeiro e respondia 400). Os três achados já encerrados, fase 1, motor, fórmulas, assinatura e schema não foram tocados.
+
+## 9. Rodada 2 do PR #9 (SHA auditado 4d8e7d0): matriz de encerramento
+
+Fase 1, motor, fórmulas, regulamentos, schema e protocolo criptográfico: sem alteração. A tela segue somente leitura (sem edição de valores) e sem etapa extra para o avaliador. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado | Correção | Regressão (falha no 4d8e7d0) |
+|---|---|---|
+| P1-009-01 reconfirmava versão antiga | Rota `GET /api/fase2/reaberturas/:id/ficha` (avaliador designado): revalida a cadeia inteira (original da fase 1, HMAC, hash, vínculo da chave, elo reabertura→versão) e só entrega a versão com exatamente `versao_anterior` e `hash_anterior` da reabertura; nunca devolve assinatura nem payload bruto. A tela guarda a ficha por `reabertura\|versão\|hash_anterior` e reenvia `hash_anterior`, que o servidor confere quando informado | `reabertura.test.js`: v1 → v2 (corrigida) → 2ª reabertura entrega v2; envio da original com `versao_anterior=2` recusado (409) e nada gravado; v3 preserva a nota da v2; ficha adulterada, reassinada, de outro avaliador, da coordenação e sem login. Chromium: 2º ciclo mostra a nota da v2 e grava v3 igual à v2 |
+| P2-009-02 conferência parcial | Tabela com as mesmas linhas do comprovante da fase 1 (`linhasComprovante`: ocorrências, descontos, valorização, tradicionalidade, fiscalização de pilcha, instrumento/parte/compasso, descritivos, parecer), sem campos editáveis. Ficha ilegível bloqueia a assinatura | Chromium: tabela completa, A·/B·/C·Tradicionalidade, parecer, zero campos editáveis |
+| P2-009-03 repetição idempotente lida como erro | `repeticao: true` em `preparar_assinatura` conclui com sucesso, antes de olhar o modo | Chromium (interno e individual): resposta perdida depois da gravação, reenvio com o mesmo identificador, uma só versão |
+| P2-009-04 erro apagado | Erro guardado por reabertura, redesenhado a cada atualização até nova tentativa. Atualização atrasada ou concorrente com a assinatura é descartada | Chromium: chave ausente, chave incompatível, falha de comunicação e recusa do servidor continuam na tela após a atualização de 5 s; atualização durante a assinatura não derruba o estado (esta última também passa no 4d8e7d0: é guarda contra regressão) |
+| P3-009-05 dança não identificada | Título com dança · grupo · quesito · versão | Chromium: duas danças reabertas do mesmo avaliador e quesito, com títulos distintos |
+
+## 10. Rodada 3 do PR #9 (SHA auditado 7179f2a): matriz de encerramento
+
+P3-009-05 segue encerrado. Fase 1, motor, fórmulas, regulamentos, schema e protocolo criptográfico: sem alteração. A tela segue somente leitura. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado residual | Correção | Regressão (falha no 7179f2a) |
+|---|---|---|
+| P2-009-02 ficha ilegível não bloqueava | `public/reconfirmar-ficha.js` (`prepararConferencia`, sem DOM): só é "ok" se todas as linhas e o parecer forem montados. Checkbox e botão dependem desse resultado; o manipulador da assinatura revalida e não envia nada se falhar | Node: os textos assinados dos sete quesitos aparecem na conferência; módulo ausente, exceção, linhas vazias ou inválidas nunca são "ok". Chromium: módulo carregado cuja `linhasComprovante()` lança: caixa e botão bloqueados, e mesmo forçando o clique nenhuma requisição é enviada |
+| P2-009-03 recuperação interrompida | O envio possivelmente gravado fica pendente na tela. Quando a lista do servidor mostra a ficha reassinada, a tela repete `preparar_assinatura` com a mesma requisição: `repeticao: true` conclui a operação (nota e versão gravadas), apaga o erro e não grava de novo | Chromium (interna e individual): resposta perdida depois da gravação, sem novo clique, ≥ 2 atualizações: conclusão inequívoca, uma só versão |
+| P2-009-04 respostas obsoletas com erro e falha de uma ficha | O `catch` descarta respostas de atualização superada. Cada ficha é lida isoladamente: a inválida mostra o erro no próprio cartão (sem botão) e as demais continuam | Chromium: duas reaberturas, uma com a versão anterior adulterada; atualização atrasada que termina com erro 500 durante a assinatura não altera "● sem conexão" nem a tela |
+| P1-009-01 ressalva contratual | Envio com `modo: "reconfirmacao"` (usado pela tela) exige `hash_anterior`, versão e dados idênticos aos da versão anterior verificada (409/400 caso contrário). Sem `modo`, a correção legítima de valores pela API segue permitida. Nenhuma mudança no protocolo de assinatura | Node: sem hash 400, hash errado 409, dados diferentes 409, modo desconhecido 400, nada gravado; reconfirmação correta 200; correção sem `modo` 200 |
+
+Limite declarado: a operação pendente vive na memória da página; se o avaliador recarregar a tela antes da atualização, a ficha aparece em "Já reassinadas" (versão gravada preservada, sem duplicação), sem a nota calculada.
+
+## 11. Rodada 4 do PR #9 (SHA auditado f489277): matriz de encerramento
+
+P2-009-02, P2-009-04 e P3-009-05 seguem encerrados. Fase 1, motor, fórmulas, regulamentos, schema e protocolo criptográfico: sem alteração. A tela segue somente leitura. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3. Nenhuma persistência após recarregar a página foi adicionada (limite declarado na seção 10).
+
+| Achado residual | Correção | Regressão (falha no f489277) |
+|---|---|---|
+| P3-009-06 repetição idempotente ignorava o contrato | Em `reassinarFicha` (`src/reabertura.js`) a validação de `modo` e `hash_anterior` passou para antes do retorno idempotente: modo desconhecido 400, `reconfirmacao` sem hash 400, hash diferente do da reabertura 409. A repetição legítima (mesmo corpo e mesma requisição) segue devolvendo `repeticao: true`, sem gravar de novo | Node: após uma reconfirmação válida, repetir com a mesma requisição sem `hash_anterior` (400), com hash incorreto (409), com `modo: "outro"` (400) e com hash de tipo inválido (400); uma única versão no banco; a repetição legítima e a repetição com `preparar_assinatura` continuam 200 com `repeticao: true` |
+| P2-009-03 falha de reconciliação invisível | `public/reconfirmar.js`: ficha que o servidor já mostra reassinada e cujo envio ainda está pendente deixa de ir para "Já reassinadas" e mostra um cartão `data-confirmacao-pendente` ("Confirmação pendente... não envie outra vez") com o motivo da falha (`data-erro-reabertura`). A recuperação automática continua a cada atualização; quando chega `repeticao: true`, aparecem versão e nota (`data-assinada`) e o aviso e o erro são removidos | Chromium: resposta do envio perdida e reconciliação também recusada (queda de comunicação): cartão de confirmação pendente com a mensagem, sem `data-assinada`, fora de "Já reassinadas", uma só versão; ao voltar a comunicação, `versão 2 · nota` aparece, o aviso some e continua uma só versão |
+
+A contagem de testes passou de 81 para 82 (fase 2), de 12 para 12 (PG) e de 10 para 11 (Chromium da reconfirmação).
+
+## 12. Rodada 5 do PR #9 (SHA auditado ae993e0): matriz de encerramento
+
+Todos os achados anteriores seguem encerrados. Fase 1, motor, fórmulas, regulamentos, schema, hash da requisição e protocolo criptográfico: sem alteração. A tela segue somente leitura. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado residual | Correção | Regressão (falha no ae993e0) |
+|---|---|---|
+| P3-009-06 identidade dos dados na repetição | Em `reassinarFicha`, no retorno idempotente, quando o modo solicitado é `reconfirmacao` a versão gravada precisa ter os mesmos dados da versão anterior autenticada (`versaoAnteriorDaReabertura`); caso contrário 409. O hash da requisição não muda (continua sem `modo`). A repetição legítima da própria correção (sem `modo`) e a de uma reconfirmação verdadeira seguem 200 com `repeticao: true` | Node: correção gravada sem `modo` (nota 3,4), repetida com `modo: "reconfirmacao"` e hash anterior correto, com e sem `preparar_assinatura`: 409 (era 200); uma única versão; repetição legítima da correção: 200 |

@@ -13,7 +13,7 @@ import { previa } from '../../fase1/src/apuracao.js';
 import { gerarClassificacao } from '../../fase1/src/classificacao.js';
 import { comprovante, lerCodigo } from '../../fase1/src/comprovante.js';
 import { chaveRegistro, equalHex } from '../../fase1/src/seguranca-registros.js';
-import { criarVerificadorEfetivo, reabrirFicha, reassinarFicha, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
+import { criarVerificadorEfetivo, reabrirFicha, reassinarFicha, fichaParaReconfirmar, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
 import { lerConfiguracao, salvarConfiguracao, duplicarConfiguracao, eventosDaOrganizacao } from './rodeio.js';
 import { listarParaRevisao, painelRevisao, registrarAcao, liberarQuesito } from './revisao.js';
 import { painelCoordenacao, acaoTablado } from './coordenacao.js';
@@ -24,6 +24,9 @@ const ESTATICOS = {
   '/fase2/rodeio': ['rodeio.html', 'text/html; charset=utf-8'],
   '/fase2/reabertura': ['reabertura.html', 'text/html; charset=utf-8'],
   '/fase2/reabertura.js': ['reabertura.js', 'text/javascript; charset=utf-8'],
+  '/fase2/reconfirmar': ['reconfirmar.html', 'text/html; charset=utf-8'],
+  '/fase2/reconfirmar.js': ['reconfirmar.js', 'text/javascript; charset=utf-8'],
+  '/fase2/reconfirmar-ficha.js': ['reconfirmar-ficha.js', 'text/javascript; charset=utf-8'],
   '/fase2/comum.js': ['comum.js', 'text/javascript; charset=utf-8'],
   '/fase2/revisor.js': ['revisor.js', 'text/javascript; charset=utf-8'],
   '/fase2/coordenacao.js': ['coordenacao.js', 'text/javascript; charset=utf-8'],
@@ -180,7 +183,7 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       const q = url.searchParams.get('quesito');
       const rv = path.match(/^\/api\/fase2\/revisao\/([^/]+)(\/acoes|\/liberar)?$/);
       const tb = path.match(/^\/api\/fase2\/tablado\/([^/]+)$/);
-      const rb = path.match(/^\/api\/fase2\/apresentacoes\/([^/]+)\/reabrir$/), rs = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/enviar$/);
+      const rb = path.match(/^\/api\/fase2\/apresentacoes\/([^/]+)\/reabrir$/), rs = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/enviar$/), rf = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/ficha$/);
       if (m === 'GET' && path === '/api/fase2/configuracao') return enviar(res, 200, leitura(() => lerConfiguracao(db, u))), true;
       if (m === 'PUT' && path === '/api/fase2/configuracao') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfiguracao(db, x, b?.config, { versaoEsperada: b?.versao }))), true; }
       if (m === 'POST' && path === '/api/fase2/configuracao/duplicar') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => duplicarConfiguracao(db, x, b?.origem_evento_id, b?.versao))), true; }
@@ -192,6 +195,7 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       if (m === 'GET' && path === '/api/fase2/coordenacao') return enviar(res, 200, leitura(() => painelCoordenacao(db, u, verificar))), true;
       if (m === 'GET' && path === '/api/fase2/coordenacao/ao-vivo') { aoVivo(req, res, u); return true; }
       if (m === 'GET' && path === '/api/fase2/reaberturas') return enviar(res, 200, leitura(() => listarReaberturas(db, u, verificar, url.searchParams.get('apresentacao')))), true;
+      if (m === 'GET' && rf) return enviar(res, 200, leitura(() => fichaParaReconfirmar(db, u, secret, rf[1]))), true;
       if (m === 'POST' && rb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => reabrirFicha(db, x, verificar, rb[1], b))), true; }
       if (m === 'POST' && rs) { const b = await corpo(req, 128000); return enviar(res, 200, escrever(req, u, x => reassinarFicha(db, x, secret, rs[1], b))), true; }
       if (m === 'POST' && tb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => acaoTablado(db, x, tb[1], b))), true; }
