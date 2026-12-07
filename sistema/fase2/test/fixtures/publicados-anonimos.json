@@ -1,5 +1,44 @@
 {
  "aviso": "Notas publicadas pelo Sistema Avaliar, em ordem de classificação publicada, sem identificação das entidades.",
+ "fontes": {
+  "dt_forca_a_finalissima": {
+   "arquivo": "Geral-Final-DT-ForcaA.pdf",
+   "sha256": "7f7281586054a6b106d54b6fa1166bfe437555b8824d7fa0f7c963aa588cf8b9",
+   "bytes": 716933,
+   "registros_extraidos": 20,
+   "registros_excluidos": 0,
+   "exclusoes": []
+  },
+  "dt_forca_b_bloco4": {
+   "arquivo": "Geral-Classificatoria-DT-ForcaB-Bloco4.pdf",
+   "sha256": "fd9b35391a620b95769ee4553d31e30711c36894042953074d78120e2c380ec0",
+   "bytes": 419843,
+   "registros_extraidos": 8,
+   "registros_excluidos": 0,
+   "exclusoes": []
+  },
+  "entrada_forca_a": {
+   "arquivo": "Geral-Final-Coreografia-Entrada-ForcaA.pdf",
+   "sha256": "503506842b24bd8bd0899c6cf4f4f6712257f776c01c5ee0aeb7d1fd34c2677b",
+   "bytes": 457323,
+   "registros_extraidos": 39,
+   "registros_excluidos": 0,
+   "exclusoes": []
+  },
+  "rodeio_adulto": {
+   "arquivo": "Geral-Dancas-Grupo-Adulto.pdf",
+   "sha256": "deb50155fcfe89437b6aa48f9fb3fc9572324c23574cf54efc4a54457d5be1bc",
+   "bytes": 418984,
+   "registros_extraidos": 3,
+   "registros_excluidos": 1,
+   "exclusoes": [
+    {
+     "motivo": "apresentação não realizada: todas as notas publicadas são 0,000",
+     "quantidade": 1
+    }
+   ]
+  }
+ },
  "dt_forca_a_finalissima": [
   {
    "pos": 1,
@@ -2502,7 +2541,6 @@
     "correcao": 9,
     "interpretacao": 11.713,
     "harmonia": 5.78,
-    "musica": 0,
     "total": 26.493
    }
   },
@@ -2553,7 +2591,6 @@
     "correcao": 9,
     "interpretacao": 11.588,
     "harmonia": 5.67,
-    "musica": 0,
     "total": 26.258
    }
   },
@@ -2604,7 +2641,6 @@
     "correcao": 9,
     "interpretacao": 11.57,
     "harmonia": 5.65,
-    "musica": 0,
     "total": 26.22
    }
   }
