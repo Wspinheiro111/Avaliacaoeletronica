@@ -232,6 +232,59 @@ test('D3: reconfirmação pela tela do avaliador — os dados da ficha lida na f
   assert.equal(depois.completa, true);
 });
 
+// P1-009-01 (rodada 2 do #9): em reabertura posterior, a ficha a reconfirmar é a versão IMEDIATAMENTE anterior (reassinada),
+// nunca a original da fase 1. Falha no SHA 4d8e7d0 (a rota de leitura não existia e a tela reenviava a original).
+test('D3 (P1-009-01): segunda reabertura da mesma ficha entrega a versão 2 (corrigida), não a original; o envio da original é recusado', async t => {
+  const { env, m, alvo, devolver, reabrir, enviarNova, corpoNovo } = await cenario(t);
+  const { req, tokens, db } = env;
+  const original = (await req('/api/planilhas/' + alvo.id, 'GET', null, tokens.i1)).dados;
+  // Ciclo 1: a coordenação reabre e o avaliador CORRIGE para 3,400 (versão 2).
+  assert.equal((await devolver()).status, 201);
+  const r1 = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  const f1 = (await req(`/api/fase2/reaberturas/${r1.id}/ficha`, 'GET', null, tokens.i1)).dados;
+  assert.equal(f1.versao, 1); assert.equal(f1.nota, original.planilha.nota); assert.deepEqual(f1.snapshot.dados, original.planilha.dados);
+  const v2 = await enviarNova(r1.id, corpoNovo());
+  assert.equal(v2.status, 200, JSON.stringify(v2.dados)); assert.equal(v2.dados.versao, 2);
+  const nota2 = v2.dados.nota;
+  assert.notEqual(nota2, original.planilha.nota, 'a correção precisa mudar a nota para o teste ser conclusivo');
+  // Ciclo 2: nova devolução e nova reabertura da MESMA ficha.
+  assert.equal((await devolver('Conferir de novo')).status, 201);
+  const r2 = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  assert.equal(r2.ciclo, 2); assert.equal(r2.versao_anterior, 2);
+  // A fase 1 ainda mostra a original; a leitura da fase 2 entrega a versão 2 vinculada ao hash da reabertura.
+  assert.equal((await req('/api/planilhas/' + alvo.id, 'GET', null, tokens.i1)).dados.planilha.nota, original.planilha.nota);
+  const f2 = await req(`/api/fase2/reaberturas/${r2.id}/ficha`, 'GET', null, tokens.i1);
+  assert.equal(f2.status, 200, JSON.stringify(f2.dados));
+  assert.equal(f2.dados.versao, 2); assert.equal(f2.dados.nota, nota2); assert.equal(f2.dados.hash, db.prepare('SELECT hash_anterior FROM f2_reabertura WHERE id=?').get(r2.id).hash_anterior);
+  assert.equal('assinatura' in f2.dados || 'payload' in f2.dados, false, 'nunca devolve assinatura nem payload');
+  // Reenviar a ficha original com versao_anterior=2 (o defeito do SHA anterior) agora é recusado pelo vínculo ao hash.
+  const f1h = db.prepare('SELECT hash_anterior FROM f2_reabertura WHERE id=?').get(r1.id).hash_anterior;
+  const velho = await enviarNova(r2.id, { ...corpoNovo({ versao: 2, dados: original.planilha.dados }), hash_anterior: f1h });
+  assert.equal(velho.status, 409, JSON.stringify(velho.dados));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM f2_ficha_versao WHERE escala_id=?').get(alvo.id).n, 1, 'nada foi gravado');
+  // Reconfirmar o que a tela mostrou (versão 2, hash dela) preserva 3,400 na versão 3.
+  const v3 = await enviarNova(r2.id, { ...corpoNovo({ versao: f2.dados.versao, dados: f2.dados.snapshot.dados }), hash_anterior: f2.dados.hash, manifesto_hash: f2.dados.manifesto_hash });
+  assert.equal(v3.status, 200, JSON.stringify(v3.dados)); assert.equal(v3.dados.versao, 3); assert.equal(v3.dados.nota, nota2);
+  // Já reassinada, a leitura deixa de existir; outro avaliador e a coordenação não leem.
+  assert.equal((await req(`/api/fase2/reaberturas/${r2.id}/ficha`, 'GET', null, tokens.i1)).status, 409);
+  assert.equal((await req(`/api/fase2/reaberturas/${r1.id}/ficha`, 'GET', null, tokens.i1)).status, 409);
+  assert.equal((await req(`/api/fase2/reaberturas/${r2.id}/ficha`, 'GET', null, tokens.i2)).status, 404);
+  assert.equal((await req(`/api/fase2/reaberturas/${r2.id}/ficha`, 'GET', null, tokens.coord)).status, 403);
+  assert.equal((await req(`/api/fase2/reaberturas/${r2.id}/ficha`, 'GET', null, null)).status, 401);
+});
+
+test('D3 (P1-009-01): versão anterior adulterada não é entregue para reconfirmação', async t => {
+  const { env, alvo, devolver, reabrir } = await cenario(t);
+  const { req, tokens, db } = env;
+  assert.equal((await devolver()).status, 201);
+  const r = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  assert.equal((await req(`/api/fase2/reaberturas/${r.id}/ficha`, 'GET', null, tokens.i1)).status, 200);
+  db.exec('DROP TRIGGER IF EXISTS registro_imutavel');
+  db.prepare("UPDATE registro_enviado SET payload=replace(payload,'\"status\":\"enviada\"','\"status\":\"enviada \"') WHERE escala_id=?").run(alvo.id);
+  const f = await req(`/api/fase2/reaberturas/${r.id}/ficha`, 'GET', null, tokens.i1);
+  assert.equal(f.status, 409, JSON.stringify(f.dados));
+});
+
 // P2-007-01: a escolha da versão vigente acontece na mesma transação da apuração, depois de lido o corpo HTTP.
 // Cada requisição é enviada em duas partes; a reabertura ocorre enquanto o servidor ainda espera o resto do corpo.
 function enviarFragmentado(env, caminho, token, corpo, aoMeio) {

@@ -66,7 +66,7 @@ Schema `w9_fase2` v2 (`sql/fase2-postgres.sql`, manifesto `schema-fase2-postgres
 Aprovada pelo Will em 07/12/2026: o avaliador, já logado, reconfirma a ficha reaberta sem etapa extra além de conferir.
 
 * Lista só as reaberturas do avaliador logado que aguardam reassinatura: mostra grupo, quesito, fundamento, motivo da coordenação, comentário do revisor, a nota anterior (que fica preservada e deixa de valer) e os itens, descritivos e parecer.
-* O botão só habilita depois do "conferi os dados acima". Ao clicar, a tela envia a **mesma** ficha que ele já assinou (lida de `GET /api/planilhas/:id`) para `POST /api/fase2/reaberturas/:id/enviar`, com o protocolo da fase 1: `preparar_assinatura`, depois o envio. A nota vem sempre calculada pelo servidor.
+* O botão só habilita depois do "conferi os dados acima". Ao clicar, a tela envia a **mesma** ficha que ele já assinou (a versão IMEDIATAMENTE anterior à reabertura, lida de `GET /api/fase2/reaberturas/:id/ficha`; ver §9) para `POST /api/fase2/reaberturas/:id/enviar`, com o protocolo da fase 1: `preparar_assinatura`, depois o envio. A nota vem sempre calculada pelo servidor.
 * Sem exigência de assinatura individual no evento: nenhum passo a mais (assinatura interna do servidor, como na fase 1). Com chave individual vinculada: o navegador assina o desafio com a chave deste aparelho (a mesma de `/assinatura-local.js`), sem pergunta adicional. Chave ausente neste aparelho: erro claro, "procure a coordenação".
 * Identificador de envio reaproveitado em nova tentativa (idempotência); repetição devolve a versão gravada.
 * **Não mexe na fase 1 nem na regra de assinatura.** Fase 2 só: `public/reconfirmar.{html,js}`, rotas estáticas, o `comum.js` passou a guardar o escopo local do login (usado só para achar a chave do aparelho).
@@ -93,3 +93,15 @@ O deploy já em execução não foi alterado nem reaplicado.
 | Espera fixa de 120 ms nos testes de corpo fragmentado | Barreira determinística: o teste só segue quando `bytesRead` do socket do servidor alcança `bytesWritten` do cliente (cabeçalhos + 1ª parte do corpo recebidos) | os dois testes de corpo fragmentado |
 
 Efeito colateral declarado: sem sessão, `POST /api/comprovantes/verificar` agora responde 401 antes de validar o formato do código (a fase 1 validava o código primeiro e respondia 400). Os três achados já encerrados, fase 1, motor, fórmulas, assinatura e schema não foram tocados.
+
+## 9. Rodada 2 do PR #9 (SHA auditado 4d8e7d0): matriz de encerramento
+
+Fase 1, motor, fórmulas, regulamentos, schema e protocolo criptográfico: sem alteração. A tela segue somente leitura (sem edição de valores) e sem etapa extra para o avaliador. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado | Correção | Regressão (falha no 4d8e7d0) |
+|---|---|---|
+| P1-009-01 reconfirmava versão antiga | Rota `GET /api/fase2/reaberturas/:id/ficha` (avaliador designado): revalida a cadeia inteira (original da fase 1, HMAC, hash, vínculo da chave, elo reabertura→versão) e só entrega a versão com exatamente `versao_anterior` e `hash_anterior` da reabertura; nunca devolve assinatura nem payload bruto. A tela guarda a ficha por `reabertura\|versão\|hash_anterior` e reenvia `hash_anterior`, que o servidor confere quando informado | `reabertura.test.js`: v1 → v2 (corrigida) → 2ª reabertura entrega v2; envio da original com `versao_anterior=2` recusado (409) e nada gravado; v3 preserva a nota da v2; ficha adulterada, reassinada, de outro avaliador, da coordenação e sem login. Chromium: 2º ciclo mostra a nota da v2 e grava v3 igual à v2 |
+| P2-009-02 conferência parcial | Tabela com as mesmas linhas do comprovante da fase 1 (`linhasComprovante`: ocorrências, descontos, valorização, tradicionalidade, fiscalização de pilcha, instrumento/parte/compasso, descritivos, parecer), sem campos editáveis. Ficha ilegível bloqueia a assinatura | Chromium: tabela completa, A·/B·/C·Tradicionalidade, parecer, zero campos editáveis |
+| P2-009-03 repetição idempotente lida como erro | `repeticao: true` em `preparar_assinatura` conclui com sucesso, antes de olhar o modo | Chromium (interno e individual): resposta perdida depois da gravação, reenvio com o mesmo identificador, uma só versão |
+| P2-009-04 erro apagado | Erro guardado por reabertura, redesenhado a cada atualização até nova tentativa. Atualização atrasada ou concorrente com a assinatura é descartada | Chromium: chave ausente, chave incompatível, falha de comunicação e recusa do servidor continuam na tela após a atualização de 5 s; atualização durante a assinatura não derruba o estado (esta última também passa no 4d8e7d0: é guarda contra regressão) |
+| P3-009-05 dança não identificada | Título com dança · grupo · quesito · versão | Chromium: duas danças reabertas do mesmo avaliador e quesito, com títulos distintos |
