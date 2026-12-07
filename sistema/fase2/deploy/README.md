@@ -1,7 +1,7 @@
 # Deploy do sistema integrado na VPS (demonstração sintética)
 
 `compose.vps.yml` sobe, em um projeto Docker próprio (`avaliacao-sistema`), PostgreSQL 16 + servidor integrado (`servidor-integrado.js`)
-atrás do Traefik existente. Substituir `__W9_REF__` pelo SHA completo a publicar; o código é baixado desse SHA.
+atrás do Traefik existente. Definir `W9_REF` (SHA completo a publicar) no ambiente do projeto; o código é baixado desse SHA.
 
 - Segredos (senha do PostgreSQL, chave de assinatura, PINs sintéticos) são gerados **no servidor** por `preparar-snapshot.mjs`, no volume
   `dados` (0600), e nunca são impressos nem versionados.

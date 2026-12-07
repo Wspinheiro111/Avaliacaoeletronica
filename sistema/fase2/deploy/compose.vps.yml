@@ -1,7 +1,7 @@
 # Sistema integrado (fase 1 + fase 2) em https://avaliacao.w9sistemas.com.br, VPS Hostinger atrás do Traefik.
 # DEMONSTRAÇÃO SINTÉTICA: PostgreSQL 16 do próprio projeto, 28 danças fictícias, 9 contas sintéticas. Não é produção (a fase 1 ainda
 # recusa W9_MODO=producao). Segredos (senha do PostgreSQL, chave de assinatura, PINs) são GERADOS no servidor, no volume `dados`.
-# Substituir __W9_REF__ pelo SHA completo do commit a publicar (o código é baixado desse SHA, nunca de uma branch móvel).
+# Informar W9_REF (SHA completo do commit a publicar) no ambiente do projeto; o código é baixado desse SHA, nunca de uma branch móvel.
 # Não toca em traefik, hermes-agent-lhcm nem hermes-webui-sbmo. PostgreSQL só em 127.0.0.1:38418; aplicação só em 127.0.0.1:38417.
 name: avaliacao-sistema
 x-codigo: &codigo
@@ -14,7 +14,7 @@ services:
     <<: *codigo
     restart: "no"
     environment:
-      W9_REF: __W9_REF__
+      W9_REF: ${W9_REF:?informe o SHA completo}
     command:
       - /bin/sh
       - -c
