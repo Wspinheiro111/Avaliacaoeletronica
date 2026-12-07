@@ -213,16 +213,75 @@ test('D3: com assinatura individual vinculada, a reassinatura exige prova válid
 // Cada requisição é enviada em duas partes; a reabertura ocorre enquanto o servidor ainda espera o resto do corpo.
 function enviarFragmentado(env, caminho, token, corpo, aoMeio) {
   const texto = JSON.stringify(corpo), meio = Math.floor(texto.length / 2), u = new URL(env.base + caminho);
+  const servidor = new Set(); const registrar = s => servidor.add(s); env.app.on('connection', registrar);
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(texto), Authorization: 'Bearer ' + token } }, res => {
+    const r = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', agent: false, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(texto), Authorization: 'Bearer ' + token } }, res => {
       const partes = []; res.on('data', x => partes.push(x));
-      res.on('end', () => resolve({ status: res.statusCode, dados: JSON.parse(Buffer.concat(partes).toString()) }));
+      res.on('end', () => { env.app.off('connection', registrar); resolve({ status: res.statusCode, dados: JSON.parse(Buffer.concat(partes).toString()) }); });
     });
-    r.on('error', reject);
-    r.write(texto.slice(0, meio));
-    setTimeout(async () => { try { await aoMeio(); r.end(texto.slice(meio)); } catch (e) { reject(e); r.destroy(); } }, 120);
+    r.on('error', e => { env.app.off('connection', registrar); reject(e); });
+    // Barreira determinística: só segue quando o SERVIDOR já leu do socket tudo o que o cliente escreveu (cabeçalhos + 1ª metade
+    // do corpo), ou seja, a rota já está aguardando o resto do corpo. Sem espera de tempo fixo.
+    r.on('socket', sc => {
+      r.write(texto.slice(0, meio), async () => {
+        try {
+          const limite = Date.now() + 5000;
+          for (;;) {
+            const ss = [...servidor].find(x => x.remotePort === sc.localPort);
+            if (ss && ss.bytesRead >= sc.bytesWritten) break;
+            if (Date.now() > limite) throw new Error('barreira: o servidor não recebeu a primeira parte do corpo');
+            await new Promise(setImmediate);
+          }
+          await aoMeio(); r.end(texto.slice(meio));
+        } catch (e) { reject(e); r.destroy(); }
+      });
+    });
   });
 }
+
+// P2-007-01 (rodada 2): falha transitória SÓ na primeira leitura da sessão da rota assumida. A requisição não pode voltar
+// ao manipulador da fase 1 (que usaria a nota anterior); depois da recuperação do banco nenhuma classificação indevida existe.
+function falharPrimeiraLeituraDeSessao(db) {
+  const original = db.prepare.bind(db); let falhas = 0;
+  db.prepare = sql => { if (falhas === 0 && /FROM sessao/.test(sql)) { falhas++; throw new Error('falha transitória injetada na leitura da sessão'); } return original(sql); };
+  return { restaurar: () => { db.prepare = original; }, falhas: () => falhas };
+}
+
+test('D3 (P2-007-01 rodada 2): falha transitória na primeira leitura da sessão não devolve a rota à fase 1', async t => {
+  const silencio = console.error; console.error = () => {}; t.after(() => { console.error = silencio; });
+  const { env, m, alvo, devolver, reabrir } = await cenario(t);
+  const comp = (await env.req(`/api/planilhas/${alvo.id}/comprovante`, 'GET', null, env.tokens.i1)).dados;
+  assert.equal((await devolver()).status, 201);
+  assert.equal((await reabrir({ escala_id: alvo.id, ...valido })).status, 201);
+  const casos = [
+    ['classificação', '/api/classificacoes-demo', 'POST', corpoClassificacao(m), env.tokens.coord],
+    ['prévia', `/api/apresentacoes/${m.id}/previa`, 'POST', { tpo: 0, reg: 0, justificativa: 'teste D3' }, env.tokens.coord],
+    ['verificação de código', '/api/comprovantes/verificar', 'POST', { codigo: comp.codigo }, env.tokens.coord],
+    ['comprovante', `/api/planilhas/${alvo.id}/comprovante`, 'GET', null, env.tokens.i1],
+  ];
+  for (const [nome, caminho, metodo, corpo, token] of casos) {
+    const falha = falharPrimeiraLeituraDeSessao(env.db);
+    let r; try { r = await env.req(caminho, metodo, corpo, token); } finally { falha.restaurar(); }
+    assert.equal(falha.falhas(), 1, nome + ': a falha foi injetada');
+    // Se a fase 1 assumisse, responderia 200/201 com a nota anterior.
+    assert.equal(r.status, 500, `${nome}: ${JSON.stringify(r.dados)}`);
+    assert.equal(r.dados.erro, 'Erro interno');
+    assert.equal(env.db.prepare('SELECT COUNT(*) n FROM classificacao_demo').get().n, 0, nome + ': nenhuma classificação gravada');
+  }
+  // Banco recuperado: as mesmas rotas respondem com a versão vigente (ficha reaberta), nunca com a nota anterior.
+  const depois = await env.req('/api/classificacoes-demo', 'POST', corpoClassificacao(m), env.tokens.coord);
+  assert.equal(depois.status, 200); assert.equal(depois.dados.estado, 'incompleta'); assert.equal(depois.dados.ranking, null);
+});
+
+test('D3 (P2-007-01 rodada 2): sessão ausente ou inválida nas rotas assumidas responde 401 pela fase 2', async t => {
+  const { env, m } = await cenario(t);
+  for (const token of [undefined, 'a'.repeat(64)]) {
+    for (const [caminho, metodo, corpo] of [['/api/classificacoes-demo', 'POST', corpoClassificacao(m)], [`/api/apresentacoes/${m.id}/previa`, 'POST', { tpo: 0, reg: 0, justificativa: 'x' }], ['/api/comprovantes/verificar', 'POST', { codigo: 'x' }], ['/api/planilhas/inexistente/comprovante', 'GET', null]]) {
+      const r = await env.req(caminho, metodo, corpo, token);
+      assert.equal(r.status, 401, `${caminho} ${token ? 'inválida' : 'ausente'}: ${JSON.stringify(r.dados)}`);
+    }
+  }
+});
 
 test('D3 (P2-007-01): reabertura que chega com o corpo da classificação ou da prévia ainda em trânsito exclui a nota anterior', async t => {
   for (const rota of ['classificacao', 'previa']) {

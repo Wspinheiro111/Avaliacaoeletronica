@@ -144,8 +144,10 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
     const ap = path.match(/^\/api\/apresentacoes\/([^/]+)\/previa$/), cmp = path.match(/^\/api\/planilhas\/([^/]+)\/comprovante$/);
     const previaR = m === 'POST' && ap, classR = m === 'POST' && path === '/api/classificacoes-demo', compR = m === 'GET' && cmp, verifR = m === 'POST' && path === '/api/comprovantes/verificar';
     if (!previaR && !classR && !compR && !verifR) return false;
-    let u; try { u = leitura(() => usuarioDaSessao(db, req)); } catch { return false; } // sessão inválida: a fase 1 responde
+    // Reconhecida uma das quatro rotas, a requisição NUNCA volta ao manipulador da fase 1 (que desconhece a versão
+    // vigente de uma ficha reaberta): sessão inválida → 401, banco indisponível → 503, demais erros → tratamento abaixo.
     try {
+      const u = leitura(() => usuarioDaSessao(db, req));
       if ((previaR || classR) && u.perfil !== 'coordenador') fail(403, 'Somente coordenação'); // antes de ler o corpo, como na fase 1
       if (compR) { const v = leitura(() => { acessoFicha(u, cmp[1]); return verificar(u.evento_id, cmp[1]); }); if (v.estado === 'reaberta') fail(409, 'Ficha reaberta: comprovante da versão anterior invalidado até a reassinatura', { code: CODIGO_FICHA_REABERTA }); return enviar(res, 200, comprovante(v, cmp[1])), true; }
       const b = await corpo(req, 128000);
