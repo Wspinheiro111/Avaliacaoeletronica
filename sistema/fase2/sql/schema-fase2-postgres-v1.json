@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "postgresql": {
+    "16": {
+      "tabelas": "f1842d741d1604ffd783ee0e2f9e51c498fea08ac150db611dd00f5bc5613890",
+      "colunas": "16c4e123c1e1b24b179857a2fb7f4c3c35eba3f926614d98abcf1afaa831a14b",
+      "restricoes": "7a85557e2d5e5334cf996d9ffb71d1f45a013ece29aad4f76bc593b4bc255215",
+      "indices": "caea07c82d35ede9ff5684174f817f57ad49185aca5a8510016d6036152d2647",
+      "sequencias": "526ba259f5fb56573a5abc4aba66d40e38029a424d06f14d3371952b49c49886",
+      "gatilhos": "58f575666cbccd71821e7a276fd69f6f4c6b6386ebe8e516f088596fc5f63e43",
+      "funcoes": "69a477e05f249727a3297b625f1c180a964b891a76688b833c7eebf8e7352b4c",
+      "publico": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "acesso": "6e1ee18ced58886d08782585d9310af23b661e554e84ab81754a67f7f7393f94",
+      "privilegios_tabelas": "44330d1bf586826edf64470b4a5a6735eb7f17231445cb7b7cb5e7180b33bcd6",
+      "privilegios_colunas": "7dafb4aa26aafa1a8498bb4ae716dff7371d997ea03d0840549eddac43ce0f03",
+      "privilegios_sequencias": "a0aca4ff1040504f08692153f7ce56a3da641e8729ac8b5812d1cf737b48b52c",
+      "privilegios_funcoes": "0ce62818ace2c77d9a27a27be307581b4aee00d91bb04882b55a3e18bbed73cf"
+    }
+  }
+}

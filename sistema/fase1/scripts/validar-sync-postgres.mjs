@@ -12,7 +12,7 @@ import {sha256} from '../src/seguranca-registros.js';
 import {abrirCursor,reconstruirCursor,sincronizarUm} from '../src/sync-cursor.js';
 import {ingerir} from '../src/sync-central.js';
 import {reconciliarPrefixo} from '../src/sync-reconciliacao.js';
-import {validarEnvelope,lerProximoEvento,cursorInicial} from '../src/sync-outbox.js';
+import {validarEnvelope,lerProximoEvento,cursorInicial,TIPOS_FASE2} from '../src/sync-outbox.js';
 
 export async function validarSyncPostgres({dsn,secret}){
  bancoDescartavel();
@@ -63,6 +63,8 @@ export async function validarSyncPostgres({dsn,secret}){
    assert.deepEqual(refeito.reservar(source,secret),cursor.reservar(source,secret));
    await assert.rejects(()=>reconstruirCursor(partialPath,scope,source,secret,c1),/novo arquivo/);
   }finally{refeito.close();}
+  // D6: ações da fase 2 gravadas na auditoria da origem PostgreSQL atravessam o outbox e entram no schema central.
+  transaction(source,()=>{for(const t of TIPOS_FASE2)audit(source,ator,t,'f2-'+t,null,{quesito:'correcao',hash:sha256(t)});});
   const originais=[initial];
   for(let k=0;k<1000;k++){
    const e=cursor.reservar(source,secret);if(!e)break;
@@ -73,6 +75,7 @@ export async function validarSyncPostgres({dsn,secret}){
   assert.ok(rows.length>2,'O ensaio deve transportar registros reais da origem');
   assert.ok(originais.some(e=>validarEnvelope(e).tipo==='enviar'));
   assert.ok(originais.some(e=>validarEnvelope(e).tipo==='salvar'));
+  for(const t of TIPOS_FASE2)assert.ok(originais.some(e=>validarEnvelope(e).tipo===t),'tipo da fase 2 transportado: '+t);
   for(let i=0;i<rows.length;i++){assert.equal(rows[i].corpo,originais[i].corpo);assert.equal(rows[i].hash,originais[i].hash);assert.equal(Number(rows[i].seq),i+1);}
   assert.equal(cursor.estado().cursor.seq,rows.length);assert.equal(cursor.estado().pendente,false);
   assert.equal(Number((await other.query('SELECT count(*) n FROM w9_sync.evento')).rows[0].n),0);

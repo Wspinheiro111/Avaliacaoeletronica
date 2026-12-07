@@ -72,6 +72,11 @@ jobs:
           W9_PG_BROWSER: '1'
           W9_CHROMIUM: /usr/bin/google-chrome
           PGDATABASE: w9_test_competicao
+      - run: createdb w9_test_fase2
+      - run: npm run test:postgres
+        working-directory: sistema/fase2
+        env:
+          PGDATABASE: w9_test_fase2
   navegador:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -200,3 +205,20 @@ jobs:
           if [ -n "$W9_LAB_ADMIN_FILE" ] && [ -f "$W9_LAB_ADMIN_FILE" ]; then
             docker compose -p w9-avaliacao-lab -f compose.homologacao.yml down -v
           fi
+
+  fase2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sistema/fase2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: sha256sum -c MOTOR.sha256
+        working-directory: sistema/fase1
+      - run: npm test
