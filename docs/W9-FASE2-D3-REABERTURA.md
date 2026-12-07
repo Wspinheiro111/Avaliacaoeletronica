@@ -36,7 +36,7 @@ Camada de sobreposição na fase 2, **sem alterar a fase 1** (o motor `calculo.j
 * `f2_reabertura` — `id, evento, apresentação, escala, quesito, ciclo, devolucao_acao_id (único), fundamento, motivo, versao_anterior, hash_anterior, assinatura_anterior, usuário (coordenador), em`.
 * `f2_ficha_versao` — `id, ..., reabertura_id (único), versao (= versao_anterior + 1), payload, hash, assinatura (HMAC do servidor), usuário (avaliador designado), em`. O `payload` é o mesmo formato assinado da fase 1 (inclui o elo `reabertura {id, ciclo, versao_anterior, hash_anterior}` dentro do que a assinatura individual cobre).
 * Verificador efetivo (`criarVerificadorEfetivo`): ficha sem reabertura = exatamente o que a fase 1 publica; reaberta e sem reassinatura = `reaberta`; reassinada = última versão verificada (HMAC, prova individual, cabeçalho, vínculo da chave, elo com a reabertura e cadeia inteira). Original adulterado ou versão adulterada = `invalido`.
-* Rotas da fase 1 que dependem da versão vigente (`previa`, `classificacoes-demo`, `GET /api/planilhas/:id/comprovante`, `POST /api/comprovantes/verificar`) passam pela fase 2 **somente** quando o evento (ou a ficha) tem reabertura; sem reabertura a requisição segue intacta para a fase 1. A conta continua sendo feita pelas funções da fase 1.
+* Rotas da fase 1 que dependem da versão vigente (`previa`, `classificacoes-demo`, `GET /api/planilhas/:id/comprovante`, `POST /api/comprovantes/verificar`) passam **sempre** pela fase 2: o corpo é lido primeiro e a versão vigente é escolhida dentro da mesma transação que apura ou confere o comprovante (rodada 1, P2-007-01). Sem reabertura, o verificador efetivo devolve exatamente o da fase 1, com a mesma espera de escritor ocupado (PostgreSQL) e a mesma resposta 503. A conta continua sendo feita pelas funções da fase 1.
 * Tela da coordenação: `/fase2/reabertura` (fila de fichas devolvidas, formulário com fundamento e motivo, histórico). Perfil `coordenador` apenas.
 
 ### Arquivos da fase 1 tocados (mesma lista fechada da integração, precedente D6; nada de motor, fórmulas, assinatura ou regulamento)
@@ -71,3 +71,16 @@ Aprovada pelo Will em 07/12/2026: o avaliador, já logado, reconfirma a ficha re
 * Identificador de envio reaproveitado em nova tentativa (idempotência); repetição devolve a versão gravada.
 * **Não mexe na fase 1 nem na regra de assinatura.** Fase 2 só: `public/reconfirmar.{html,js}`, rotas estáticas, o `comum.js` passou a guardar o escopo local do login (usado só para achar a chave do aparelho).
 * Testes: contrato HTTP (`reabertura.test.js`, dados lidos da fase 1 reenviados como estão, nota igual) e dois testes em Chromium (modo interno e modo individual com chave gerada no navegador e vinculada pela coordenação).
+
+## 7. Rodada 1 de auditoria independente (SHA auditado 7c7d2d7): matriz de encerramento
+
+Fase 1, motor, fórmulas, regulamentos e assinatura: sem nenhuma alteração nesta rodada. Sem merge, deploy nem migração remota.
+
+| Achado | Correção | Regressão |
+|---|---|---|
+| P2-007-01 corrida no encaminhamento das rotas antigas | `previa`, `classificacoes-demo`, `comprovante` e `comprovantes/verificar` passam sempre pela fase 2; o corpo é lido antes e a versão vigente é escolhida dentro da transação da operação. Mantidos o 403 antes do corpo, a espera de escritor ocupado (1,5 s) e o 503 da fase 1. Sem a decisão prévia "tem reabertura?" | `reabertura.test.js`: requisições com corpo HTTP fragmentado em duas partes, com a reabertura confirmada entre as partes, para prévia, classificação e verificação de código. Falham no código anterior e passam agora |
+| P2-007-02 migração interrompida | `importar.sh` verifica o estado completo: as duas tabelas da D3 e as permissões do runtime (SELECT/INSERT nas tabelas e USAGE nas sequências). Migra só se faltarem tabelas; reaplica as permissões (idempotentes) se faltarem. Estado parcial de tabelas é recusado | `importar.e2e.mjs`: roda o `importar.sh` real em PostgreSQL descartável, interrompe entre a migração e as permissões, reinicia, comprova a recuperação, os dados intactos e a ausência de UPDATE/DELETE. Falha com o script anterior |
+| P3-007-03 teste de classificação | Corpo válido (etapa, categoria, apresentações): `estado: incompleta`, `ranking: null` e a pendência `reaberta`; depois da reassinatura, classificação 201 que referencia o hash da nova versão e não o da anterior | `reabertura.test.js`, fluxo completo |
+| P3-007-04 smoke do deploy | `verificar-no-ar.mjs` exige HTTP 200 e corpo JSON nas rotas do coordenador e inclui `GET /api/fase2/reaberturas` com o formato esperado | `verificar-no-ar.test.js`: aprova com o servidor real e reprova quando o coordenador recebe 403 na rota da D3 |
+
+O deploy já em execução não foi alterado nem reaplicado.
