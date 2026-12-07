@@ -40,7 +40,7 @@ Rodeio: **1** grupo consta no PDF sem nenhuma nota individual (todos os valores 
 
 * **Estrutura exata** (P2-008-02): cada linha de dados precisa ter exatamente 44 (Força A), 29 (Força B), 5 (Entrada) ou 13 (Rodeio) colunas numéricas. Coluna a mais ou a menos interrompe a extração (`ErroExtracao`).
 * **Colocação lida do PDF** (P2-008-02): a colocação é o número publicado na coluna "#", lido do texto do PDF (na linha de dados ou sozinho na linha acima). A extração confere que há uma colocação por linha de dados, que a primeira é 1, que não decrescem e que nenhuma excede a quantidade de linhas anteriores + 1. O comparativo de colocação deixou de depender da ordem das linhas.
-* **Validação antes do recálculo** (P2-008-01): `recalcular-publicados.mjs` valida cada modalidade (presente, não vazia, campos obrigatórios, dimensões exatas, números finitos, colocações coerentes) e a coerência com as fontes (SHA-256 e contagem). Faltou algo: `ErroValidacao`, código de saída 3, e nunca "zero divergência". O comando também recusa terminar com sucesso sem nenhuma comparação.
+* **Validação antes do recálculo** (P2-008-01): `recalcular-publicados.mjs` valida cada modalidade (presente, não vazia, campos obrigatórios, dimensões exatas, números finitos, colocações coerentes) e a coerência com as fontes (SHA-256 e contagem). Faltou algo ou não bateu com o manifesto de referência (§7): `ErroValidacao`, código de saída 3, e nunca "zero divergência". O comando também recusa terminar com sucesso sem nenhuma comparação.
 * Limite: a extração depende do layout de texto do `pdftotext`. Uma mudança de layout interrompe a extração em vez de produzir dados parciais.
 
 O recálculo parte das notas publicadas de cada avaliador. Ele valida a fórmula, o descarte por dança, a soma, os descontos (IND, TPO e REG), o arredondamento em três casas e o critério de desempate. Não valida o que cada avaliador lançou na planilha.
@@ -93,3 +93,15 @@ Motor, fórmulas, regulamentos e fase 1: sem alteração. `homologacaoOficial` s
 | P2-008-02 colocação deduzida e colunas extras | Colocação lida do PDF e conferida; Força A exatamente 44 e Força B exatamente 29 colunas (e 5 e 13); exclusão apenas do grupo zerado do Rodeio, declarada | extrator: coluna a mais/menos, colocação ausente/fora de ordem/salto, texto vazio, linha estranha |
 | P3-008-03 "194" superestimava a evidência externa | Relatório separa 191 comparações derivadas do PDF, 3 verificações internas (música não aplicável) e 70 colocações | teste de contagens e saída do comando |
 | P3-008-04 fontes sem identificação | `fontes` com nome, SHA-256, tamanho, extraídos e excluídos por PDF (§1.1 e §1.2); PDFs originais entregues à parte, fora do repositório público | teste da fixture; reextração opcional com `W9_D5_PDFS` |
+
+## 7. Rodada 2 de auditoria (SHA auditado a88af74): matriz de encerramento
+
+P3-008-03 segue encerrado. Motor, fórmulas, regulamentos, fase 1 e assinatura: sem alteração. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado residual | Correção | Regressão (aceita no a88af74, recusada agora) |
+|---|---|---|
+| P2-008-01 completude vinda do próprio JSON | `validacao/manifesto-referencia-d5.json`, versionado à parte, fixa por relatório nome, SHA-256, tamanho e quantidades de registros e exclusões. O validador exige que entrada e metadados batam com o manifesto, não com o que o JSON declara | remover o último grupo da Entrada, reduzir `registros_extraidos` para 38 e manter o SHA: `ErroValidacao`, comando sai com 3. Idem para as outras modalidades e para excesso |
+| P2-008-02 exclusão e sinal | A desistência do Rodeio só é exclusão no formato exato: 4 valores, todos 0,000, sem colocação, e exatamente 1 por relatório. Outra linha zerada (1, 2, 3 ou 13 valores, com colocação, ou em outra modalidade) interrompe. Valor com sinal negativo (hífen, menos ou travessão) interrompe a extração; o validador também recusa negativos | duas linhas com um único 0,000 no Rodeio; 0 ou 2 desistências; `-0,100` |
+| P3-008-04 metadados | `validarFonte`: nome (.pdf), SHA-256, tamanho positivo, extraídos inteiro positivo, excluídos inteiro não negativo, lista de justificativas com motivo e quantidade, soma igual a `registros_excluidos`, e tudo igual ao manifesto | sem nome, sem justificativas, `registros_excluidos = -7`, tamanho 0, soma divergente |
+
+Limite: o manifesto vale para este corpus (4 relatórios do 39º ENART). Outro corpus exige outro manifesto, definido por quem audita, antes de rodar a validação.

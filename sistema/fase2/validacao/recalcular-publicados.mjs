@@ -7,6 +7,12 @@
 // conferida com a das fontes). Faltou campo, modalidade vazia ou estrutura incompleta → ErroValidacao, nunca
 // "zero divergência". O relatório separa o que veio dos PDFs do que é verificação interna.
 import { readFileSync } from 'node:fs';
+import { EXCLUSOES_ESPERADAS } from './extrair-publicados.mjs';
+
+// Manifesto de referência, versionado à parte: independe do JSON de entrada. Fixa, por relatório, o arquivo, o SHA-256,
+// o tamanho e as quantidades esperadas de registros e de exclusões. Perder um registro E reduzir a contagem declarada no
+// próprio JSON não passa: a quantidade esperada vem daqui.
+export const MANIFESTO = JSON.parse(readFileSync(new URL('./manifesto-referencia-d5.json', import.meta.url), 'utf8'));
 import { notaFinal, agregar } from '../../fase1/src/calculo.js';
 import { ordenar } from '../../fase1/src/classificacao.js';
 
@@ -15,7 +21,9 @@ export class ErroValidacao extends Error {
 }
 
 const milesimos = (x) => Math.round(x * 1000);
-const num = (x) => typeof x === 'number' && Number.isFinite(x);
+// Números publicados nunca são negativos nestes relatórios (descontos entram como valor positivo).
+const num = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+const inteiro = (x, min) => Number.isInteger(x) && x >= min;
 
 // tipo → esquema. `dim` = [danças, avaliadores]; `publicados` = campos que o PDF traz e que são comparados.
 export const ESQUEMAS = {
@@ -86,16 +94,41 @@ export function recalcularModalidade(chave, linhas) {
   return { modalidade: e.nome, chave, linhas: linhas.length, comparacoesPdf, verificacoesInternas, classificacoes, achados };
 }
 
-export function recalcularTudo(dados) {
+// Metadados de uma fonte: validados por inteiro e contra o manifesto (independente do JSON).
+export function validarFonte(chave, f, ref) {
+  const p = [], at = (c) => `${chave}.fontes.${c}`;
+  if (!f || typeof f !== 'object') return [`${chave}: fonte ausente.`];
+  if (typeof f.arquivo !== 'string' || !/^[\w.-]+\.pdf$/.test(f.arquivo)) p.push(`${at('arquivo')}: nome do arquivo ausente ou inválido.`);
+  if (!/^[0-9a-f]{64}$/.test(f.sha256 || '')) p.push(`${at('sha256')}: SHA-256 ausente ou inválido.`);
+  if (!inteiro(f.bytes, 1)) p.push(`${at('bytes')}: tamanho ausente ou não positivo.`);
+  if (!inteiro(f.registros_extraidos, 1)) p.push(`${at('registros_extraidos')}: inteiro positivo esperado.`);
+  if (!inteiro(f.registros_excluidos, 0)) p.push(`${at('registros_excluidos')}: inteiro não negativo esperado (${f.registros_excluidos}).`);
+  if (!Array.isArray(f.exclusoes)) p.push(`${at('exclusoes')}: lista de justificativas ausente.`);
+  else {
+    for (const [i, x] of f.exclusoes.entries()) {
+      if (!x || typeof x.motivo !== 'string' || !x.motivo.trim()) p.push(`${at('exclusoes')}[${i}]: justificativa ausente.`);
+      if (!x || !inteiro(x.quantidade, 1)) p.push(`${at('exclusoes')}[${i}]: quantidade inválida.`);
+    }
+    const soma = f.exclusoes.reduce((t, x) => t + (x && Number.isInteger(x.quantidade) ? x.quantidade : 0), 0);
+    if (inteiro(f.registros_excluidos, 0) && soma !== f.registros_excluidos) p.push(`${at('exclusoes')}: as justificativas somam ${soma}, mas registros_excluidos é ${f.registros_excluidos}.`);
+  }
+  if (!ref) { p.push(`${chave}: sem entrada no manifesto de referência.`); return p; }
+  for (const c of ['arquivo', 'sha256', 'bytes', 'registros_extraidos', 'registros_excluidos']) if (f[c] !== ref[c]) p.push(`${at(c)}: ${JSON.stringify(f[c])} difere do manifesto de referência (${JSON.stringify(ref[c])}).`);
+  if (Array.isArray(f.exclusoes) && JSON.stringify(f.exclusoes) !== JSON.stringify(ref.exclusoes)) p.push(`${at('exclusoes')}: difere do manifesto de referência.`);
+  return p;
+}
+
+export function recalcularTudo(dados, manifesto = MANIFESTO) {
   const problemas = [];
   if (!dados || typeof dados !== 'object') throw new ErroValidacao(['entrada inválida: objeto esperado.']);
   const fontes = dados.fontes;
-  if (!fontes || typeof fontes !== 'object') problemas.push('fontes ausentes: o JSON precisa trazer, por modalidade, o SHA-256 do PDF e as contagens de extraídos/excluídos.');
+  if (!fontes || typeof fontes !== 'object') problemas.push('fontes ausentes: o JSON precisa trazer, por modalidade, nome, SHA-256, tamanho e contagens.');
   for (const k of Object.keys(ESQUEMAS)) {
+    const ref = manifesto?.fontes?.[k];
     problemas.push(...validarModalidade(k, dados[k]));
-    const f = fontes && fontes[k];
-    if (fontes && (!f || !/^[0-9a-f]{64}$/.test(f.sha256 || '') || !Number.isInteger(f.registros_extraidos) || !Number.isInteger(f.registros_excluidos))) problemas.push(`${k}: fonte sem sha256 ou sem contagens de registros.`);
-    else if (f && Array.isArray(dados[k]) && f.registros_extraidos !== dados[k].length) problemas.push(`${k}: ${dados[k].length} linhas na entrada, mas a fonte declara ${f.registros_extraidos} extraídas.`);
+    if (fontes) problemas.push(...validarFonte(k, fontes[k], ref));
+    if (ref && Array.isArray(dados[k]) && dados[k].length !== ref.registros_extraidos) problemas.push(`${k}: ${dados[k].length} linhas na entrada, mas o manifesto de referência exige ${ref.registros_extraidos}.`);
+    if (ref && ref.registros_excluidos !== EXCLUSOES_ESPERADAS[k]) problemas.push(`${k}: o manifesto declara ${ref.registros_excluidos} exclusão(ões), mas o relatório admite ${EXCLUSOES_ESPERADAS[k]}.`);
   }
   if (problemas.length) throw new ErroValidacao(problemas);
   return Object.keys(ESQUEMAS).map((k) => recalcularModalidade(k, dados[k]));

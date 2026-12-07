@@ -5,8 +5,8 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { recalcularTudo, recalcularModalidade, validarModalidade, totais, ErroValidacao } from '../validacao/recalcular-publicados.mjs';
-import { dtForcaA, dtForcaB, entrada, rodeio, extrairPasta, ErroExtracao } from '../validacao/extrair-publicados.mjs';
+import { recalcularTudo, recalcularModalidade, validarModalidade, validarFonte, totais, ErroValidacao, MANIFESTO } from '../validacao/recalcular-publicados.mjs';
+import { dtForcaA, dtForcaB, entrada, rodeio, extrairPasta, ErroExtracao, EXCLUSOES_ESPERADAS } from '../validacao/extrair-publicados.mjs';
 
 const dados = () => JSON.parse(readFileSync(new URL('./fixtures/publicados-anonimos.json', import.meta.url), 'utf8'));
 const CLI = new URL('../validacao/recalcular-publicados.mjs', import.meta.url).pathname;
@@ -100,9 +100,9 @@ test('D5 (P2-008-01): as fontes (SHA-256 e contagens) são obrigatórias e preci
   const semFontes = dados(); delete semFontes.fontes;
   assert.throws(() => recalcularTudo(semFontes), (e) => /fontes ausentes/.test(e.message));
   const contagem = dados(); contagem.fontes.entrada_forca_a.registros_extraidos = 40;
-  assert.throws(() => recalcularTudo(contagem), (e) => /declara 40/.test(e.message));
+  assert.throws(() => recalcularTudo(contagem), (e) => /registros_extraidos.*difere do manifesto/.test(e.message));
   const sha = dados(); sha.fontes.rodeio_adulto.sha256 = 'abc';
-  assert.throws(() => recalcularTudo(sha), (e) => /sem sha256/.test(e.message));
+  assert.throws(() => recalcularTudo(sha), (e) => /SHA-256 ausente ou inválido/.test(e.message));
 });
 
 test('D5 (P2-008-01): o comando falha (≠0) com entrada vazia ou incompleta e passa com a fixture íntegra', () => {
@@ -185,6 +185,79 @@ test('D5 (P2-008-02): entrada e rodeio — exclusão só do grupo zerado, declar
   assert.throws(() => rodeio([textoDe(R, 'R', { v: ',' }), '    CTG X   1ª   9,000   3,000   2,000   1,000'].join('\n')), ErroExtracao);
   // A linha zerada só é aceita no rodeio; na Força A é erro de coluna.
   assert.throws(() => dtForcaA([textoDe(A(), 'A'), zerada].join('\n')), ErroExtracao);
+});
+
+// ---- Rodada 2 de auditoria (a88af74): os contraexemplos do auditor ----
+const roda = (obj) => { const dir = mkdtempSync(join(tmpdir(), 'w9d5-')); const f = join(dir, 'e.json'); writeFileSync(f, JSON.stringify(obj)); return spawnSync(process.execPath, [CLI, f], { encoding: 'utf8' }); };
+
+test('D5 (P2-008-01 r2): perder o último grupo da Entrada e reduzir a contagem do próprio JSON (mantendo o SHA) é recusado pelo manifesto independente', () => {
+  const d = dados();
+  d.entrada_forca_a.pop(); d.fontes.entrada_forca_a.registros_extraidos = 38;
+  assert.throws(() => recalcularTudo(d), (e) => e instanceof ErroValidacao && /registros_extraidos.*difere do manifesto/.test(e.message) && /38 linhas.*exige 39/.test(e.message));
+  const r = roda(d); assert.equal(r.status, 3); assert.match(r.stderr, /ErroValidacao/);
+  // O mesmo para qualquer modalidade, e para excesso.
+  for (const k of ['dt_forca_a_finalissima', 'dt_forca_b_bloco4', 'rodeio_adulto']) {
+    const x = dados(); x[k].pop(); x.fontes[k].registros_extraidos--;
+    assert.throws(() => recalcularTudo(x), ErroValidacao, k);
+  }
+  const mais = dados(); mais.entrada_forca_a.push({ ...mais.entrada_forca_a[0], pos: 40 }); mais.fontes.entrada_forca_a.registros_extraidos = 40;
+  assert.throws(() => recalcularTudo(mais), ErroValidacao);
+  assert.deepEqual(Object.fromEntries(Object.entries(MANIFESTO.fontes).map(([k, f]) => [k, [f.registros_extraidos, f.registros_excluidos]])), { dt_forca_a_finalissima: [20, 0], dt_forca_b_bloco4: [8, 0], entrada_forca_a: [39, 0], rodeio_adulto: [3, 1] });
+  assert.equal(roda(dados()).status, 0);
+});
+
+const zerada4 = '    CTG DESISTENTE   CIDADE   1ª   0,000   0,000   0,000   0,000';
+const textoRodeio = (extra = []) => [textoDe(dados().rodeio_adulto, 'R', { v: ',' }), ...extra].join('\n');
+test('D5 (P2-008-02 r2): só o formato específico da desistência do Rodeio é exclusão; linhas zeradas incompletas ou extras interrompem', () => {
+  assert.equal(rodeio(textoRodeio([zerada4])).excluidos.length, 1);
+  for (const linha of ['    CTG X   0,000', '    CTG X   0,000   0,000', '    CTG X   0,000   0,000   0,000', '    CTG X   ' + Array(13).fill('0,000').join('   '), '5   CTG X   0,000   0,000   0,000   0,000']) {
+    assert.throws(() => rodeio(textoRodeio([zerada4, linha])), (e) => e instanceof ErroExtracao && /linha zerada|colocações/.test(e.message), linha);
+    assert.throws(() => rodeio(textoRodeio([linha])), ErroExtracao, 'sozinha: ' + linha);
+  }
+  // Contraexemplo do auditor: duas linhas com um único 0,000, somadas aos três resultados válidos.
+  assert.throws(() => rodeio(textoRodeio(['    X   0,000', '    Y   0,000'])), ErroExtracao);
+  // Duas desistências no formato correto também não: o relatório tem exatamente 1.
+  assert.throws(() => rodeio(textoRodeio([zerada4, zerada4])), (e) => /2 exclusão\(ões\).*exatamente 1/.test(e.message));
+  // E nenhuma desistência onde o relatório tem uma também é inconsistente.
+  assert.throws(() => rodeio(textoRodeio()), (e) => /0 exclusão\(ões\).*exatamente 1/.test(e.message));
+  assert.equal(EXCLUSOES_ESPERADAS.rodeio_adulto, 1);
+  // Nas demais modalidades nenhuma linha zerada é aceita.
+  for (const f of [dtForcaA, dtForcaB, entrada]) assert.throws(() => f([textoDe(A(), 'A'), zerada4].join('\n')), ErroExtracao);
+});
+
+test('D5 (P2-008-02 r2): valor negativo nunca é lido como positivo (rejeitado na extração e na validação)', () => {
+  const linhas = A();
+  for (const sinal of ['-', '\u2212', '\u2013']) {
+    const t = textoDe(linhas, 'A', { mexer: (v, i) => v }).replace(/(\d\.\d{3})/, (m0) => m0).replace(/ 3\.000/, ` ${sinal}0.100`);
+    assert.throws(() => dtForcaA(t), (e) => e instanceof ErroExtracao && /negativo/.test(e.message), 'sinal ' + sinal.charCodeAt(0));
+  }
+  assert.throws(() => entrada(textoDe(dados().entrada_forca_a.slice(0, 3), 'E').replace(/ (\d)\.(\d{3})/, ' -$1.$2')), (e) => /negativo/.test(e.message));
+  assert.throws(() => rodeio(textoRodeio([zerada4]).replace(/ 3,\d{3}/, ' -0,100')), (e) => /negativo/.test(e.message));
+  const d = dados(); d.entrada_forca_a[0].ind = -0.1;
+  assert.throws(() => recalcularTudo(d), (e) => e instanceof ErroValidacao && /\.ind/.test(e.message));
+  const n = dados(); n.dt_forca_a_finalissima[0].publicado.total = -1;
+  assert.throws(() => recalcularTudo(n), ErroValidacao);
+});
+
+test('D5 (P3-008-04 r2): os metadados das fontes são validados por inteiro e contra o manifesto', () => {
+  const quebrar = (fn, re, k = 'rodeio_adulto') => { const d = dados(); fn(d.fontes[k]); assert.throws(() => recalcularTudo(d), (e) => e instanceof ErroValidacao && re.test(e.message), String(re)); assert.equal(roda(d).status, 3); };
+  // O contraexemplo do auditor: sem nome, sem justificativas e com exclusões negativas.
+  quebrar((f) => { delete f.arquivo; delete f.exclusoes; f.registros_excluidos = -7; }, /arquivo.*ausente[^]*registros_excluidos.*não negativo[^]*exclusoes.*ausente/);
+  quebrar((f) => { delete f.arquivo; }, /fontes\.arquivo: nome/);
+  quebrar((f) => { delete f.exclusoes; }, /exclusoes: lista de justificativas ausente/);
+  quebrar((f) => { f.registros_excluidos = -1; }, /não negativo/);
+  quebrar((f) => { f.bytes = 0; }, /tamanho ausente ou não positivo/);
+  quebrar((f) => { delete f.bytes; }, /tamanho/);
+  quebrar((f) => { f.sha256 = 'a'.repeat(64); }, /sha256.*difere do manifesto/);
+  quebrar((f) => { f.arquivo = 'outro.pdf'; }, /arquivo.*difere do manifesto/);
+  quebrar((f) => { f.exclusoes[0].motivo = ' '; }, /justificativa ausente/);
+  quebrar((f) => { f.exclusoes[0].quantidade = 2; }, /somam 2, mas registros_excluidos é 1/);
+  quebrar((f) => { f.exclusoes = []; }, /somam 0, mas registros_excluidos é 1/);
+  quebrar((f) => { f.registros_excluidos = 0; f.exclusoes = []; }, /registros_excluidos.*difere do manifesto/);
+  quebrar((f) => { f.registros_extraidos = 0; }, /inteiro positivo/, 'entrada_forca_a');
+  quebrar((f) => { f.registros_extraidos = 1.5; }, /inteiro positivo/, 'dt_forca_b_bloco4');
+  assert.deepEqual(validarFonte('rodeio_adulto', dados().fontes.rodeio_adulto, MANIFESTO.fontes.rodeio_adulto), []);
+  assert.ok(validarFonte('x', null, null).length);
 });
 
 // Com os PDFs originais disponíveis (fora do repositório): reextrai e compara com a fixture e com os SHA-256 registrados.

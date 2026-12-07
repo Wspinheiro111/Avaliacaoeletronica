@@ -15,9 +15,18 @@ import { basename, join } from 'node:path';
 
 export class ErroExtracao extends Error { constructor(msg) { super(msg); this.name = 'ErroExtracao'; } }
 
+const FORMATO_DESISTENCIA = 4;
+export const MOTIVO_DESISTENCIA = 'apresentação não realizada: todas as notas publicadas são 0,000';
+export const EXCLUSOES_ESPERADAS = { dt_forca_a_finalissima: 0, dt_forca_b_bloco4: 0, entrada_forca_a: 0, rodeio_adulto: 1 };
 export const COLUNAS = { dt_forca_a_finalissima: 44, dt_forca_b_bloco4: 29, entrada_forca_a: 5, rodeio_adulto: 13 };
 const NUM = /\d+[.,]\d{3}/g;
-const numeros = (l) => (l.match(NUM) || []).map((s) => Number(s.replace(',', '.')));
+// Sinal negativo: nenhum campo publicado destes relatórios é negativo (descontos aparecem como valor positivo). Um valor
+// negativo não pode ser lido como positivo em silêncio: a extração é interrompida.
+const NEGATIVO = /(?<![\w])[-\u2212\u2013]\s?\d+[.,]\d{3}/;
+const numeros = (l) => {
+  if (NEGATIVO.test(l)) throw new ErroExtracao(`valor negativo na linha "${l.replace(/[A-Za-zÀ-ú]+/g, '·').trim().slice(0, 60)}": não é permitido nestes relatórios e não será lido como positivo.`);
+  return (l.match(NUM) || []).map((s) => Number(s.replace(',', '.')));
+};
 // Colocação publicada: inteiro no começo da linha (até 3 espaços de recuo), sozinho ou seguido de texto.
 // "24º" (cabeçalho), datas "22/11/2026" e linhas de números não casam.
 const COLOCACAO = /^ {0,3}(\d{1,3})(?=\s|$)/;
@@ -36,8 +45,13 @@ function lerTabela(texto, chave, { permitirZeradas = false } = {}) {
     const v = numeros(l);
     const m = COLOCACAO.exec(l);
     if (!v.length) { if (m) colocacoes.push(Number(m[1])); continue; }
-    // Grupo que não se apresentou: o PDF traz só zeros (sem notas individuais). Exclusão declarada, nunca silenciosa.
-    if (permitirZeradas && v.every((x) => x === 0)) { excluidos.push({ motivo: 'apresentação não realizada: todas as notas publicadas são 0,000', quantidade: 1 }); continue; }
+    // Grupo que não se apresentou: formato ESPECÍFICO do relatório do Rodeio — exatamente 4 valores (3 totais por quesito e o
+    // total geral), todos 0,000, e linha sem colocação. Qualquer outra linha zerada (1, 2, 3 ou 13 valores, ou com colocação)
+    // não é exclusão: é erro.
+    if (v.every((x) => x === 0)) {
+      if (permitirZeradas && v.length === FORMATO_DESISTENCIA && !m) { excluidos.push({ motivo: MOTIVO_DESISTENCIA, quantidade: 1 }); continue; }
+      throw new ErroExtracao(`${chave}: linha zerada com ${v.length} valor(es) não corresponde ao formato de apresentação não realizada (${FORMATO_DESISTENCIA} valores 0,000, sem colocação).`);
+    }
     if (v.length !== colunas) throw new ErroExtracao(`${chave}: linha com ${v.length} colunas numéricas (esperado exatamente ${colunas}).`);
     dados.push({ v });
     if (m) colocacoes.push(Number(m[1]));
@@ -73,6 +87,7 @@ export function entrada(texto) {
 }
 export function rodeio(texto) {
   const { dados, colocacoes, excluidos } = lerTabela(texto, 'rodeio_adulto', { permitirZeradas: true });
+  if (excluidos.length !== EXCLUSOES_ESPERADAS.rodeio_adulto) throw new ErroExtracao(`rodeio_adulto: ${excluidos.length} exclusão(ões) de apresentação não realizada; este relatório tem exatamente ${EXCLUSOES_ESPERADAS.rodeio_adulto}.`);
   conferirColocacoes('rodeio_adulto', colocacoes, dados.length);
   return {
     registros: dados.map(({ v }, i) => {
