@@ -145,7 +145,7 @@ function mostrarLogin(perfis, aviso) {
         await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + r.token } }).catch(() => {});
         throw new Error('Perfil sem acesso a esta tela');
       }
-      sessionStorage.setItem(CHAVE, JSON.stringify({ token: r.token, perfil: r.perfil, nome: r.nome, evento: f.get('evento').trim() }));
+      sessionStorage.setItem(CHAVE, JSON.stringify({ token: r.token, perfil: r.perfil, nome: r.nome, evento: f.get('evento').trim(), escopo: r.localScope ?? null }));
       location.reload();
     } catch (e) { limpar(msg, e.message); msg.classList.remove('oculto'); }
   });

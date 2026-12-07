@@ -55,8 +55,19 @@ Schema `w9_fase2` v2 (`sql/fase2-postgres.sql`, manifesto `schema-fase2-postgres
 
 ## 5. O que NÃO está pronto (declarado)
 
-1. **Tela do avaliador para reassinar.** A fase 1 está congelada e a tela dela (`fase1.js`) só conhece `/api/planilhas/:id/enviar`. A API de reassinatura aceita o mesmo corpo; falta a tela (fase 2 ou ajuste futuro da fase 1). Hoje a reassinatura é por API e o aviso ao avaliador é a lista `GET /api/fase2/reaberturas`.
+1. **Tela do avaliador para reassinar:** existe a tela de **reconfirmação** (`/fase2/reconfirmar`, seção 6). Ela reenvia os dados da ficha como estão. **Corrigir valores** (caso do fundamento "equívoco verificado em vídeo") ainda exige um formulário por quesito, que não existe; a API aceita dados novos.
 2. **Leitura direta da fase 1.** `GET /api/planilhas` e `GET /api/planilhas/:id` continuam mostrando a ficha **original** como enviada e verificada (é o histórico preservado). Quem consumir só a fase 1 não vê a reabertura. Precisa de decisão se a fase 1 deve passar a ler a versão vigente.
 3. **Classificação demonstrativa já gerada** antes da reabertura permanece como registro imutável; não é recalculada. A nova classificação usa a versão vigente.
 4. **Quesito já liberado** não reabre por este fluxo (exigiria decisão da comissão sobre o efeito da liberação).
 5. **Confirmação do avaliador por ação própria** (`confirmar_avaliador`) continua recusada: o único caminho é a reassinatura.
+
+## 6. Tela do avaliador: reconfirmar ficha reaberta (`/fase2/reconfirmar`)
+
+Aprovada pelo Will em 07/12/2026: o avaliador, já logado, reconfirma a ficha reaberta sem etapa extra além de conferir.
+
+* Lista só as reaberturas do avaliador logado que aguardam reassinatura: mostra grupo, quesito, fundamento, motivo da coordenação, comentário do revisor, a nota anterior (que fica preservada e deixa de valer) e os itens, descritivos e parecer.
+* O botão só habilita depois do "conferi os dados acima". Ao clicar, a tela envia a **mesma** ficha que ele já assinou (lida de `GET /api/planilhas/:id`) para `POST /api/fase2/reaberturas/:id/enviar`, com o protocolo da fase 1: `preparar_assinatura`, depois o envio. A nota vem sempre calculada pelo servidor.
+* Sem exigência de assinatura individual no evento: nenhum passo a mais (assinatura interna do servidor, como na fase 1). Com chave individual vinculada: o navegador assina o desafio com a chave deste aparelho (a mesma de `/assinatura-local.js`), sem pergunta adicional. Chave ausente neste aparelho: erro claro, "procure a coordenação".
+* Identificador de envio reaproveitado em nova tentativa (idempotência); repetição devolve a versão gravada.
+* **Não mexe na fase 1 nem na regra de assinatura.** Fase 2 só: `public/reconfirmar.{html,js}`, rotas estáticas, o `comum.js` passou a guardar o escopo local do login (usado só para achar a chave do aparelho).
+* Testes: contrato HTTP (`reabertura.test.js`, dados lidos da fase 1 reenviados como estão, nota igual) e dois testes em Chromium (modo interno e modo individual com chave gerada no navegador e vinculada pela coordenação).

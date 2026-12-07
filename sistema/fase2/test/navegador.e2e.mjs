@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
+import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
 
 // Playwright vem do ambiente ("playwright" ou "playwright-core"); W9_CHROMIUM aponta outro Chromium (ex.: CI).
@@ -921,8 +922,74 @@ test('Tela de reabertura (D3): a coordenação reabre uma ficha devolvida, com f
   await foto(page, 'reabertura-depois');
   assert.deepEqual(erros, []);
   // O avaliador não tem acesso à tela.
-  const outro = await abrir(env, 'reabertura', 'i1', pins[0], { esperar: false });
+  const outro = await abrir(env, 'reabertura', 'i2', PIN_EXTRA, { esperar: false });
   t.after(() => outro.ctx.close());
   await outro.page.waitForSelector('#login .erro:not(.oculto)');
-  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso|credenciais inválidas/i);
+  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso/i);
+});
+
+// D3 · tela do avaliador para reconfirmar a ficha reaberta (reenvia os mesmos dados; o servidor recalcula a nota).
+async function prepararReaberta(env, a) {
+  const alvo = a.esperado.find(x => x.quesito === 'interpretacao' && x.usuario_id === 'i2' && x.danca_id === a.dancas[0].id);
+  const ri = env.tokens['rev-interpretacao'], base = '/api/fase2/revisao/' + a.id;
+  const versao = async () => (await env.req(base + '?quesito=interpretacao', 'GET', null, ri)).dados.versao;
+  assert.equal((await env.req(base + '/acoes', 'POST', { quesito: 'interpretacao', acao: 'devolver', escala_id: alvo.id, texto: 'Rever o item 2', versao: await versao() }, ri)).status, 201);
+  return alvo;
+}
+const reabrirPorApi = async (env, a, alvo) => {
+  const r = await env.req('/api/fase2/apresentacoes/' + a.id + '/reabrir', 'POST', { escala_id: alvo.id, fundamento: 'erro_formal_preenchimento', motivo: 'Descritivo do item 2 lançado no quesito errado' }, env.tokens.coord);
+  assert.equal(r.status, 201); return r.dados;
+};
+
+test('Tela de reconfirmação (D3): o avaliador vê o motivo e os dados, só assina depois de conferir, e a nota segue a calculada pelo servidor', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const antes = (await env.req('/api/planilhas/' + alvo.id, 'GET', null, env.tokens.i2)).dados.planilha.nota;
+  const r = await reabrirPorApi(env, a, alvo);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  await page.waitForSelector(`[data-reabertura="${r.id}"]`);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  assert.match(await cartao.innerText(), /Descritivo do item 2 lançado no quesito errado/);
+  assert.match(await cartao.innerText(), /Rever o item 2/);
+  assert.match(await cartao.innerText(), /Item 1:/);
+  assert.equal(await cartao.locator('button').isDisabled(), true, 'sem conferir, o botão fica desabilitado');
+  await foto(page, 'reconfirmar-antes');
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  await page.waitForSelector(`[data-assinada="${r.id}"]`);
+  assert.match(await page.locator(`[data-assinada="${r.id}"]`).innerText(), new RegExp('versão 2 · nota ' + antes.toFixed(3).replace('.', ',')));
+  await foto(page, 'reconfirmar-depois');
+  assert.deepEqual(erros, []);
+  const lista = (await env.req('/api/fase2/reaberturas', 'GET', null, env.tokens.i2)).dados.reaberturas;
+  assert.deepEqual(lista.map(x => x.situacao), ['reassinada']);
+  // Outro avaliador não vê a ficha; a coordenação não entra nesta tela.
+  const outro = await abrir(env, 'reconfirmar', 'coord', PIN_COORD, { esperar: false });
+  t.after(() => outro.ctx.close());
+  await outro.page.waitForSelector('#login .erro:not(.oculto)');
+  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso/i);
+});
+
+test('Tela de reconfirmação (D3): com chave individual vinculada, o navegador assina o desafio sem pedir nada além da conferência', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  // A chave nasce neste navegador (não exportável) e a coordenação a vincula conferindo o fingerprint.
+  const par = await page.evaluate(async () => {
+    const m = await import('/assinatura-local.js');
+    const escopo = JSON.parse(sessionStorage.getItem('w9-fase2-sessao')).escopo;
+    const p = await m.obterOuCriarPar(escopo);
+    return { spki: p.spki, fingerprint: p.fingerprint };
+  });
+  vincularChave(env.db, 'demo', 'i2', par.spki, par.fingerprint);
+  const r = await reabrirPorApi(env, a, alvo);
+  await page.waitForSelector(`[data-reabertura="${r.id}"]`);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  await page.waitForSelector(`[data-assinada="${r.id}"]`);
+  assert.deepEqual(erros, []);
+  const snap = JSON.parse(env.db.prepare('SELECT payload FROM f2_ficha_versao WHERE reabertura_id=?').get(r.id).payload);
+  assert.equal(snap.assinatura_individual.fingerprint, par.fingerprint);
 });

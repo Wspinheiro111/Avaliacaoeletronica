@@ -197,3 +197,26 @@ test('D3: com assinatura individual vinculada, a reassinatura exige prova válid
   assert.equal(snap.reabertura.hash_anterior, r.dados.hash_anterior ?? db.prepare('SELECT hash_anterior FROM f2_reabertura').get().hash_anterior);
   void tokens; void m;
 });
+
+test('D3: reconfirmação pela tela do avaliador — os dados da ficha lida na fase 1 são reenviados como estão e a nota não muda', async t => {
+  const { env, m, alvo, devolver, reabrir, previa } = await cenario(t);
+  const { req, tokens } = env;
+  const original = (await req('/api/planilhas/' + alvo.id, 'GET', null, tokens.i1)).dados;
+  assert.equal((await devolver()).status, 201);
+  const r = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  // Só o avaliador designado vê a ficha reaberta como pendente na lista da fase 2.
+  const lista = (await req('/api/fase2/reaberturas', 'GET', null, tokens.i1)).dados.reaberturas;
+  assert.deepEqual(lista.map(x => [x.id, x.situacao]), [[r.id, 'aguarda_reassinatura']]);
+  assert.equal((await req('/api/fase2/reaberturas', 'GET', null, tokens.i2)).dados.reaberturas.length, 0);
+
+  const ficha = (await req('/api/planilhas/' + alvo.id, 'GET', null, tokens.i1)).dados;
+  assert.equal(ficha.planilha.nota, original.planilha.nota);
+  const corpo = { versao: r.versao_anterior, manifesto_hash: ficha.cabecalho.manifesto_hash, dados: ficha.planilha.dados, requisicao: rid() };
+  const prep = await req(`/api/fase2/reaberturas/${r.id}/enviar`, 'POST', { ...corpo, preparar_assinatura: true }, tokens.i1);
+  assert.equal(prep.status, 200); assert.equal(prep.dados.modo, 'interno'); assert.equal(prep.dados.nota, original.planilha.nota);
+  const fim = await req(`/api/fase2/reaberturas/${r.id}/enviar`, 'POST', corpo, tokens.i1);
+  assert.equal(fim.status, 200, JSON.stringify(fim.dados));
+  assert.equal(fim.dados.versao, r.versao_anterior + 1); assert.equal(fim.dados.nota, original.planilha.nota);
+  const depois = (await previa()).dados;
+  assert.equal(depois.completa, true);
+});
