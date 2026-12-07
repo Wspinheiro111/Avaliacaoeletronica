@@ -105,3 +105,13 @@ P3-008-03 segue encerrado. Motor, fórmulas, regulamentos, fase 1 e assinatura: 
 | P3-008-04 metadados | `validarFonte`: nome (.pdf), SHA-256, tamanho positivo, extraídos inteiro positivo, excluídos inteiro não negativo, lista de justificativas com motivo e quantidade, soma igual a `registros_excluidos`, e tudo igual ao manifesto | sem nome, sem justificativas, `registros_excluidos = -7`, tamanho 0, soma divergente |
 
 Limite: o manifesto vale para este corpus (4 relatórios do 39º ENART). Outro corpus exige outro manifesto, definido por quem audita, antes de rodar a validação.
+
+## 8. Rodada 3 de auditoria (SHA auditado 88ac6d4): matriz de encerramento
+
+P2-008-01, P3-008-04 e P3-008-03 seguem encerrados. Motor, fórmulas, regulamentos, fase 1 e assinatura: sem alteração. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado residual | Correção | Regressão (aceita no 88ac6d4, recusada agora) |
+|---|---|---|
+| P2-008-02 sinal negativo vazava como positivo | `NEGATIVO` passa a `/(?<![\w])[-‐-―−﹣－]\s*\d+[.,]\d{3}/`: qualquer traço Unicode (inclui U+2013 e U+2014), menos U+2212 e variantes, seguido de qualquer quantidade de espaços ou tabulações antes do número, com ponto ou vírgula decimal | `publicados.test.js`: 10 sinais × 8 espaçamentos (nenhum, 1 e 2 espaços, tabs, espaço+tab, NBSP) × 2 separadores, no extrator completo (`entrada`, `dtForcaA`, `rodeio`), cada caso exigindo `ErroExtracao` "negativo"; hífen dentro de nome continua válido |
+
+Reextração dos 4 PDFs originais: idêntica, byte a byte, à fixture (191 comparações + 3 verificações internas + 70 colocações, 0 divergência).

@@ -22,7 +22,7 @@ export const COLUNAS = { dt_forca_a_finalissima: 44, dt_forca_b_bloco4: 29, entr
 const NUM = /\d+[.,]\d{3}/g;
 // Sinal negativo: nenhum campo publicado destes relatórios é negativo (descontos aparecem como valor positivo). Um valor
 // negativo não pode ser lido como positivo em silêncio: a extração é interrompida.
-const NEGATIVO = /(?<![\w])[-\u2212\u2013]\s?\d+[.,]\d{3}/;
+const NEGATIVO = /(?<![\w])[-\u2010-\u2015\u2212\uFE63\uFF0D]\s*\d+[.,]\d{3}/; // hífen, traços U+2010–2015 (inclui U+2013 e U+2014), menos U+2212 e variantes; qualquer quantidade de espaços ou tabulações
 const numeros = (l) => {
   if (NEGATIVO.test(l)) throw new ErroExtracao(`valor negativo na linha "${l.replace(/[A-Za-zÀ-ú]+/g, '·').trim().slice(0, 60)}": não é permitido nestes relatórios e não será lido como positivo.`);
   return (l.match(NUM) || []).map((s) => Number(s.replace(',', '.')));

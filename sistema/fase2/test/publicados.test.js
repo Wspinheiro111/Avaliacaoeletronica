@@ -239,6 +239,34 @@ test('D5 (P2-008-02 r2): valor negativo nunca é lido como positivo (rejeitado n
   assert.throws(() => recalcularTudo(n), ErroValidacao);
 });
 
+// Rodada 3: o auditor executou as funções reais com 16 combinações; 10 viravam positivas. Aqui, o extrator completo (e o recálculo
+// em seguida) com todos os sinais, espaçamentos e separadores decimais.
+const SINAIS = ['-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\u2212', '\uFE63', '\uFF0D'];
+const ESPACOS = ['', ' ', '  ', '\t', '\t\t', ' \t ', '\u00A0', '\u00A0\u00A0'];
+test('D5 (P2-008-02 r3): nenhum sinal negativo, com qualquer espaçamento e separador decimal, vira positivo no extrator completo', () => {
+  // Um valor-marcador (7.777) ocupa a posição do número que vira negativo; depois é trocado por "<sinal><espaço>0,100".
+  const MARCA = 7.777;
+  const E = dados().entrada_forca_a.slice(0, 4);
+  const injeta = (txt, sep, sinal, esp) => {
+    const alvo = fmt(MARCA, sep); assert.equal(txt.split(alvo).length, 2, 'o marcador deve aparecer exatamente uma vez');
+    return txt.replace(alvo, `${sinal}${esp}0${sep}100`);
+  };
+  const ultimoDa = (tipo) => (v, i) => (i === 1 ? [...v.slice(0, -1), MARCA] : v);
+  let n = 0;
+  for (const sinal of SINAIS) for (const esp of ESPACOS) for (const sep of ['.', ',']) {
+    const ctx = JSON.stringify({ sinal, esp, sep });
+    const ehNeg = (e) => e instanceof ErroExtracao && /negativo/.test(e.message);
+    assert.throws(() => entrada(injeta(textoDe(E, 'E', { v: sep, mexer: ultimoDa('E') }), sep, sinal, esp)), ehNeg, 'Entrada ' + ctx);
+    assert.throws(() => dtForcaA(injeta(textoDe(A(), 'A', { v: sep, mexer: ultimoDa('A') }), sep, sinal, esp)), ehNeg, 'Força A ' + ctx);
+    const R = dados().rodeio_adulto.map((r, i) => (i === 1 ? { ...r, publicado: { ...r.publicado, total: MARCA } } : r));
+    assert.throws(() => rodeio([textoDe(R, 'R', { v: sep }), zerada4].join('\n').replace(fmt(MARCA, sep), `${sinal}${esp}0${sep}100`)), ehNeg, 'Rodeio ' + ctx);
+    n++;
+  }
+  assert.equal(n, SINAIS.length * ESPACOS.length * 2);
+  // Hífen em nome, ao lado de texto, continua válido (não é número negativo).
+  assert.equal(entrada(textoDe(E, 'E').replace(/NOME DA ENTIDADE/g, 'CTG A-B 10 - Bloco 4')).registros.length, 4);
+});
+
 test('D5 (P3-008-04 r2): os metadados das fontes são validados por inteiro e contra o manifesto', () => {
   const quebrar = (fn, re, k = 'rodeio_adulto') => { const d = dados(); fn(d.fontes[k]); assert.throws(() => recalcularTudo(d), (e) => e instanceof ErroValidacao && re.test(e.message), String(re)); assert.equal(roda(d).status, 3); };
   // O contraexemplo do auditor: sem nome, sem justificativas e com exclusões negativas.
