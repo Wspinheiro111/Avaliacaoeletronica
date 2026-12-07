@@ -13,7 +13,7 @@ import { previa } from '../../fase1/src/apuracao.js';
 import { gerarClassificacao } from '../../fase1/src/classificacao.js';
 import { comprovante, lerCodigo } from '../../fase1/src/comprovante.js';
 import { chaveRegistro, equalHex } from '../../fase1/src/seguranca-registros.js';
-import { criarVerificadorEfetivo, eventoTemReabertura, escalaTemReabertura, reabrirFicha, reassinarFicha, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
+import { criarVerificadorEfetivo, reabrirFicha, reassinarFicha, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
 import { lerConfiguracao, salvarConfiguracao, duplicarConfiguracao, eventosDaOrganizacao } from './rodeio.js';
 import { listarParaRevisao, painelRevisao, registrarAcao, liberarQuesito } from './revisao.js';
 import { painelCoordenacao, acaoTablado } from './coordenacao.js';
@@ -119,20 +119,34 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
   }
 
   // D3: depois de uma reabertura, a prévia, a classificação e o comprovante precisam usar a versão VIGENTE da ficha.
-  // Estas quatro rotas da fase 1 só são assumidas pela fase 2 quando o evento (ou a ficha) tem reabertura registrada;
-  // sem reabertura, a requisição segue intacta para a fase 1. A fase 1 continua fazendo a conta (previa/gerarClassificacao).
+  // Estas quatro rotas da fase 1 são SEMPRE assumidas pela fase 2 (com ou sem reabertura registrada): o corpo é lido primeiro e
+  // a escolha da versão vigente acontece dentro da mesma transação que apura ou confere o comprovante. Assim, uma reabertura
+  // que chega enquanto o corpo ainda trafega não deixa a nota invalidada voltar ao cálculo. Sem reabertura, o verificador
+  // efetivo devolve exatamente o da fase 1; a fase 1 continua fazendo a conta (previa/gerarClassificacao), sem alteração.
   const acessoFicha = (u, escalaId) => {
     const s = db.prepare('SELECT * FROM escala WHERE id=? AND evento_id=?').get(escalaId, u.evento_id);
     if (!s || !(u.perfil === 'coordenador' || (u.perfil === 'avaliador' && u.id === s.usuario_id && u.quesito === s.quesito))) fail(404, 'Ficha indisponível');
     return s;
   };
+  // Mesmo comportamento da fase 1 para estas rotas: com PostgreSQL, o escritor ocupado é aguardado por até 1,5 s antes de recusar.
+  const indisponivelPg = e => e instanceof AggregateError ? e.errors.some(indisponivelPg)
+    : /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|W9_PG_DURABILIDADE|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e.code ?? '');
+  async function escreverAguardando(req, u, fn) {
+    const prazo = performance.now() + 1500;
+    for (;;) {
+      try { return escrever(req, u, fn); } catch (e) {
+        if (e.code !== 'W9_PG_ESCRITOR_OCUPADO' || performance.now() >= prazo) throw e;
+        await new Promise(r => setTimeout(r, 25));
+      }
+    }
+  }
   async function assumirRotaFase1(req, res, path, m) {
     const ap = path.match(/^\/api\/apresentacoes\/([^/]+)\/previa$/), cmp = path.match(/^\/api\/planilhas\/([^/]+)\/comprovante$/);
     const previaR = m === 'POST' && ap, classR = m === 'POST' && path === '/api/classificacoes-demo', compR = m === 'GET' && cmp, verifR = m === 'POST' && path === '/api/comprovantes/verificar';
     if (!previaR && !classR && !compR && !verifR) return false;
     let u; try { u = leitura(() => usuarioDaSessao(db, req)); } catch { return false; } // sessão inválida: a fase 1 responde
-    if (compR ? !leitura(() => escalaTemReabertura(db, u.evento_id, cmp[1])) : !leitura(() => eventoTemReabertura(db, u.evento_id))) return false;
     try {
+      if ((previaR || classR) && u.perfil !== 'coordenador') fail(403, 'Somente coordenação'); // antes de ler o corpo, como na fase 1
       if (compR) { const v = leitura(() => { acessoFicha(u, cmp[1]); return verificar(u.evento_id, cmp[1]); }); if (v.estado === 'reaberta') fail(409, 'Ficha reaberta: comprovante da versão anterior invalidado até a reassinatura', { code: CODIGO_FICHA_REABERTA }); return enviar(res, 200, comprovante(v, cmp[1])), true; }
       const b = await corpo(req, 128000);
       if (verifR) {
@@ -142,12 +156,12 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
         if (v.estado !== 'verificado' || !equalHex(c.hash, v.hash)) fail(409, 'Código não corresponde ao registro autenticado');
         return enviar(res, 200, comprovante(v, c.id)), true;
       }
-      if (!b || typeof b !== 'object' || Array.isArray(b)) fail(400, 'Dados inválidos');
-      if (previaR) return enviar(res, 200, escrever(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return previa(db, x, ap[1], b, idEscala => verificar(x.evento_id, idEscala)); })), true;
-      const r = escrever(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return gerarClassificacao(db, x, b, idEscala => verificar(x.evento_id, idEscala), mac); });
+      if (previaR) return enviar(res, 200, await escreverAguardando(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return previa(db, x, ap[1], b, idEscala => verificar(x.evento_id, idEscala)); })), true;
+      const r = await escreverAguardando(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return gerarClassificacao(db, x, b, idEscala => verificar(x.evento_id, idEscala), mac); });
       return enviar(res, r.ranking ? 201 : 200, r), true;
     } catch (e) {
       if (res.headersSent) { res.end(); return true; }
+      if (db.backend === 'postgresql' && indisponivelPg(e)) return enviar(res, 503, { erro: 'Banco local indisponível. Preserve a cópia local e confirme o estado antes de reenviar.' }), true;
       const status = Number.isInteger(e.status) ? e.status : 500;
       if (status === 500) console.error('fase2:', e);
       enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}) });

@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, randomBytes } from 'node:crypto';
+import http from 'node:http';
 import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
 import { TIPOS_FASE2 } from '../../fase1/src/sync-outbox.js';
@@ -28,6 +29,7 @@ async function cenario(t) {
   const corpoNovo = (o = {}) => ({ versao: 1, dados: dados('interpretacao', { interp: 3.4 }), manifesto_hash: m.hash, requisicao: rid(), ...o });
   return { env, m, alvo, painel, devolver, reabrir, previa, enviarNova, corpoNovo };
 }
+const corpoClassificacao = m => ({ etapa: 'Final', categoria: 'adulta', apresentacoes: [{ id: m.id, manifesto_hash: m.hash, tpo: 0, reg: 0, justificativa: 'teste D3' }] });
 const valido = { fundamento: 'equivoco_verificado_em_video', motivo: 'Vídeo oficial mostra que o item 4 foi lançado no quesito errado' };
 
 test('D3: fluxo completo — devolver, reabrir (coordenação), reassinar (avaliador) e só então a nota entra no cálculo', async t => {
@@ -57,8 +59,11 @@ test('D3: fluxo completo — devolver, reabrir (coordenação), reassinar (avali
   assert.equal(ppendente.unidades.flatMap(u => u.fichas).find(f => f.escala_id === alvo.id).estado, 'reaberta');
   assert.equal((await req(`/api/fase2/revisao/${m.id}/liberar`, 'POST', { quesito: 'interpretacao', manifesto_hash: m.hash, versao: ppendente.versao }, tokens['rev-interpretacao'])).status, 409);
   assert.equal((await req(`/api/planilhas/${alvo.id}/comprovante`, 'GET', null, tokens.i1)).status, 409, 'comprovante da versão anterior invalidado');
-  const classifPendente = await req('/api/classificacoes-demo', 'POST', { etapa: 'Final', categoria: 'adulta', tpo: 0, reg: 0, justificativa: 'teste' }, tokens.coord);
-  assert.ok([200, 201, 400, 409].includes(classifPendente.status));
+  // Classificação com corpo válido (etapa, categoria e a lista de apresentações): incompleta, sem ranking, com a ficha reaberta como pendência.
+  const classifPendente = await req('/api/classificacoes-demo', 'POST', corpoClassificacao(m), tokens.coord);
+  assert.equal(classifPendente.status, 200, JSON.stringify(classifPendente.dados));
+  assert.equal(classifPendente.dados.estado, 'incompleta'); assert.equal(classifPendente.dados.ranking, null);
+  assert.deepEqual(classifPendente.dados.pendencias.flatMap(p => p.pendencias.map(x => [x.id, x.estado])), [[alvo.id, 'reaberta']]);
   // O revisor não pode retirar a devolução de uma ficha já reaberta.
   assert.equal((await req(`/api/fase2/revisao/${m.id}/acoes`, 'POST', { quesito: 'interpretacao', acao: 'retirar_devolucao', escala_id: alvo.id, texto: 'x', versao: ppendente.versao }, tokens['rev-interpretacao'])).status, 409);
 
@@ -93,6 +98,12 @@ test('D3: fluxo completo — devolver, reabrir (coordenação), reassinar (avali
   assert.equal(pdepois.unidades.flatMap(u => u.fichas).find(f => f.escala_id === alvo.id).estado, 'verificado');
   const comp = await req(`/api/planilhas/${alvo.id}/comprovante`, 'GET', null, tokens.i1);
   assert.equal(comp.status, 200); assert.match(JSON.stringify(comp.dados), new RegExp(nova.dados.hash));
+  // A classificação, agora completa, usa a nova versão vigente da ficha (e não a original).
+  const classif = await req('/api/classificacoes-demo', 'POST', corpoClassificacao(m), tokens.coord);
+  assert.equal(classif.status, 201, JSON.stringify(classif.dados));
+  assert.equal(classif.dados.ranking.length, 1); assert.equal(classif.dados.ranking[0].id ?? classif.dados.ranking[0].apresentacao_id, m.id);
+  assert.ok(JSON.stringify(classif.dados.ranking).includes(nova.dados.hash), 'a classificação referencia o hash da nova versão');
+  assert.ok(!JSON.stringify(classif.dados.ranking).includes(registroAntes.hash), 'e não o da versão anterior');
   // O código da versão ANTERIOR deixa de ser aceito como registro autenticado.
   assert.equal((await req('/api/comprovantes/verificar', 'POST', { codigo: `W9-FICHA-V1:${alvo.id}:${registroAntes.hash}` }, tokens.coord)).status, 409);
   assert.equal((await req('/api/comprovantes/verificar', 'POST', { codigo: `W9-FICHA-V1:${alvo.id}:${nova.dados.hash}` }, tokens.coord)).status, 200);
@@ -196,4 +207,49 @@ test('D3: com assinatura individual vinculada, a reassinatura exige prova válid
   assert.equal(snap.assinatura_individual.fingerprint, a.fingerprint);
   assert.equal(snap.reabertura.hash_anterior, r.dados.hash_anterior ?? db.prepare('SELECT hash_anterior FROM f2_reabertura').get().hash_anterior);
   void tokens; void m;
+});
+
+// P2-007-01: a escolha da versão vigente acontece na mesma transação da apuração, depois de lido o corpo HTTP.
+// Cada requisição é enviada em duas partes; a reabertura ocorre enquanto o servidor ainda espera o resto do corpo.
+function enviarFragmentado(env, caminho, token, corpo, aoMeio) {
+  const texto = JSON.stringify(corpo), meio = Math.floor(texto.length / 2), u = new URL(env.base + caminho);
+  return new Promise((resolve, reject) => {
+    const r = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(texto), Authorization: 'Bearer ' + token } }, res => {
+      const partes = []; res.on('data', x => partes.push(x));
+      res.on('end', () => resolve({ status: res.statusCode, dados: JSON.parse(Buffer.concat(partes).toString()) }));
+    });
+    r.on('error', reject);
+    r.write(texto.slice(0, meio));
+    setTimeout(async () => { try { await aoMeio(); r.end(texto.slice(meio)); } catch (e) { reject(e); r.destroy(); } }, 120);
+  });
+}
+
+test('D3 (P2-007-01): reabertura que chega com o corpo da classificação ou da prévia ainda em trânsito exclui a nota anterior', async t => {
+  for (const rota of ['classificacao', 'previa']) {
+    const { env, m, alvo, devolver, reabrir, painel } = await cenario(t);
+    assert.equal((await devolver()).status, 201);
+    const corpo = rota === 'previa' ? { tpo: 0, reg: 0, justificativa: 'teste D3' } : corpoClassificacao(m);
+    const caminho = rota === 'previa' ? `/api/apresentacoes/${m.id}/previa` : '/api/classificacoes-demo';
+    // Neste instante ainda NÃO existe reabertura: a requisição parte do estado em que a fase 1 trataria sozinha.
+    const resp = await enviarFragmentado(env, caminho, env.tokens.coord, corpo, async () => {
+      assert.equal((await reabrir({ escala_id: alvo.id, ...valido })).status, 201);
+    });
+    assert.equal(resp.status, 200, rota + ' ' + JSON.stringify(resp.dados));
+    if (rota === 'previa') { assert.equal(resp.dados.completa, false); assert.equal(resp.dados.resultado, null); assert.deepEqual(resp.dados.pendencias.map(p => [p.id, p.estado]), [[alvo.id, 'reaberta']]); }
+    else { assert.equal(resp.dados.estado, 'incompleta'); assert.equal(resp.dados.ranking, null); assert.deepEqual(resp.dados.pendencias.flatMap(p => p.pendencias.map(x => [x.id, x.estado])), [[alvo.id, 'reaberta']]); }
+    assert.equal(env.db.prepare('SELECT COUNT(*) n FROM classificacao_demo').get().n, 0, 'nenhuma classificação gravada com a nota invalidada');
+    void painel;
+  }
+});
+
+test('D3 (P2-007-01): comprovante e verificação de código também respeitam a reabertura que chega durante o corpo', async t => {
+  const { env, m, alvo, devolver, reabrir } = await cenario(t);
+  const comp = (await env.req(`/api/planilhas/${alvo.id}/comprovante`, 'GET', null, env.tokens.i1)).dados;
+  assert.equal((await devolver()).status, 201);
+  const resp = await enviarFragmentado(env, '/api/comprovantes/verificar', env.tokens.coord, { codigo: comp.codigo }, async () => {
+    assert.equal((await reabrir({ escala_id: alvo.id, ...valido })).status, 201);
+  });
+  assert.equal(resp.status, 409, JSON.stringify(resp.dados));
+  assert.equal(resp.dados.codigo, 'W9_FASE2_FICHA_REABERTA');
+  void m;
 });

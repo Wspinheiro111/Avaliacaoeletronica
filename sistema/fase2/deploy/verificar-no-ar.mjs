@@ -27,10 +27,14 @@ checa('login do coordenador sintético', login.status === 200 && /^[a-f0-9]{64}$
 if (token) {
   const pl = await req('/api/planilhas', { token });
   checa('GET /api/planilhas autenticado', pl.status === 200, 'status ' + pl.status);
+  // O coordenador autenticado precisa receber HTTP 200 em todas as rotas da fase 2 (403 indicaria falha de autorização ou de integração).
   for (const c of ['/api/fase2/configuracao', '/api/fase2/configuracao/eventos', '/api/fase2/coordenacao']) {
     const r = await req(c, { token });
-    checa('GET ' + c + ' (fase 2 sobre PostgreSQL)', r.status === 200 || r.status === 403, 'status ' + r.status);
+    checa('GET ' + c + ' (fase 2 sobre PostgreSQL)', r.status === 200 && r.json !== null && typeof r.json === 'object', 'status ' + r.status);
   }
+  // D3: a rota de reaberturas existe, responde ao coordenador e traz o formato esperado (somente leitura).
+  const rb = await req('/api/fase2/reaberturas', { token });
+  checa('GET /api/fase2/reaberturas (D3)', rb.status === 200 && Array.isArray(rb.json?.reaberturas) && Array.isArray(rb.json?.fundamentos) && Array.isArray(rb.json?.devolvidas_sem_reabertura), 'status ' + rb.status);
   await req('/api/logout', { metodo: 'POST', token });
 }
 console.log('VERIFICACAO ' + ok + '/' + total);
