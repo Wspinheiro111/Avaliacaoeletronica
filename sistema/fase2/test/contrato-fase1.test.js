@@ -42,6 +42,7 @@ export function foraDoEscopo(cwd, base) {
 // cada um ligado a uma dependência (D2 provisionamento do revisor, D4 gancho de fechamento do manifesto, D6 outbox).
 // Qualquer outro arquivo fora da fase 2 continua proibido; motor, fórmulas e protocolo de assinatura ficam intactos.
 export const INTEGRACAO_FASE1 = [
+  '.github/workflows/w9-fase1-validacao.yml', // CI: único workflow autorizado pelo Will (job PG da fase 2 e job fase2), conforme docs/W9-FASE2-PROPOSTA-CI.md
   'sistema/fase1/scripts/validar-sync-postgres.mjs', // D6: ensaio PG transporta os 9 tipos da fase 2
   'sistema/fase1/sql/sync-central-migracao-f2.sql', // D6: migração preparada, NÃO aplicada
   'sistema/fase1/sql/sync-central.sql', // D6: CHECK de tipo ampliado
@@ -57,7 +58,7 @@ test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exc
 });
 
 test('A integração não toca motor, fórmulas, regulamentos, assinatura nem workflows', () => {
-  for (const c of INTEGRACAO_FASE1) assert.doesNotMatch(c, /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
+  for (const c of INTEGRACAO_FASE1) assert.doesNotMatch(c, c === '.github/workflows/w9-fase1-validacao.yml' ? /calculo|MOTOR|regulamento|assinatura/i : /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
 });
 
 test('Regra de isolamento: só sistema/fase2 e docs/W9-FASE2-* são permitidos', () => {
