@@ -1,12 +1,12 @@
 // Verificação do schema w9_fase2 no runtime PostgreSQL (D1). O runtime só executa DML: a fase 2 não cria nem
 // altera objetos. Ela MEDE o schema aplicado por sql/fase2-postgres.sql e recusa o banco se divergir do
-// manifesto versionado (sql/schema-fase2-postgres-v1.json), da mesma forma que a fase 1 faz com w9_avaliacao.
+// manifesto versionado (sql/schema-fase2-postgres-v2.json), da mesma forma que a fase 1 faz com w9_avaliacao.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 export const SCHEMA = 'w9_fase2';
-export const TABELAS = ['f2_config_evento', 'f2_revisao_acao', 'f2_liberacao', 'f2_tablado'];
-export const MANIFESTO = JSON.parse(readFileSync(new URL('../sql/schema-fase2-postgres-v1.json', import.meta.url), 'utf8'));
+export const TABELAS = ['f2_config_evento', 'f2_revisao_acao', 'f2_liberacao', 'f2_tablado', 'f2_reabertura', 'f2_ficha_versao'];
+export const MANIFESTO = JSON.parse(readFileSync(new URL('../sql/schema-fase2-postgres-v2.json', import.meta.url), 'utf8'));
 
 const S = `'${SCHEMA}'`;
 const PRIV_TABELA = "ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','SELECT WITH GRANT OPTION','INSERT WITH GRANT OPTION','UPDATE WITH GRANT OPTION','DELETE WITH GRANT OPTION','TRUNCATE WITH GRANT OPTION','REFERENCES WITH GRANT OPTION','TRIGGER WITH GRANT OPTION']";

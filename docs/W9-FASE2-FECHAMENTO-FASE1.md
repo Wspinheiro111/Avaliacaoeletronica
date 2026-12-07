@@ -24,7 +24,7 @@ Intactos: `src/calculo.js` (`MOTOR.sha256` confere), fórmulas, regulamentos, pr
 | D2 | Resolvida | teste em `provisionar.test.js` |
 | D4 | Resolvida | `sistema/fase2/test/guarda-manifesto.test.js`; sem configuração ou com contagem divergente o manifesto não fecha (409) |
 | D6 | Resolvida no código | `sync-fase2-tipos.test.js` (SQLite) e `validar-sync-postgres.mjs` (origem PG16, central real, 9 tipos transportados e ingeridos). Migração testada: banco com schema antigo + migração == instalação nova (mesmo hash de constraints), duas execuções sem erro |
-| D3 | **Aberta, depende do Will** | Reabrir/reassinar ficha devolvida muda o protocolo de assinatura individual da fase 1. Proposta: nova versão da ficha pelo mesmo avaliador após devolução, com ciclo registrado no log. Não implementada sem decisão |
+| D3 | **Implementada (PR rascunho, em auditoria)** | Will decidiu em 07/12/2026 "conforme o sugerido": só a coordenação reabre, com motivo obrigatório; assinatura anterior invalidada e versão preservada; avaliador reassina; nota só entra depois; tudo append-only. Desenho, fundamento no Regulamento e pendências em `docs/W9-FASE2-D3-REABERTURA.md` |
 | D5 | **Aberta, depende de evidência externa** | Homologação oficial exige regra e resultado oficiais. Nada foi inventado; `homologacaoOficial` continua falso |
 
 ## Supabase (somente leitura, projeto "W9 Avaliações", PostgreSQL 17.11)

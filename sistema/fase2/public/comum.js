@@ -21,7 +21,7 @@ export const ROTULO = {
   liberado: 'liberado', dispensado: 'liberado (sem revisor)', pronto: 'pronto p/ liberar', pendencias: 'pendência', devolvido: 'devolvido',
   avaliando: 'avaliando', integridade: 'integridade', sem_escala: '—', verificado: 'enviado', rascunho: 'rascunho', nao_iniciada: 'não iniciada',
   invalido: 'inválida', legado_sem_snapshot: 'legado', urgente: 'urgente', conferir: 'conferir', aberto: 'aberto', em_curso: 'em curso', ok: 'ok',
-  em_revisao: 'em revisão', revisada: 'revisão concluída', demonstrativo: 'demonstrativa · não oficial', incompativel: 'incompatível',
+  reaberta: 'reaberta · aguarda reassinatura', em_revisao: 'em revisão', revisada: 'revisão concluída', demonstrativo: 'demonstrativa · não oficial', incompativel: 'incompatível',
 };
 export const tag = estado => h('span', { class: 'tag t-' + estado }, ROTULO[estado] ?? estado);
 

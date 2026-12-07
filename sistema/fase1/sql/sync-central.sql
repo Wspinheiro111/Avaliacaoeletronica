@@ -16,7 +16,7 @@ CREATE TABLE w9_sync.evento(
  org TEXT NOT NULL, evento TEXT NOT NULL, epoca BIGINT NOT NULL CHECK(epoca>0),
  seq BIGINT NOT NULL CHECK(seq>0), audit_id BIGINT NOT NULL CHECK(audit_id>0),
  hash TEXT NOT NULL CHECK(hash~'^[0-9a-f]{64}$'), anterior TEXT NOT NULL CHECK(anterior~'^[0-9a-f]{64}$'),
- tipo TEXT NOT NULL CHECK(tipo IN ('provisionar_demo','preparacao_grupo','fechar_manifesto','salvar','enviar','classificacao_demo','vincular_chave_local','revogar_chave_local','recuperar_chave_local','exigir_assinatura_local','f2_configurar_evento','f2_revisao_comentar','f2_revisao_manter','f2_revisao_devolver','f2_revisao_retirar_devolucao','f2_liberar_quesito','f2_tablado_iniciar','f2_tablado_encerrar','f2_tablado_cancelar')),
+ tipo TEXT NOT NULL CHECK(tipo IN ('provisionar_demo','preparacao_grupo','fechar_manifesto','salvar','enviar','classificacao_demo','vincular_chave_local','revogar_chave_local','recuperar_chave_local','exigir_assinatura_local','f2_configurar_evento','f2_revisao_comentar','f2_revisao_manter','f2_revisao_devolver','f2_revisao_retirar_devolucao','f2_liberar_quesito','f2_tablado_iniciar','f2_tablado_encerrar','f2_tablado_cancelar','f2_reabrir_ficha','f2_reassinar_ficha')),
  alvo TEXT NOT NULL, versao BIGINT,
  corpo TEXT NOT NULL CHECK(octet_length(corpo)<=8388608),
  recebido_em TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),

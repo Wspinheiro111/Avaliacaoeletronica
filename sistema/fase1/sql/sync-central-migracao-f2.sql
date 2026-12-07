@@ -16,6 +16,6 @@ BEGIN
   END LOOP;
   ALTER TABLE w9_sync.evento ADD CONSTRAINT evento_tipo_check CHECK(tipo IN (
     'provisionar_demo','preparacao_grupo','fechar_manifesto','salvar','enviar','classificacao_demo','vincular_chave_local','revogar_chave_local','recuperar_chave_local','exigir_assinatura_local',
-    'f2_configurar_evento','f2_revisao_comentar','f2_revisao_manter','f2_revisao_devolver','f2_revisao_retirar_devolucao','f2_liberar_quesito','f2_tablado_iniciar','f2_tablado_encerrar','f2_tablado_cancelar'));
+    'f2_configurar_evento','f2_revisao_comentar','f2_revisao_manter','f2_revisao_devolver','f2_revisao_retirar_devolucao','f2_liberar_quesito','f2_tablado_iniciar','f2_tablado_encerrar','f2_tablado_cancelar','f2_reabrir_ficha','f2_reassinar_ficha'));
 END $w9$;
 COMMIT;

@@ -21,7 +21,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
       UNION ALL SELECT 'c:' || table_name || column_name || data_type || coalesce(column_default,'') FROM information_schema.columns WHERE table_schema = 'w9_sync') s`);
   const checkTipo = () => pg('-c', "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'w9_sync.evento'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%provisionar_demo%'");
 
-  test('Central antigo + migração (aplicada duas vezes) fica idêntico à instalação nova e passa a aceitar os 9 tipos da fase 2', () => {
+  test('Central antigo + migração (aplicada duas vezes) fica idêntico à instalação nova e passa a aceitar os 11 tipos da fase 2', () => {
     bancoDescartavel();
     assert.equal(pg('-c', "SELECT count(*) FROM pg_namespace WHERE nspname='w9_sync'"), '0', 'não reutiliza schema existente');
     try {

@@ -24,7 +24,7 @@ código 1 e a porta nunca é aberta. O modo supervisionado da fase 1 (`start:sup
 ## PostgreSQL
 
 - Fase 2 em PostgreSQL: `sql/fase2-postgres.sql` (schema `w9_fase2`) e `sql/fase2-permissoes-runtime.sql`, conferidos no start contra
-  `sql/schema-fase2-postgres-v1.json`, que cobre **somente PostgreSQL 16** (o runtime da fase 1 também só tem manifesto v8 para 16).
+  `sql/schema-fase2-postgres-v2.json`, que cobre **somente PostgreSQL 16** (o runtime da fase 1 também só tem manifesto v8 para 16).
   Em outra versão principal a fase 2 recusa o banco (`W9_FASE2_PG_VERSAO`).
 - O PostgreSQL 17 do Supabase central é um componente distinto: ele hospeda só a réplica `w9_sync` e **não** executa o runtime
   nem exige o manifesto da fase 2.

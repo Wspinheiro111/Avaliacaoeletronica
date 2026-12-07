@@ -8,7 +8,7 @@ const pub = new URL('../public/', import.meta.url);
 
 test('Páginas e scripts servidos com CSP restritiva e sem cache', async t => {
   const env = await iniciar(t);
-  for (const [caminho, tipo] of [['/fase2/revisor', 'text/html'], ['/fase2/coordenacao', 'text/html'], ['/fase2/rodeio', 'text/html'], ['/fase2/comum.js', 'text/javascript'], ['/fase2/revisor.js', 'text/javascript'], ['/fase2/coordenacao.js', 'text/javascript'], ['/fase2/rodeio.js', 'text/javascript'], ['/fase2/fase2.css', 'text/css']]) {
+  for (const [caminho, tipo] of [['/fase2/revisor', 'text/html'], ['/fase2/coordenacao', 'text/html'], ['/fase2/rodeio', 'text/html'], ['/fase2/reabertura', 'text/html'], ['/fase2/reabertura.js', 'text/javascript'], ['/fase2/comum.js', 'text/javascript'], ['/fase2/revisor.js', 'text/javascript'], ['/fase2/coordenacao.js', 'text/javascript'], ['/fase2/rodeio.js', 'text/javascript'], ['/fase2/fase2.css', 'text/css']]) {
     const r = await env.req(caminho);
     assert.equal(r.status, 200, caminho);
     assert.match(r.headers.get('content-type'), new RegExp(tipo));

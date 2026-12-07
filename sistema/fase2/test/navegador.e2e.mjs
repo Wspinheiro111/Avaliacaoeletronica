@@ -897,3 +897,32 @@ test('Tela 16 (P2-F2-20, rodada 5): duplicar de um segundo evento configurado co
   assert.deepEqual(erros, []);
   registro('[16] duplicação de segundo evento configurado: campos congelados, envio único, origem intacta');
 });
+
+test('Tela de reabertura (D3): a coordenação reabre uma ficha devolvida, com fundamento e motivo, e vê o histórico', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = a.esperado.find(s => s.quesito === 'interpretacao' && s.usuario_id === 'i2' && s.danca_id === a.dancas[0].id);
+  const ri = env.tokens['rev-interpretacao'], base = '/api/fase2/revisao/' + a.id;
+  const versao = async () => (await env.req(base + '?quesito=interpretacao', 'GET', null, ri)).dados.versao;
+  assert.equal((await env.req(base + '/acoes', 'POST', { quesito: 'interpretacao', acao: 'devolver', escala_id: alvo.id, texto: 'Rever o item 2', versao: await versao() }, ri)).status, 201);
+  const { ctx, page, erros } = await abrir(env, 'reabertura', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  await page.waitForSelector(`[data-ficha="${alvo.id}"] form`);
+  await foto(page, 'reabertura-antes');
+  const form = page.locator(`[data-ficha="${alvo.id}"] form`);
+  // Sem fundamento nem motivo o navegador não envia o formulário.
+  await form.locator('button[type=submit]').click();
+  assert.equal(await page.locator('[data-reabertura]').count(), 0);
+  await form.locator('select[name=fundamento]').selectOption('erro_formal_preenchimento');
+  await form.locator('textarea[name=motivo]').fill('Descritivo do item 2 lançado no quesito errado');
+  await form.locator('button[type=submit]').click();
+  await page.waitForSelector('[data-reabertura]');
+  assert.match(await page.locator('[data-reabertura]').first().innerText(), /aguarda reassinatura/);
+  assert.equal(await page.locator(`[data-ficha="${alvo.id}"]`).count(), 0, 'a ficha sai da fila de devolvidas');
+  await foto(page, 'reabertura-depois');
+  assert.deepEqual(erros, []);
+  // O avaliador não tem acesso à tela.
+  const outro = await abrir(env, 'reabertura', 'i1', pins[0], { esperar: false });
+  t.after(() => outro.ctx.close());
+  await outro.page.waitForSelector('#login .erro:not(.oculto)');
+  assert.match(await outro.page.locator('#login .erro').innerText(), /sem acesso|credenciais inválidas/i);
+});

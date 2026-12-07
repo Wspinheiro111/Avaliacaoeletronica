@@ -101,6 +101,61 @@ CREATE TABLE IF NOT EXISTS f2_tablado(
 );
 CREATE TRIGGER IF NOT EXISTS f2_tablado_sem_update BEFORE UPDATE ON f2_tablado BEGIN SELECT RAISE(ABORT,'registro de tablado imutável'); END;
 CREATE TRIGGER IF NOT EXISTS f2_tablado_sem_delete BEFORE DELETE ON f2_tablado BEGIN SELECT RAISE(ABORT,'registro de tablado imutável'); END;
+
+-- D3: reabertura de ficha devolvida (somente coordenação) e versões reassinadas. A ficha original da fase 1 permanece intacta.
+CREATE TABLE IF NOT EXISTS f2_reabertura(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  apresentacao_id TEXT NOT NULL REFERENCES apresentacao_manifesto(id),
+  escala_id TEXT NOT NULL REFERENCES escala(id),
+  quesito TEXT NOT NULL,
+  ciclo INTEGER NOT NULL CHECK(ciclo >= 1),
+  devolucao_acao_id TEXT NOT NULL UNIQUE REFERENCES f2_revisao_acao(id),
+  fundamento TEXT NOT NULL CHECK(fundamento IN ('erro_formal_preenchimento','equivoco_verificado_em_video')),
+  motivo TEXT NOT NULL CHECK(length(motivo) BETWEEN 1 AND 1000),
+  versao_anterior INTEGER NOT NULL CHECK(versao_anterior >= 1),
+  hash_anterior TEXT NOT NULL CHECK(length(hash_anterior) = 64),
+  assinatura_anterior TEXT NOT NULL CHECK(length(assinatura_anterior) = 64),
+  usuario_id TEXT NOT NULL,
+  em TEXT NOT NULL,
+  UNIQUE(escala_id, ciclo),
+  FOREIGN KEY(evento_id, usuario_id) REFERENCES usuario(evento_id, id)
+);
+CREATE INDEX IF NOT EXISTS f2_reabertura_ap ON f2_reabertura(apresentacao_id, quesito);
+CREATE TRIGGER IF NOT EXISTS f2_reabertura_sem_update BEFORE UPDATE ON f2_reabertura BEGIN SELECT RAISE(ABORT,'reabertura imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f2_reabertura_sem_delete BEFORE DELETE ON f2_reabertura BEGIN SELECT RAISE(ABORT,'reabertura imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f2_reabertura_regras BEFORE INSERT ON f2_reabertura BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM usuario WHERE id=NEW.usuario_id AND evento_id=NEW.evento_id AND perfil='coordenador') THEN RAISE(ABORT,'reabertura exige coordenação do evento') END;
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM escala WHERE id=NEW.escala_id AND evento_id=NEW.evento_id AND quesito=NEW.quesito) THEN RAISE(ABORT,'escala fora do evento ou do quesito') END;
+  SELECT CASE WHEN NEW.ciclo <> COALESCE((SELECT MAX(ciclo) FROM f2_reabertura WHERE escala_id=NEW.escala_id),0)+1 THEN RAISE(ABORT,'ciclo de reabertura fora de sequência') END;
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM f2_reabertura r WHERE r.escala_id=NEW.escala_id AND NOT EXISTS(SELECT 1 FROM f2_ficha_versao v WHERE v.reabertura_id=r.id)) THEN RAISE(ABORT,'reabertura anterior ainda pendente de reassinatura') END;
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM f2_revisao_acao a WHERE a.id=NEW.devolucao_acao_id AND a.acao='devolver' AND a.escala_id=NEW.escala_id) THEN RAISE(ABORT,'reabertura exige devolução registrada da ficha') END;
+END;
+
+CREATE TABLE IF NOT EXISTS f2_ficha_versao(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  apresentacao_id TEXT NOT NULL REFERENCES apresentacao_manifesto(id),
+  escala_id TEXT NOT NULL REFERENCES escala(id),
+  quesito TEXT NOT NULL,
+  reabertura_id TEXT NOT NULL UNIQUE REFERENCES f2_reabertura(id),
+  versao INTEGER NOT NULL CHECK(versao >= 2),
+  payload TEXT NOT NULL,
+  hash TEXT NOT NULL CHECK(length(hash) = 64),
+  assinatura TEXT NOT NULL CHECK(length(assinatura) = 64),
+  usuario_id TEXT NOT NULL,
+  em TEXT NOT NULL,
+  UNIQUE(escala_id, versao),
+  FOREIGN KEY(evento_id, usuario_id) REFERENCES usuario(evento_id, id)
+);
+CREATE INDEX IF NOT EXISTS f2_ficha_versao_ap ON f2_ficha_versao(apresentacao_id, quesito);
+CREATE TRIGGER IF NOT EXISTS f2_ficha_versao_sem_update BEFORE UPDATE ON f2_ficha_versao BEGIN SELECT RAISE(ABORT,'versão de ficha imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f2_ficha_versao_sem_delete BEFORE DELETE ON f2_ficha_versao BEGIN SELECT RAISE(ABORT,'versão de ficha imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f2_ficha_versao_regras BEFORE INSERT ON f2_ficha_versao BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM f2_reabertura r JOIN escala s ON s.id=r.escala_id
+    WHERE r.id=NEW.reabertura_id AND r.escala_id=NEW.escala_id AND r.evento_id=NEW.evento_id AND r.apresentacao_id=NEW.apresentacao_id AND r.quesito=NEW.quesito
+      AND s.usuario_id=NEW.usuario_id AND NEW.versao=r.versao_anterior+1) THEN RAISE(ABORT,'versão fora da reabertura, de outro avaliador ou fora de sequência') END;
+END;
 `;
 
 // Idempotente. Deve rodar depois de openDb() da fase 1 (que cria evento, usuario e apresentacao_manifesto).

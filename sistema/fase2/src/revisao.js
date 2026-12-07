@@ -9,6 +9,7 @@ import { fail, ensure } from './erros.js';
 import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, QUESITOS_DANCA, NOME_QUESITO, MAXIMO, manifestoDoEvento, manifestosDoEvento, nomesUsuarios, compatibilidadeFicha } from './contexto.js';
 import { configuracaoVigente } from './rodeio.js';
+import { devolucoesEncerradas, reaberturaPendenteDaEscala } from './reabertura.js';
 
 const all = (db, sql, ...a) => db.prepare(sql).all(...a);
 const get = (db, sql, ...a) => db.prepare(sql).get(...a);
@@ -204,6 +205,9 @@ export function estadoQuesito(db, m, q, verificar, config, nomes = nomesUsuarios
     if (a.acao === 'devolver') devolucoes.set(a.escala_id, a);
     if (a.acao === 'retirar_devolucao') devolucoes.delete(a.escala_id);
   }
+  // D3: a devolução que gerou uma reabertura já reassinada pelo avaliador está encerrada pela nova versão assinada.
+  const encerradas = devolucoesEncerradas(db, m.id, q);
+  for (const [escala, a] of devolucoes) if (encerradas.has(a.id)) devolucoes.delete(escala);
   const mantidas = new Map(acoes.filter(a => a.acao === 'manter').map(a => [a.pendencia_id, a]));
 
   const unidades = unidadesBase.map(u => {
@@ -333,7 +337,10 @@ export function registrarAcao(db, u, verificar, apresentacaoId, b) {
   } else ensure(b.pendencia_id == null, 400, 'Pendência só se aplica a "manter"');
   const aberta = ficha && e.devolvidas.some(d => d.escala_id === ficha.escala_id);
   if (b.acao === 'devolver') { ensure(ficha, 400, 'Informe a ficha'); if (ficha.estado !== 'verificado') fail(409, 'Só fichas enviadas e verificadas podem ser devolvidas'); if (aberta) fail(409, 'Ficha já devolvida'); }
-  if (b.acao === 'retirar_devolucao') { ensure(ficha, 400, 'Informe a ficha'); if (!aberta) fail(409, 'Ficha sem devolução aberta'); }
+  if (b.acao === 'retirar_devolucao') {
+    ensure(ficha, 400, 'Informe a ficha'); if (!aberta) fail(409, 'Ficha sem devolução aberta');
+    if (reaberturaPendenteDaEscala(db, ficha.escala_id)) fail(409, 'Ficha já reaberta pela coordenação; aguarda a reassinatura do avaliador');
+  }
   const escala = pendencia?.escala_id ?? ficha?.escala_id ?? null;
   const hash = fichas.find(f => f.escala_id === escala)?.hash ?? null;
   const reg = { id: id(), em: now() };
