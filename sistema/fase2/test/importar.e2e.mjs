@@ -39,7 +39,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     pg('-f', arq('./fixtures/fase2-postgres-v1.sql'));
     adminPostgres("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='w9_runtime') THEN CREATE ROLE w9_runtime LOGIN; END IF; END $$");
     adminPostgres(`ALTER DATABASE ${nomeTeste} RENAME TO ${nomeDemo}`);
-    writeFileSync(join(dir, 'preparado'), 'x'); writeFileSync(join(dir, 'importado'), 'x'); writeFileSync(join(dir, 'admin.pw'), 'x');
+    writeFileSync(join(dir, 'preparado'), 'x'); writeFileSync(join(dir, 'importado'), 'x'); writeFileSync(join(dir, 'admin.pw'), process.env.PGPASSWORD ?? 'x');
     demo('-c', "GRANT USAGE ON SCHEMA w9_fase2 TO w9_runtime; GRANT SELECT, INSERT ON w9_fase2.f2_config_evento, w9_fase2.f2_revisao_acao, w9_fase2.f2_liberacao, w9_fase2.f2_tablado TO w9_runtime");
     const antes = demo('-c', "SELECT (SELECT count(*) FROM w9_fase2.f2_config_evento)||'/'||(SELECT count(*) FROM w9_fase2.f2_revisao_acao)||'/'||(SELECT count(*) FROM w9_avaliacao.planilha)");
 
