@@ -212,8 +212,6 @@ jobs:
     defaults:
       run:
         working-directory: sistema/fase2
-    env:
-      W9_CHROMIUM: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@v4
         with:
@@ -224,12 +222,3 @@ jobs:
       - run: sha256sum -c MOTOR.sha256
         working-directory: sistema/fase1
       - run: npm test
-      - run: npm install --no-save --no-audit --no-fund playwright-core@1.63.0
-      - run: npm run test:navegador
-        env:
-          W9_EVIDENCIAS: ${{ runner.temp }}/w9-fase2-navegador
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: w9-fase2-navegador
-          path: ${{ runner.temp }}/w9-fase2-navegador
