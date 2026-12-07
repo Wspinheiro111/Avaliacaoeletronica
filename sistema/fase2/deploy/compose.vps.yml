@@ -28,8 +28,10 @@ services:
         fi;
         [ -d "$$D/sistema/fase1/node_modules" ] || (cd "$$D/sistema/fase1" && npm ci --omit=dev --no-audit --no-fund);
         ln -sfn "$$D" /w9/src/atual;
-        cd /w9/src/atual/sistema/fase1 && sha256sum -c MOTOR.sha256;
-        node /w9/src/atual/sistema/fase2/deploy/preparar-snapshot.mjs /w9/dados 38418 38417
+        cd "$$D/sistema/fase1" || { echo "sem diretório fase1 em $$D"; ls -la "$$D" | head -20; exit 1; };
+        [ -f MOTOR.sha256 ] || { echo "MOTOR.sha256 ausente"; pwd; ls -la | head -30; exit 1; };
+        sha256sum -c MOTOR.sha256;
+        node "$$D/sistema/fase2/deploy/preparar-snapshot.mjs" /w9/dados 38418 38417
   db:
     image: postgres:16
     network_mode: host
