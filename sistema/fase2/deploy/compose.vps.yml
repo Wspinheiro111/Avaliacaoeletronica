@@ -27,7 +27,6 @@ services:
         tar -xzf /tmp/src.tgz -C "$$D" --strip-components=1;
         fi;
         [ -d "$$D/sistema/fase1/node_modules" ] || (cd "$$D/sistema/fase1" && npm ci --omit=dev --no-audit --no-fund);
-        ln -sfn "$$D" /w9/src/atual;
         cd "$$D/sistema/fase1" || { echo "sem diretório fase1 em $$D"; ls -la "$$D" | head -20; exit 1; };
         [ -f MOTOR.sha256 ] || { echo "MOTOR.sha256 ausente"; pwd; ls -la | head -30; exit 1; };
         sha256sum -c MOTOR.sha256;
@@ -67,11 +66,11 @@ services:
       PGUSER: w9_admin
       PGDATABASE: w9_demo_sistema
       W9_DADOS: /w9/dados
-      W9_SRC: /w9/src/atual
+      W9_SRC: /w9/src/${W9_REF}
     volumes:
       - codigo:/w9/src:ro
       - dados:/w9/dados
-    command: ["sh", "/w9/src/atual/sistema/fase2/deploy/importar.sh"]
+    command: ["sh", "/w9/src/${W9_REF}/sistema/fase2/deploy/importar.sh"]
   app:
     <<: *codigo
     network_mode: host
@@ -79,7 +78,7 @@ services:
     depends_on:
       importar:
         condition: service_completed_successfully
-    working_dir: /w9/src/atual/sistema/fase1
+    working_dir: /w9/src/${W9_REF}/sistema/fase1
     command:
       - /bin/sh
       - -c
@@ -99,7 +98,7 @@ services:
     depends_on:
       app:
         condition: service_started
-    command: ["node", "/w9/src/atual/sistema/fase2/deploy/verificar-no-ar.mjs", "/w9/dados", "38417"]
+    command: ["node", "/w9/src/${W9_REF}/sistema/fase2/deploy/verificar-no-ar.mjs", "/w9/dados", "38417"]
 volumes:
   codigo:
   dados:
