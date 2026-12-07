@@ -1,0 +1,2648 @@
+{
+ "aviso": "Notas publicadas pelo Sistema Avaliar, em ordem de classificação publicada, sem identificação das entidades.",
+ "fontes": {
+  "dt_forca_a_finalissima": {
+   "arquivo": "Geral-Final-DT-ForcaA.pdf",
+   "sha256": "7f7281586054a6b106d54b6fa1166bfe437555b8824d7fa0f7c963aa588cf8b9",
+   "bytes": 716933,
+   "registros_extraidos": 20,
+   "registros_excluidos": 0,
+   "exclusoes": []
+  },
+  "dt_forca_b_bloco4": {
+   "arquivo": "Geral-Classificatoria-DT-ForcaB-Bloco4.pdf",
+   "sha256": "fd9b35391a620b95769ee4553d31e30711c36894042953074d78120e2c380ec0",
+   "bytes": 419843,
+   "registros_extraidos": 8,
+   "registros_excluidos": 0,
+   "exclusoes": []
+  },
+  "entrada_forca_a": {
+   "arquivo": "Geral-Final-Coreografia-Entrada-ForcaA.pdf",
+   "sha256": "503506842b24bd8bd0899c6cf4f4f6712257f776c01c5ee0aeb7d1fd34c2677b",
+   "bytes": 457323,
+   "registros_extraidos": 39,
+   "registros_excluidos": 0,
+   "exclusoes": []
+  },
+  "rodeio_adulto": {
+   "arquivo": "Geral-Dancas-Grupo-Adulto.pdf",
+   "sha256": "deb50155fcfe89437b6aa48f9fb3fc9572324c23574cf54efc4a54457d5be1bc",
+   "bytes": 418984,
+   "registros_extraidos": 3,
+   "registros_excluidos": 1,
+   "exclusoes": [
+    {
+     "motivo": "apresentação não realizada: todas as notas publicadas são 0,000",
+     "quantidade": 1
+    }
+   ]
+  }
+ },
+ "dt_forca_a_finalissima": [
+  {
+   "pos": 1,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.96,
+     3.96,
+     3.965,
+     3.955,
+     3.924
+    ],
+    [
+     3.957,
+     3.951,
+     3.962,
+     3.95,
+     3.927
+    ],
+    [
+     3.964,
+     3.953,
+     3.972,
+     3.96,
+     3.926
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.925,
+     1.94
+    ],
+    [
+     1.93,
+     1.915,
+     1.95
+    ],
+    [
+     1.95,
+     1.95,
+     1.945
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.61,
+    "harmonia": 17.435,
+    "musica": 3,
+    "total": 83.045
+   }
+  },
+  {
+   "pos": 2,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.942,
+     3.94,
+     3.942,
+     3.931,
+     3.917
+    ],
+    [
+     3.937,
+     3.931,
+     3.936,
+     3.935,
+     3.913
+    ],
+    [
+     3.932,
+     3.935,
+     3.934,
+     3.942,
+     3.919
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.92,
+     1.92
+    ],
+    [
+     1.94,
+     1.945,
+     1.935
+    ],
+    [
+     1.945,
+     1.955,
+     1.95
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.416,
+    "harmonia": 17.44,
+    "musica": 3,
+    "total": 82.856
+   }
+  },
+  {
+   "pos": 3,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.939,
+     3.931,
+     3.935,
+     3.919,
+     3.903
+    ],
+    [
+     3.929,
+     3.928,
+     3.929,
+     3.925,
+     3.903
+    ],
+    [
+     3.937,
+     3.926,
+     3.92,
+     3.932,
+     3.894
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.935,
+     1.92,
+     1.94
+    ],
+    [
+     1.94,
+     1.94,
+     1.935
+    ],
+    [
+     1.945,
+     1.95,
+     1.935
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.345,
+    "harmonia": 17.44,
+    "musica": 3,
+    "total": 82.785
+   }
+  },
+  {
+   "pos": 4,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.918,
+     3.921,
+     3.921,
+     3.913,
+     3.913
+    ],
+    [
+     3.921,
+     3.929,
+     3.92,
+     3.922,
+     3.907
+    ],
+    [
+     3.915,
+     3.919,
+     3.905,
+     3.911,
+     3.903
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.95,
+     1.955,
+     1.96
+    ],
+    [
+     1.945,
+     1.94,
+     1.955
+    ],
+    [
+     1.94,
+     1.94,
+     1.95
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.003,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.246,
+    "harmonia": 17.535,
+    "musica": 3,
+    "total": 82.778
+   }
+  },
+  {
+   "pos": 5,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.93,
+     3.921,
+     3.913,
+     3.92,
+     3.892
+    ],
+    [
+     3.919,
+     3.912,
+     3.92,
+     3.917,
+     3.88
+    ],
+    [
+     3.922,
+     3.928,
+     3.927,
+     3.911,
+     3.867
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.945,
+     1.96,
+     1.95
+    ],
+    [
+     1.935,
+     1.945,
+     1.93
+    ],
+    [
+     1.94,
+     1.95,
+     1.935
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.262,
+    "harmonia": 17.49,
+    "musica": 3,
+    "total": 82.752
+   }
+  },
+  {
+   "pos": 6,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.935,
+     3.919,
+     3.925,
+     3.909,
+     3.896
+    ],
+    [
+     3.94,
+     3.919,
+     3.919,
+     3.915,
+     3.9
+    ],
+    [
+     3.932,
+     3.927,
+     3.917,
+     3.932,
+     3.893
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.94,
+     1.93,
+     1.95
+    ],
+    [
+     1.93,
+     1.95,
+     1.935
+    ],
+    [
+     1.94,
+     1.95,
+     1.94
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.282,
+    "harmonia": 17.465,
+    "musica": 3,
+    "total": 82.747
+   }
+  },
+  {
+   "pos": 7,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.928,
+     3.929,
+     3.93,
+     3.92,
+     3.899
+    ],
+    [
+     3.919,
+     3.926,
+     3.905,
+     3.91,
+     3.893
+    ],
+    [
+     3.927,
+     3.918,
+     3.922,
+     3.909,
+     3.913
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.94,
+     1.94
+    ],
+    [
+     1.925,
+     1.92,
+     1.94
+    ],
+    [
+     1.935,
+     1.93,
+     1.94
+    ]
+   ],
+   "musicaPorDanca": [
+    0.99,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.264,
+    "harmonia": 17.4,
+    "musica": 2.99,
+    "total": 82.654
+   }
+  },
+  {
+   "pos": 8,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.917,
+     3.919,
+     3.917,
+     3.907,
+     3.901
+    ],
+    [
+     3.909,
+     3.9,
+     3.907,
+     3.894,
+     3.891
+    ],
+    [
+     3.915,
+     3.917,
+     3.903,
+     3.9,
+     3.878
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.95,
+     1.94,
+     1.955
+    ],
+    [
+     1.945,
+     1.935,
+     1.945
+    ],
+    [
+     1.945,
+     1.95,
+     1.95
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.03,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.16,
+    "harmonia": 17.515,
+    "musica": 3,
+    "total": 82.645
+   }
+  },
+  {
+   "pos": 9,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.914,
+     3.909,
+     3.906,
+     3.9,
+     3.897
+    ],
+    [
+     3.909,
+     3.918,
+     3.912,
+     3.895,
+     3.896
+    ],
+    [
+     3.917,
+     3.916,
+     3.922,
+     3.912,
+     3.9
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.935,
+     1.93,
+     1.935
+    ],
+    [
+     1.93,
+     1.94,
+     1.935
+    ],
+    [
+     1.94,
+     1.955,
+     1.945
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 35.177,
+    "harmonia": 17.445,
+    "musica": 3,
+    "total": 82.622
+   }
+  },
+  {
+   "pos": 10,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.901,
+     3.884,
+     3.886,
+     3.894,
+     3.853
+    ],
+    [
+     3.888,
+     3.896,
+     3.9,
+     3.883,
+     3.862
+    ],
+    [
+     3.895,
+     3.885,
+     3.879,
+     3.885,
+     3.851
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.955,
+     1.955,
+     1.95
+    ],
+    [
+     1.95,
+     1.96,
+     1.955
+    ],
+    [
+     1.95,
+     1.96,
+     1.945
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.98,
+    "harmonia": 17.58,
+    "musica": 3,
+    "total": 82.56
+   }
+  },
+  {
+   "pos": 11,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.891,
+     3.886,
+     3.878,
+     3.88,
+     3.858
+    ],
+    [
+     3.887,
+     3.879,
+     3.883,
+     3.878,
+     3.869
+    ],
+    [
+     3.896,
+     3.887,
+     3.873,
+     3.882,
+     3.876
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.95,
+     1.94
+    ],
+    [
+     1.925,
+     1.93,
+     1.93
+    ],
+    [
+     1.94,
+     1.94,
+     1.94
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.929,
+    "harmonia": 17.425,
+    "musica": 3,
+    "total": 82.354
+   }
+  },
+  {
+   "pos": 12,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.878,
+     3.881,
+     3.879,
+     3.864,
+     3.893
+    ],
+    [
+     3.882,
+     3.871,
+     3.882,
+     3.87,
+     3.9
+    ],
+    [
+     3.875,
+     3.87,
+     3.875,
+     3.868,
+     3.894
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.93,
+     1.93
+    ],
+    [
+     1.935,
+     1.92,
+     1.94
+    ],
+    [
+     1.94,
+     1.93,
+     1.935
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    0.99,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.893,
+    "harmonia": 17.39,
+    "musica": 2.99,
+    "total": 82.273
+   }
+  },
+  {
+   "pos": 13,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.88,
+     3.872,
+     3.857,
+     3.872,
+     3.9
+    ],
+    [
+     3.883,
+     3.873,
+     3.862,
+     3.86,
+     3.897
+    ],
+    [
+     3.881,
+     3.881,
+     3.873,
+     3.874,
+     3.906
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.92,
+     1.925,
+     1.94
+    ],
+    [
+     1.915,
+     1.915,
+     1.935
+    ],
+    [
+     1.94,
+     1.945,
+     1.95
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.002,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.878,
+    "harmonia": 17.385,
+    "musica": 3,
+    "total": 82.261
+   }
+  },
+  {
+   "pos": 14,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.878,
+     3.87,
+     3.86,
+     3.864,
+     3.875
+    ],
+    [
+     3.876,
+     3.877,
+     3.874,
+     3.862,
+     3.871
+    ],
+    [
+     3.881,
+     3.88,
+     3.867,
+     3.86,
+     3.875
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.935,
+     1.94,
+     1.93
+    ],
+    [
+     1.94,
+     1.935,
+     1.925
+    ],
+    [
+     1.94,
+     1.92,
+     1.935
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.852,
+    "harmonia": 17.4,
+    "musica": 3,
+    "total": 82.252
+   }
+  },
+  {
+   "pos": 15,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.874,
+     3.886,
+     3.845,
+     3.865,
+     3.878
+    ],
+    [
+     3.868,
+     3.878,
+     3.852,
+     3.872,
+     3.876
+    ],
+    [
+     3.871,
+     3.879,
+     3.837,
+     3.868,
+     3.888
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.925,
+     1.925,
+     1.92
+    ],
+    [
+     1.92,
+     1.91,
+     1.925
+    ],
+    [
+     1.93,
+     1.93,
+     1.94
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.851,
+    "harmonia": 17.325,
+    "musica": 3,
+    "total": 82.176
+   }
+  },
+  {
+   "pos": 16,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.865,
+     3.867,
+     3.854,
+     3.859,
+     3.871
+    ],
+    [
+     3.86,
+     3.859,
+     3.862,
+     3.849,
+     3.869
+    ],
+    [
+     3.857,
+     3.861,
+     3.865,
+     3.855,
+     3.866
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.935,
+     1.925,
+     1.925
+    ],
+    [
+     1.94,
+     1.94,
+     1.945
+    ],
+    [
+     1.93,
+     1.925,
+     1.925
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.755,
+    "harmonia": 17.39,
+    "musica": 3,
+    "total": 82.145
+   }
+  },
+  {
+   "pos": 17,
+   "correcaoPorDanca": [
+    [
+     2.95,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.865,
+     3.861,
+     3.863,
+     3.85,
+     3.897
+    ],
+    [
+     3.859,
+     3.858,
+     3.855,
+     3.865,
+     3.894
+    ],
+    [
+     3.862,
+     3.861,
+     3.85,
+     3.853,
+     3.892
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.91,
+     1.925
+    ],
+    [
+     1.935,
+     1.94,
+     1.94
+    ],
+    [
+     1.945,
+     1.925,
+     1.915
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 26.95,
+    "interpretacao": 34.747,
+    "harmonia": 17.365,
+    "musica": 3,
+    "total": 82.062
+   }
+  },
+  {
+   "pos": 18,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.871,
+     3.859,
+     3.845,
+     3.862,
+     3.899
+    ],
+    [
+     3.865,
+     3.878,
+     3.837,
+     3.85,
+     3.906
+    ],
+    [
+     3.868,
+     3.866,
+     3.852,
+     3.864,
+     3.895
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.91,
+     1.9,
+     1.93
+    ],
+    [
+     1.92,
+     1.92,
+     1.92
+    ],
+    [
+     1.91,
+     1.91,
+     1.93
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.783,
+    "harmonia": 17.25,
+    "musica": 3,
+    "total": 82.033
+   }
+  },
+  {
+   "pos": 19,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.862,
+     3.86,
+     3.842,
+     3.86,
+     3.858
+    ],
+    [
+     3.855,
+     3.861,
+     3.835,
+     3.847,
+     3.867
+    ],
+    [
+     3.84,
+     3.842,
+     3.825,
+     3.85,
+     3.843
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.945,
+     1.93,
+     1.915
+    ],
+    [
+     1.87,
+     1.91,
+     1.895
+    ],
+    [
+     1.92,
+     1.92,
+     1.93
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.666,
+    "harmonia": 17.235,
+    "musica": 3,
+    "total": 81.901
+   }
+  },
+  {
+   "pos": 20,
+   "correcaoPorDanca": [
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ],
+    [
+     3,
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.845,
+     3.851,
+     3.821,
+     3.843,
+     3.864
+    ],
+    [
+     3.839,
+     3.84,
+     3.812,
+     3.831,
+     3.857
+    ],
+    [
+     3.842,
+     3.849,
+     3.803,
+     3.833,
+     3.856
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.94,
+     1.93
+    ],
+    [
+     1.92,
+     1.905,
+     1.915
+    ],
+    [
+     1.92,
+     1.92,
+     1.925
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 27,
+    "interpretacao": 34.573,
+    "harmonia": 17.305,
+    "musica": 3,
+    "total": 81.878
+   }
+  }
+ ],
+ "dt_forca_b_bloco4": [
+  {
+   "pos": 1,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.874,
+     3.873
+    ],
+    [
+     3.866,
+     3.862
+    ],
+    [
+     3.88,
+     3.887
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.955,
+     1.95
+    ],
+    [
+     1.94,
+     1.93
+    ],
+    [
+     1.965,
+     1.96
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.03,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 23.242,
+    "harmonia": 11.7,
+    "musica": 3,
+    "total": 55.912
+   }
+  },
+  {
+   "pos": 2,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.857,
+     3.862
+    ],
+    [
+     3.852,
+     3.865
+    ],
+    [
+     3.862,
+     3.859
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.925,
+     1.91
+    ],
+    [
+     1.92,
+     1.92
+    ],
+    [
+     1.93,
+     1.935
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.019,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 23.157,
+    "harmonia": 11.54,
+    "musica": 3,
+    "total": 55.678
+   }
+  },
+  {
+   "pos": 3,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.832,
+     3.842
+    ],
+    [
+     3.844,
+     3.847
+    ],
+    [
+     3.84,
+     3.826
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.935,
+     1.925
+    ],
+    [
+     1.93,
+     1.93
+    ],
+    [
+     1.925,
+     1.94
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.025,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 23.031,
+    "harmonia": 11.585,
+    "musica": 3,
+    "total": 55.591
+   }
+  },
+  {
+   "pos": 4,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.825,
+     3.812
+    ],
+    [
+     3.812,
+     3.811
+    ],
+    [
+     3.82,
+     3.832
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.93,
+     1.91
+    ],
+    [
+     1.93,
+     1.95
+    ],
+    [
+     1.935,
+     1.94
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 22.912,
+    "harmonia": 11.595,
+    "musica": 3,
+    "total": 55.507
+   }
+  },
+  {
+   "pos": 5,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.822,
+     3.822
+    ],
+    [
+     3.82,
+     3.826
+    ],
+    [
+     3.84,
+     3.842
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.91,
+     1.92
+    ],
+    [
+     1.925,
+     1.925
+    ],
+    [
+     1.93,
+     1.93
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0.008,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 22.972,
+    "harmonia": 11.54,
+    "musica": 3,
+    "total": 55.504
+   }
+  },
+  {
+   "pos": 6,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.856,
+     3.855
+    ],
+    [
+     3.827,
+     3.826
+    ],
+    [
+     3.852,
+     3.841
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.905,
+     1.91
+    ],
+    [
+     1.89,
+     1.9
+    ],
+    [
+     1.9,
+     1.89
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 23.057,
+    "harmonia": 11.395,
+    "musica": 3,
+    "total": 55.452
+   }
+  },
+  {
+   "pos": 7,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.798,
+     3.792
+    ],
+    [
+     3.82,
+     3.812
+    ],
+    [
+     3.824,
+     3.826
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.935,
+     1.925
+    ],
+    [
+     1.93,
+     1.915
+    ],
+    [
+     1.935,
+     1.935
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 22.872,
+    "harmonia": 11.575,
+    "musica": 3,
+    "total": 55.447
+   }
+  },
+  {
+   "pos": 8,
+   "correcaoPorDanca": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.802,
+     3.806
+    ],
+    [
+     3.789,
+     3.783
+    ],
+    [
+     3.812,
+     3.807
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.92,
+     1.92
+    ],
+    [
+     1.87,
+     1.875
+    ],
+    [
+     1.905,
+     1.89
+    ]
+   ],
+   "musicaPorDanca": [
+    1,
+    1,
+    1
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 18,
+    "interpretacao": 22.799,
+    "harmonia": 11.38,
+    "musica": 3,
+    "total": 55.179
+   }
+  }
+ ],
+ "entrada_forca_a": [
+  {
+   "pos": 1,
+   "avaliadores": [
+    9.738,
+    9.885,
+    9.6
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 29.223
+   }
+  },
+  {
+   "pos": 2,
+   "avaliadores": [
+    9.564,
+    9.551,
+    9.62
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 28.735
+   }
+  },
+  {
+   "pos": 3,
+   "avaliadores": [
+    9.569,
+    9.527,
+    9.57
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 28.666
+   }
+  },
+  {
+   "pos": 4,
+   "avaliadores": [
+    9.486,
+    9.391,
+    9.42
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 28.297
+   }
+  },
+  {
+   "pos": 5,
+   "avaliadores": [
+    9.201,
+    9.375,
+    9.3
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.876
+   }
+  },
+  {
+   "pos": 6,
+   "avaliadores": [
+    9.248,
+    9.335,
+    9.135
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.718
+   }
+  },
+  {
+   "pos": 7,
+   "avaliadores": [
+    9.14,
+    9.15,
+    9.287
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.577
+   }
+  },
+  {
+   "pos": 8,
+   "avaliadores": [
+    9.17,
+    9.227,
+    9.133
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.53
+   }
+  },
+  {
+   "pos": 9,
+   "avaliadores": [
+    9.101,
+    9.148,
+    9.28
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.529
+   }
+  },
+  {
+   "pos": 10,
+   "avaliadores": [
+    9.161,
+    9.171,
+    9.168
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.5
+   }
+  },
+  {
+   "pos": 11,
+   "avaliadores": [
+    9.088,
+    9.123,
+    9.135
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.346
+   }
+  },
+  {
+   "pos": 12,
+   "avaliadores": [
+    9.096,
+    9.026,
+    9.05
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 27.172
+   }
+  },
+  {
+   "pos": 13,
+   "avaliadores": [
+    9.023,
+    8.971,
+    8.963
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.957
+   }
+  },
+  {
+   "pos": 14,
+   "avaliadores": [
+    8.922,
+    8.908,
+    8.918
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.748
+   }
+  },
+  {
+   "pos": 15,
+   "avaliadores": [
+    8.748,
+    9,
+    8.835
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.583
+   }
+  },
+  {
+   "pos": 16,
+   "avaliadores": [
+    8.87,
+    8.85,
+    8.852
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.572
+   }
+  },
+  {
+   "pos": 17,
+   "avaliadores": [
+    8.915,
+    8.902,
+    8.705
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.522
+   }
+  },
+  {
+   "pos": 18,
+   "avaliadores": [
+    8.775,
+    8.845,
+    8.735
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.355
+   }
+  },
+  {
+   "pos": 19,
+   "avaliadores": [
+    8.723,
+    8.723,
+    8.79
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.236
+   }
+  },
+  {
+   "pos": 20,
+   "avaliadores": [
+    8.73,
+    8.71,
+    8.665
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.105
+   }
+  },
+  {
+   "pos": 21,
+   "avaliadores": [
+    8.629,
+    8.773,
+    8.62
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.022
+   }
+  },
+  {
+   "pos": 22,
+   "avaliadores": [
+    8.591,
+    8.797,
+    8.633
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 26.021
+   }
+  },
+  {
+   "pos": 23,
+   "avaliadores": [
+    8.641,
+    8.7,
+    8.617
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.958
+   }
+  },
+  {
+   "pos": 24,
+   "avaliadores": [
+    8.714,
+    8.69,
+    8.438
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.842
+   }
+  },
+  {
+   "pos": 25,
+   "avaliadores": [
+    8.508,
+    8.6,
+    8.56
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.668
+   }
+  },
+  {
+   "pos": 26,
+   "avaliadores": [
+    8.537,
+    8.428,
+    8.568
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.533
+   }
+  },
+  {
+   "pos": 27,
+   "avaliadores": [
+    8.488,
+    8.523,
+    8.511
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.522
+   }
+  },
+  {
+   "pos": 28,
+   "avaliadores": [
+    8.547,
+    8.46,
+    8.325
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.332
+   }
+  },
+  {
+   "pos": 29,
+   "avaliadores": [
+    8.346,
+    8.37,
+    8.473
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 25.189
+   }
+  },
+  {
+   "pos": 30,
+   "avaliadores": [
+    8.306,
+    8.245,
+    8.37
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.921
+   }
+  },
+  {
+   "pos": 31,
+   "avaliadores": [
+    8.304,
+    8.26,
+    8.348
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.912
+   }
+  },
+  {
+   "pos": 32,
+   "avaliadores": [
+    8.299,
+    8.338,
+    8.207
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.844
+   }
+  },
+  {
+   "pos": 33,
+   "avaliadores": [
+    8.111,
+    8.41,
+    8.285
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.806
+   }
+  },
+  {
+   "pos": 34,
+   "avaliadores": [
+    8.225,
+    8.185,
+    8.285
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.695
+   }
+  },
+  {
+   "pos": 35,
+   "avaliadores": [
+    8.348,
+    7.992,
+    8.063
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.403
+   }
+  },
+  {
+   "pos": 36,
+   "avaliadores": [
+    8.114,
+    8.165,
+    8.098
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.377
+   }
+  },
+  {
+   "pos": 37,
+   "avaliadores": [
+    8.11,
+    7.993,
+    8.265
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.368
+   }
+  },
+  {
+   "pos": 38,
+   "avaliadores": [
+    7.987,
+    7.965,
+    8.227
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 24.179
+   }
+  },
+  {
+   "pos": 39,
+   "avaliadores": [
+    7.481,
+    7.548,
+    7.325
+   ],
+   "ind": 0,
+   "publicado": {
+    "total": 22.354
+   }
+  }
+ ],
+ "rodeio_adulto": [
+  {
+   "pos": 1,
+   "correcaoPorDanca": [
+    [
+     3
+    ],
+    [
+     3
+    ],
+    [
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.901
+    ],
+    [
+     3.91
+    ],
+    [
+     3.902
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.92
+    ],
+    [
+     1.93
+    ],
+    [
+     1.93
+    ]
+   ],
+   "musicaPorDanca": [
+    0,
+    0,
+    0
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 9,
+    "interpretacao": 11.713,
+    "harmonia": 5.78,
+    "total": 26.493
+   }
+  },
+  {
+   "pos": 2,
+   "correcaoPorDanca": [
+    [
+     3
+    ],
+    [
+     3
+    ],
+    [
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.87
+    ],
+    [
+     3.859
+    ],
+    [
+     3.859
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.87
+    ],
+    [
+     1.9
+    ],
+    [
+     1.9
+    ]
+   ],
+   "musicaPorDanca": [
+    0,
+    0,
+    0
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 9,
+    "interpretacao": 11.588,
+    "harmonia": 5.67,
+    "total": 26.258
+   }
+  },
+  {
+   "pos": 3,
+   "correcaoPorDanca": [
+    [
+     3
+    ],
+    [
+     3
+    ],
+    [
+     3
+    ]
+   ],
+   "interpretacaoPorDanca": [
+    [
+     3.85
+    ],
+    [
+     3.869
+    ],
+    [
+     3.851
+    ]
+   ],
+   "harmoniaPorDanca": [
+    [
+     1.87
+    ],
+    [
+     1.88
+    ],
+    [
+     1.9
+    ]
+   ],
+   "musicaPorDanca": [
+    0,
+    0,
+    0
+   ],
+   "ind": 0,
+   "tpo": 0,
+   "reg": 0,
+   "publicado": {
+    "correcao": 9,
+    "interpretacao": 11.57,
+    "harmonia": 5.65,
+    "total": 26.22
+   }
+  }
+ ]
+}
