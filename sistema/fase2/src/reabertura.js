@@ -173,6 +173,13 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
       const ver = verificarVersao(db, mac, s, r, jaAssinada);
       if (ver.estado === 'verificado' && ver.snapshot.requisicao?.id === requisicao) {
         if (ver.snapshot.requisicao.hash !== hashRequisicao) fail(409, 'Identificador de envio reutilizado com dados diferentes');
+        // P3-009-06 (rodada 5): a repetição como reconfirmação só vale se a versão gravada tem os mesmos dados da versão anterior autenticada;
+        // uma correção de valores gravada sem `modo` não pode ser reapresentada como reconfirmação.
+        if (reconfirmacao) {
+          const ant = versaoAnteriorDaReabertura(db, secret, s, r);
+          if (!ant) fail(409, 'Versão anterior da ficha não confere com a reabertura; procure a coordenação');
+          if (JSON.stringify(ver.snapshot.dados) !== JSON.stringify(ant.snapshot.dados)) fail(409, 'Reconfirmação exige os mesmos dados da versão anterior; esta versão foi gravada como correção de valores');
+        }
         return { repeticao: true, reabertura_id: r.id, versao: jaAssinada.versao, hash: jaAssinada.hash, assinado_em: jaAssinada.em, nota: ver.snapshot.nota };
       }
     }

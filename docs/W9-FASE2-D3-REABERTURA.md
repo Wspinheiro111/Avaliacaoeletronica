@@ -129,3 +129,11 @@ P2-009-02, P2-009-04 e P3-009-05 seguem encerrados. Fase 1, motor, fórmulas, re
 | P2-009-03 falha de reconciliação invisível | `public/reconfirmar.js`: ficha que o servidor já mostra reassinada e cujo envio ainda está pendente deixa de ir para "Já reassinadas" e mostra um cartão `data-confirmacao-pendente` ("Confirmação pendente... não envie outra vez") com o motivo da falha (`data-erro-reabertura`). A recuperação automática continua a cada atualização; quando chega `repeticao: true`, aparecem versão e nota (`data-assinada`) e o aviso e o erro são removidos | Chromium: resposta do envio perdida e reconciliação também recusada (queda de comunicação): cartão de confirmação pendente com a mensagem, sem `data-assinada`, fora de "Já reassinadas", uma só versão; ao voltar a comunicação, `versão 2 · nota` aparece, o aviso some e continua uma só versão |
 
 A contagem de testes passou de 81 para 82 (fase 2), de 12 para 12 (PG) e de 10 para 11 (Chromium da reconfirmação).
+
+## 12. Rodada 5 do PR #9 (SHA auditado ae993e0): matriz de encerramento
+
+Todos os achados anteriores seguem encerrados. Fase 1, motor, fórmulas, regulamentos, schema, hash da requisição e protocolo criptográfico: sem alteração. A tela segue somente leitura. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3.
+
+| Achado residual | Correção | Regressão (falha no ae993e0) |
+|---|---|---|
+| P3-009-06 identidade dos dados na repetição | Em `reassinarFicha`, no retorno idempotente, quando o modo solicitado é `reconfirmacao` a versão gravada precisa ter os mesmos dados da versão anterior autenticada (`versaoAnteriorDaReabertura`); caso contrário 409. O hash da requisição não muda (continua sem `modo`). A repetição legítima da própria correção (sem `modo`) e a de uma reconfirmação verdadeira seguem 200 com `repeticao: true` | Node: correção gravada sem `modo` (nota 3,4), repetida com `modo: "reconfirmacao"` e hash anterior correto, com e sem `preparar_assinatura`: 409 (era 200); uma única versão; repetição legítima da correção: 200 |

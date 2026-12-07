@@ -335,6 +335,28 @@ test('D3 (P3-009-06 rodada 4): a repetição idempotente também valida modo e h
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM f2_ficha_versao').get().n, 1);
 });
 
+// P3-009-06 (rodada 5): uma correção de valores gravada SEM `modo` não pode ser reapresentada como reconfirmação pela repetição
+// idempotente. A repetição legítima da própria correção (sem `modo`) e a repetição de uma reconfirmação verdadeira seguem 200.
+test('D3 (P3-009-06 rodada 5): a repetição como reconfirmação valida a identidade dos dados com a versão anterior', async t => {
+  const { env, alvo, devolver, reabrir, enviarNova, m } = await cenario(t);
+  const { req, tokens, db } = env;
+  assert.equal((await devolver()).status, 201);
+  const r = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  const f = (await req(`/api/fase2/reaberturas/${r.id}/ficha`, 'GET', null, tokens.i1)).dados;
+  const rq = rid();
+  const correcao = { versao: f.versao, manifesto_hash: m.hash, dados: dados('interpretacao', { interp: 3.4 }), requisicao: rq };
+  const ok = await enviarNova(r.id, correcao);
+  assert.equal(ok.status, 200, JSON.stringify(ok.dados)); assert.notEqual(ok.dados.nota, f.nota);
+  const comoReconf = { ...correcao, modo: 'reconfirmacao', hash_anterior: f.hash };
+  const a = await enviarNova(r.id, comoReconf);
+  assert.equal(a.status, 409, JSON.stringify(a.dados));
+  const b = await enviarNova(r.id, { ...comoReconf, preparar_assinatura: true });
+  assert.equal(b.status, 409, JSON.stringify(b.dados));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM f2_ficha_versao').get().n, 1);
+  const legit = await enviarNova(r.id, correcao);
+  assert.equal(legit.status, 200); assert.equal(legit.dados.repeticao, true); assert.equal(legit.dados.hash, ok.dados.hash);
+});
+
 // P2-007-01: a escolha da versão vigente acontece na mesma transação da apuração, depois de lido o corpo HTTP.
 // Cada requisição é enviada em duas partes; a reabertura ocorre enquanto o servidor ainda espera o resto do corpo.
 function enviarFragmentado(env, caminho, token, corpo, aoMeio) {
