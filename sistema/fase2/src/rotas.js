@@ -8,7 +8,12 @@ import { registrarGuardaManifesto } from '../../fase1/src/apuracao.js';
 import { guardaManifesto } from './guarda-manifesto.js';
 import { fail } from './erros.js';
 import { instalarFase2, adaptarBanco } from './esquema.js';
-import { usuarioDaSessao, criarVerificador } from './contexto.js';
+import { usuarioDaSessao } from './contexto.js';
+import { previa } from '../../fase1/src/apuracao.js';
+import { gerarClassificacao } from '../../fase1/src/classificacao.js';
+import { comprovante, lerCodigo } from '../../fase1/src/comprovante.js';
+import { chaveRegistro, equalHex } from '../../fase1/src/seguranca-registros.js';
+import { criarVerificadorEfetivo, eventoTemReabertura, escalaTemReabertura, reabrirFicha, reassinarFicha, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
 import { lerConfiguracao, salvarConfiguracao, duplicarConfiguracao, eventosDaOrganizacao } from './rodeio.js';
 import { listarParaRevisao, painelRevisao, registrarAcao, liberarQuesito } from './revisao.js';
 import { painelCoordenacao, acaoTablado } from './coordenacao.js';
@@ -17,6 +22,8 @@ const ESTATICOS = {
   '/fase2/revisor': ['revisor.html', 'text/html; charset=utf-8'],
   '/fase2/coordenacao': ['coordenacao.html', 'text/html; charset=utf-8'],
   '/fase2/rodeio': ['rodeio.html', 'text/html; charset=utf-8'],
+  '/fase2/reabertura': ['reabertura.html', 'text/html; charset=utf-8'],
+  '/fase2/reabertura.js': ['reabertura.js', 'text/javascript; charset=utf-8'],
   '/fase2/comum.js': ['comum.js', 'text/javascript; charset=utf-8'],
   '/fase2/revisor.js': ['revisor.js', 'text/javascript; charset=utf-8'],
   '/fase2/coordenacao.js': ['coordenacao.js', 'text/javascript; charset=utf-8'],
@@ -51,7 +58,7 @@ export function escritorDeFluxo(res, { limiteBuffer = 1 << 20, esperaMaxMs = 300
 
 export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, intervaloMs = 2000, maxFluxos = 50, limiteBuffer, esperaMaxMs, batidaMs = 15000 }) {
   const db = adaptarBanco(bancoOriginal);
-  const verificar = criarVerificador(db, secret);
+  const verificar = criarVerificadorEfetivo(db, secret), mac = chaveRegistro(secret);
   const arquivos = Object.fromEntries(Object.entries(ESTATICOS).map(([k, [f, t]]) => [k, [readFileSync(new URL('../public/' + f, import.meta.url)), t]]));
   const fluxos = new Set();
   // Um cálculo do painel por evento e intervalo, compartilhado por todas as conexões ao vivo,
@@ -68,10 +75,10 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
   const cabecalhos = tipo => ({ 'Content-Type': tipo, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(tls ? { 'Strict-Transport-Security': 'max-age=86400' } : {}) });
   const enviar = (res, status, dados, tipo = 'application/json; charset=utf-8') => { res.writeHead(status, cabecalhos(tipo)); res.end(tipo.startsWith('application/json') ? JSON.stringify(dados) : dados); };
 
-  async function corpo(req) {
+  async function corpo(req, limite = 64000) {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, 'Use JSON');
     let n = 0; const partes = [];
-    for await (const x of req) { n += x.length; if (n > 64000) fail(413, 'Dados excessivos'); partes.push(x); }
+    for await (const x of req) { n += x.length; if (n > limite) fail(413, 'Dados excessivos'); partes.push(x); }
     try { return JSON.parse(Buffer.concat(partes)); } catch { fail(400, 'JSON inválido'); }
   }
   // Escrita: a sessão é relida dentro da transação, como na fase 1 (sessão revogada não grava).
@@ -111,15 +118,53 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
     if (fluxos.has(fluxo)) fluxo.timer = setInterval(tique, intervaloMs);
   }
 
+  // D3: depois de uma reabertura, a prévia, a classificação e o comprovante precisam usar a versão VIGENTE da ficha.
+  // Estas quatro rotas da fase 1 só são assumidas pela fase 2 quando o evento (ou a ficha) tem reabertura registrada;
+  // sem reabertura, a requisição segue intacta para a fase 1. A fase 1 continua fazendo a conta (previa/gerarClassificacao).
+  const acessoFicha = (u, escalaId) => {
+    const s = db.prepare('SELECT * FROM escala WHERE id=? AND evento_id=?').get(escalaId, u.evento_id);
+    if (!s || !(u.perfil === 'coordenador' || (u.perfil === 'avaliador' && u.id === s.usuario_id && u.quesito === s.quesito))) fail(404, 'Ficha indisponível');
+    return s;
+  };
+  async function assumirRotaFase1(req, res, path, m) {
+    const ap = path.match(/^\/api\/apresentacoes\/([^/]+)\/previa$/), cmp = path.match(/^\/api\/planilhas\/([^/]+)\/comprovante$/);
+    const previaR = m === 'POST' && ap, classR = m === 'POST' && path === '/api/classificacoes-demo', compR = m === 'GET' && cmp, verifR = m === 'POST' && path === '/api/comprovantes/verificar';
+    if (!previaR && !classR && !compR && !verifR) return false;
+    let u; try { u = leitura(() => usuarioDaSessao(db, req)); } catch { return false; } // sessão inválida: a fase 1 responde
+    if (compR ? !leitura(() => escalaTemReabertura(db, u.evento_id, cmp[1])) : !leitura(() => eventoTemReabertura(db, u.evento_id))) return false;
+    try {
+      if (compR) { const v = leitura(() => { acessoFicha(u, cmp[1]); return verificar(u.evento_id, cmp[1]); }); if (v.estado === 'reaberta') fail(409, 'Ficha reaberta: comprovante da versão anterior invalidado até a reassinatura', { code: CODIGO_FICHA_REABERTA }); return enviar(res, 200, comprovante(v, cmp[1])), true; }
+      const b = await corpo(req, 128000);
+      if (verifR) {
+        const c = lerCodigo(b?.codigo);
+        const v = leitura(() => { const atual = usuarioDaSessao(db, req); acessoFicha(atual, c.id); return verificar(atual.evento_id, c.id); });
+        if (v.estado === 'reaberta') fail(409, 'Ficha reaberta: comprovante invalidado até a reassinatura', { code: CODIGO_FICHA_REABERTA });
+        if (v.estado !== 'verificado' || !equalHex(c.hash, v.hash)) fail(409, 'Código não corresponde ao registro autenticado');
+        return enviar(res, 200, comprovante(v, c.id)), true;
+      }
+      if (!b || typeof b !== 'object' || Array.isArray(b)) fail(400, 'Dados inválidos');
+      if (previaR) return enviar(res, 200, escrever(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return previa(db, x, ap[1], b, idEscala => verificar(x.evento_id, idEscala)); })), true;
+      const r = escrever(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return gerarClassificacao(db, x, b, idEscala => verificar(x.evento_id, idEscala), mac); });
+      return enviar(res, r.ranking ? 201 : 200, r), true;
+    } catch (e) {
+      if (res.headersSent) { res.end(); return true; }
+      const status = Number.isInteger(e.status) ? e.status : 500;
+      if (status === 500) console.error('fase2:', e);
+      enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}) });
+      return true;
+    }
+  }
+
   async function tratar(req, res) {
     const url = new URL(req.url, 'http://localhost'), path = url.pathname, m = req.method;
     if (m === 'GET' && arquivos[path]) { const [dados, tipo] = arquivos[path]; enviar(res, 200, dados, tipo); return true; }
-    if (!path.startsWith('/api/fase2/')) return false;
+    if (!path.startsWith('/api/fase2/')) return assumirRotaFase1(req, res, path, m);
     try {
       const u = leitura(() => usuarioDaSessao(db, req));
       const q = url.searchParams.get('quesito');
       const rv = path.match(/^\/api\/fase2\/revisao\/([^/]+)(\/acoes|\/liberar)?$/);
       const tb = path.match(/^\/api\/fase2\/tablado\/([^/]+)$/);
+      const rb = path.match(/^\/api\/fase2\/apresentacoes\/([^/]+)\/reabrir$/), rs = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/enviar$/);
       if (m === 'GET' && path === '/api/fase2/configuracao') return enviar(res, 200, leitura(() => lerConfiguracao(db, u))), true;
       if (m === 'PUT' && path === '/api/fase2/configuracao') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfiguracao(db, x, b?.config, { versaoEsperada: b?.versao }))), true; }
       if (m === 'POST' && path === '/api/fase2/configuracao/duplicar') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => duplicarConfiguracao(db, x, b?.origem_evento_id, b?.versao))), true; }
@@ -130,6 +175,9 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       if (m === 'POST' && rv?.[2] === '/liberar') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => liberarQuesito(db, x, verificar, rv[1], b))), true; }
       if (m === 'GET' && path === '/api/fase2/coordenacao') return enviar(res, 200, leitura(() => painelCoordenacao(db, u, verificar))), true;
       if (m === 'GET' && path === '/api/fase2/coordenacao/ao-vivo') { aoVivo(req, res, u); return true; }
+      if (m === 'GET' && path === '/api/fase2/reaberturas') return enviar(res, 200, leitura(() => listarReaberturas(db, u, verificar, url.searchParams.get('apresentacao')))), true;
+      if (m === 'POST' && rb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => reabrirFicha(db, x, verificar, rb[1], b))), true; }
+      if (m === 'POST' && rs) { const b = await corpo(req, 128000); return enviar(res, 200, escrever(req, u, x => reassinarFicha(db, x, secret, rs[1], b))), true; }
       if (m === 'POST' && tb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => acaoTablado(db, x, tb[1], b))), true; }
       fail(404, 'Não encontrado');
     } catch (e) {

@@ -43,7 +43,7 @@ export function foraDoEscopo(cwd, base) {
 // Qualquer outro arquivo fora da fase 2 continua proibido; motor, fórmulas e protocolo de assinatura ficam intactos.
 export const INTEGRACAO_FASE1 = [
   '.github/workflows/w9-fase1-validacao.yml', // CI: único workflow autorizado pelo Will (job PG da fase 2 e job fase2), conforme docs/W9-FASE2-PROPOSTA-CI.md
-  'sistema/fase1/scripts/validar-sync-postgres.mjs', // D6: ensaio PG transporta os 9 tipos da fase 2
+  'sistema/fase1/scripts/validar-sync-postgres.mjs', // D6: ensaio PG transporta os 11 tipos da fase 2
   'sistema/fase1/sql/sync-central-migracao-f2.sql', // D6: migração preparada, NÃO aplicada
   'sistema/fase1/sql/sync-central.sql', // D6: CHECK de tipo ampliado
   'sistema/fase1/src/apuracao.js', // D4: gancho registrarGuardaManifesto
@@ -135,7 +135,7 @@ test('instalarFase2 é aditivo e idempotente; não altera user_version nem tabel
   instalarFase2(db); instalarFase2(db);
   assert.deepEqual(db.prepare("SELECT name, sql FROM sqlite_master WHERE substr(tbl_name,1,3)<>'f2_' ORDER BY name").all(), antes);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, versao);
-  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_liberacao', 'f2_revisao_acao', 'f2_tablado']);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_ficha_versao', 'f2_liberacao', 'f2_reabertura', 'f2_revisao_acao', 'f2_tablado']);
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
 });
 

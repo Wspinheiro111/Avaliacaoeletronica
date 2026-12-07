@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   test('Fase 2 em PostgreSQL (ignorado: exige banco descartável)', { skip: 'defina W9_PG_TEST_DISPOSABLE=1 e PG* de um banco w9_test_*' }, () => {});
@@ -14,7 +15,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados } = await import('./apoio.js');
   const { adaptarBanco, instalarFase2 } = await import('../src/esquema.js');
   const { transaction } = await import('../../fase1/src/fase1-db.js');
   const { verificarSchemaFase2 } = await import('../src/esquema-pg.js');
@@ -115,6 +116,60 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     falha("DELETE FROM w9_fase2.f2_revisao_acao", 'W9 fase 2');
   });
 
+  test('D3 em PostgreSQL: devolver, reabrir, reassinar; só a coordenação reabre e o histórico é imutável', async t => {
+    pg('-c', 'DELETE FROM w9_avaliacao.tentativa_login'); // o limite de logins (por IP, 10 min) é do banco compartilhado entre os testes
+    const banco = { db: abrir(), dir: mkdtempSync(join(tmpdir(), 'w9-f2pg-d3-')) };
+    const env = await iniciar(t, { banco });
+    const { req, tokens } = env;
+    const db = adaptarBanco(env.db);
+    // A configuração do evento (versão 1) já existe e trava no 1º manifesto; este teste a reaproveita.
+    const m = await novaApresentacao(env, 'Grupo D3 PostgreSQL');
+    await enviarTodas(env, m);
+    const alvo = m.esperado.find(s => s.quesito === 'interpretacao' && s.usuario_id === 'i1' && s.danca_id === m.dancas[0].id);
+    const ri = tokens['rev-interpretacao'], base = '/api/fase2/revisao/' + m.id;
+    const versao = async () => (await req(base + '?quesito=interpretacao', 'GET', null, ri)).dados.versao;
+    const valido = { escala_id: alvo.id, fundamento: 'erro_formal_preenchimento', motivo: 'Descritivo lançado no item errado' };
+    const reabrir = (corpo, token = tokens.coord) => req(`/api/fase2/apresentacoes/${m.id}/reabrir`, 'POST', corpo, token);
+    assert.equal((await reabrir(valido)).status, 409, 'sem devolução não reabre');
+    assert.equal((await req(base + '/acoes', 'POST', { quesito: 'interpretacao', acao: 'devolver', escala_id: alvo.id, texto: 'Rever o item 4', versao: await versao() }, ri)).status, 201);
+    assert.equal((await reabrir(valido, ri)).status, 403);
+    assert.equal((await reabrir(valido, tokens.i1)).status, 403);
+    assert.equal((await reabrir({ ...valido, motivo: ' ' })).status, 400);
+    const r = await reabrir(valido);
+    assert.equal(r.status, 201, JSON.stringify(r.dados));
+    const previa = async () => (await req(`/api/apresentacoes/${m.id}/previa`, 'POST', { tpo: 0, reg: 0, justificativa: 'teste D3 PG' }, tokens.coord)).dados;
+    const pend = await previa();
+    assert.equal(pend.completa, false); assert.deepEqual(pend.pendencias.map(x => x.estado), ['reaberta']);
+    const corpo = { versao: 1, dados: dados('interpretacao', { interp: 3.4 }), manifesto_hash: m.hash, requisicao: randomUUID().replaceAll('-', '') };
+    assert.equal((await req(`/api/fase2/reaberturas/${r.dados.id}/enviar`, 'POST', corpo, tokens.i2)).status, 404);
+    const ok = await req(`/api/fase2/reaberturas/${r.dados.id}/enviar`, 'POST', corpo, tokens.i1);
+    assert.equal(ok.status, 200, JSON.stringify(ok.dados)); assert.equal(ok.dados.versao, 2);
+    assert.equal((await previa()).completa, true);
+    // O runtime não consegue alterar nem apagar o histórico (42501), com ou sem gatilho.
+    for (const sql of ['UPDATE f2_reabertura SET motivo=?', 'DELETE FROM f2_ficha_versao WHERE id<>?'])
+      assert.throws(() => transaction(db, () => db.prepare(sql).run('x')), e => e.code === '42501' || /permission|permiss/i.test(String(e.message) + String(e.code)), sql);
+    assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM f2_reabertura').get().n), 1);
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM auditoria WHERE acao IN ('f2_reabrir_ficha','f2_reassinar_ficha')").get().n), 2);
+  });
+
+  test('D3: gatilhos do PostgreSQL recusam reabertura por quem não é coordenação, ciclo fora de sequência, versão alheia e alteração', () => {
+    const adm = sql => pg('-c', sql);
+    const falha = (sql, trecho) => assert.throws(() => adm(sql), e => String(e.message).includes(trecho) || String(e.stderr).includes(trecho), sql.slice(0, 90));
+    const dev = pg('-c', "SELECT r.devolucao_acao_id || '|' || r.apresentacao_id || '|' || r.escala_id || '|' || r.quesito FROM w9_fase2.f2_reabertura r LIMIT 1").split('|');
+    const reab = pg('-c', 'SELECT id FROM w9_fase2.f2_reabertura LIMIT 1');
+    const revisor = pg('-c', "SELECT id FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='rev-interpretacao'");
+    const coord = pg('-c', "SELECT id FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='coord'");
+    const h = '0'.repeat(64);
+    const ins = (id, usuario, ciclo, dev0 = dev[0]) => `INSERT INTO w9_fase2.f2_reabertura(id,evento_id,apresentacao_id,escala_id,quesito,ciclo,devolucao_acao_id,fundamento,motivo,versao_anterior,hash_anterior,assinatura_anterior,usuario_id,em) VALUES('${id}','demo','${dev[1]}','${dev[2]}','${dev[3]}',${ciclo},'${dev0}','erro_formal_preenchimento','m',1,'${h}','${h}','${usuario}','x')`;
+    falha(ins('x1', revisor, 2), 'reabertura exige coordenação do evento');
+    falha(ins('x2', coord, 5), 'ciclo de reabertura fora de sequência');
+    falha(ins('x3', coord, 2, 'devolucao-inexistente'), 'reabertura exige devolução registrada da ficha');
+    falha(`INSERT INTO w9_fase2.f2_ficha_versao(id,evento_id,apresentacao_id,escala_id,quesito,reabertura_id,versao,payload,hash,assinatura,usuario_id,em) VALUES('v9','demo','${dev[1]}','${dev[2]}','${dev[3]}','${reab}',7,'x','${h}','${h}','${coord}','x')`, 'versão fora da reabertura');
+    falha("UPDATE w9_fase2.f2_reabertura SET motivo='x'", 'W9 fase 2');
+    falha('DELETE FROM w9_fase2.f2_ficha_versao', 'W9 fase 2');
+    falha('TRUNCATE w9_fase2.f2_reabertura', 'W9 fase 2');
+  });
+
   test('Schema alterado, ausente ou com privilégio indevido é recusado antes de qualquer gravação', t => {
     const adm = sql => pg('-c', sql);
     const recusa = (codigo) => { const db = abrir(); try { assert.throws(() => instalarFase2(db), e => e.code === codigo, codigo); } finally { db.close(); } };
@@ -141,6 +196,24 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     adm(`REVOKE DELETE ON w9_fase2.f2_liberacao FROM "${amb.papel.user}"`);
     const db = abrir(); t.after(() => db.close());
     assert.doesNotThrow(() => instalarFase2(db), 'estado original restaurado');
+  });
+
+  test('Migração v1 para v2 (D3): schema v1 + migração tem o MESMO manifesto da instalação nova e a v2 recusa o banco v1', async () => {
+    const arq = u => fileURLToPath(new URL(u, import.meta.url));
+    const { medirSchemaFase2, MANIFESTO } = await import('../src/esquema-pg.js');
+    const permissoesV1 = `GRANT USAGE ON SCHEMA w9_fase2 TO "${amb.papel.user}"; GRANT SELECT, INSERT ON w9_fase2.f2_config_evento, w9_fase2.f2_revisao_acao, w9_fase2.f2_liberacao, w9_fase2.f2_tablado TO "${amb.papel.user}"; GRANT USAGE ON SEQUENCE w9_fase2.f2_revisao_acao_seq_seq, w9_fase2.f2_tablado_seq_seq TO "${amb.papel.user}"`;
+    pg('-c', 'DROP SCHEMA w9_fase2 CASCADE');
+    pg('-f', arq('./fixtures/fase2-postgres-v1.sql'));
+    pg('-c', permissoesV1);
+    { const db = abrir(); try { assert.throws(() => instalarFase2(db), e => e.code?.startsWith('W9_FASE2_SCHEMA_'), 'o runtime v2 recusa o banco v1'); } finally { db.close(); } }
+    pg('-f', arq('../sql/fase2-postgres-migracao-v1-v2.sql'));
+    pg('-v', 'runtime_role=' + amb.papel.user, '-f', arq('../sql/fase2-permissoes-runtime.sql'));
+    const db = abrir();
+    try {
+      assert.deepEqual(medirSchemaFase2(adaptarBanco(db)), MANIFESTO.postgresql[16], 'v1 + migração == manifesto da instalação nova');
+      assert.doesNotThrow(() => instalarFase2(db));
+    } finally { db.close(); }
+    assert.throws(() => pg('-f', arq('../sql/fase2-postgres-migracao-v1-v2.sql')), 'uma segunda execução falha (não é idempotente de propósito)');
   });
 
   test('Sem o schema w9_fase2 o montarFase2 recusa com código claro', async t => {

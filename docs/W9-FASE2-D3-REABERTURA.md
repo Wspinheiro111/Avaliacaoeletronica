@@ -1,0 +1,62 @@
+# W9 fase 2 · D3 — Reabertura e reassinatura de ficha devolvida
+
+Estado: **PR rascunho, aguardando nova auditoria**. Decisão do Will em 07/12/2026 ("conforme o sugerido"). O **Regulamento ENART 2026 prevalece**.
+Nada aqui é homologação oficial: a apuração continua demonstrativa (`homologavel:false`).
+
+## 1. Regras aprovadas e como o sistema as cumpre
+
+| Regra aprovada | Como é cumprida |
+|---|---|
+| Só a coordenação geral reabre ficha devolvida | `POST /api/fase2/apresentacoes/:id/reabrir` exige `perfil = coordenador` (403 para revisor e avaliador). Gatilho no banco repete a regra (PostgreSQL e SQLite): o autor da reabertura precisa ser coordenador do evento |
+| Motivo obrigatório | `motivo` de 1 a 1000 caracteres (400 sem motivo ou só com espaços), gravado na reabertura, na auditoria e exibido ao avaliador |
+| Assinatura anterior invalidada | A reabertura torna a versão anterior **não-vigente**: o verificador efetivo devolve `reaberta` e a nota some de prévia, painel, liberação, classificação e comprovante até a reassinatura. O código QR do comprovante antigo passa a ser recusado (409) |
+| Versão anterior preservada | Nada da fase 1 é alterado (`planilha`, `registro_enviado`, assinatura ficam byte a byte iguais; o teste compara). A reabertura guarda versão, hash e assinatura anteriores; a cadeia de versões é verificada de ponta a ponta |
+| Avaliador reassina | `POST /api/fase2/reaberturas/:id/enviar`, mesmo corpo e mesmo protocolo de `/api/planilhas/:id/enviar` (versão, manifesto, requisição idempotente, `preparar_assinatura`, `prova`, desafio de 120 s, chave individual ECDSA P-256 quando vinculada ou exigida pelo evento). Só o avaliador designado, na versão certa |
+| Nota só entra depois da reassinatura | Enquanto não houver `f2_ficha_versao` da reabertura, o estado efetivo é `reaberta`. `previa` e `gerarClassificacao` (fase 1, intocadas) recebem esse estado e marcam a apresentação como incompleta |
+| Tudo append-only | Tabelas `f2_reabertura` e `f2_ficha_versao` (UPDATE/DELETE/TRUNCATE recusados por gatilho; o runtime só tem SELECT/INSERT) e auditoria da fase 1 (`f2_reabrir_ficha`, `f2_reassinar_ficha`), sincronizável pelo outbox |
+
+Complementos que decorrem das regras: a devolução só pode gerar **uma** reabertura; o revisor não consegue retirar a devolução de ficha já reaberta; quesito já liberado não reabre (409 `W9_FASE2_REABERTURA_QUESITO_LIBERADO`); a devolução que originou uma reabertura reassinada é encerrada pela nova versão assinada; a nova versão passa pela triagem normal do revisor.
+
+## 2. Conferência com o Regulamento ENART 2026 (art. 17)
+
+* **§4º** — as comissões revisoras "apenas acompanharão" a avaliação e conferem **erros de preenchimento**; interferência na nota (exceto erro formal) é passível de análise ética e disciplinar. No sistema o revisor **nunca altera nota**: devolve com comentário; quem refaz e assina é o próprio avaliador; quem reabre é a coordenação.
+* **§5º** — nas fases Inter-regional, Final e Finalíssima (Danças Tradicionais, Forças A e B), ao detectar indício claro de equívoco, a Comissão Revisora o **indica à Comissão Organizadora Artística**, que pode usar **vídeo do equipamento oficial** para verificar e, se necessário, **corrigir o equívoco do avaliador**. Por isso a reabertura exige um **fundamento** declarado, com as duas hipóteses do Regulamento: `erro_formal_preenchimento` (§4º) e `equivoco_verificado_em_video` (§5º).
+* **§6º** — revisão final dos resultados após a digitação, pelo Vice-presidente Artístico, antes da divulgação: **não faz parte da D3** (é o fluxo de homologação, D5/fase 3).
+
+### Achados para a comissão (nenhuma regra foi alterada para caber no sistema)
+
+1. **Quem é "coordenação geral".** O Regulamento atribui a correção à **Comissão Organizadora Artística** (§5º). O sistema só tem o perfil `coordenador`; a decisão do Will o designa. Fica registrado em cada reabertura quem a fez e com que fundamento. A comissão precisa confirmar que o coordenador do sistema age pela Comissão Organizadora Artística.
+2. **Alcance do §5º.** O Regulamento restringe a verificação em vídeo às fases Inter-regional, Final e Finalíssima de Danças Tradicionais Forças A e B. O sistema **não bloqueia** por etapa nem modalidade (a etapa é texto livre no manifesto e não há modalidade registrada de forma confiável): registra o fundamento e deixa a conferência para a comissão. Impedir por etapa exigiria uma regra oficial de etapas.
+3. **Etapa regional.** No §4º a revisão trata de erro de preenchimento antes da entrega à secretaria; o sistema permite os dois fundamentos em qualquer etapa. Se a comissão quiser limitar o fundamento de vídeo às fases do §5º, é uma regra a decidir, não a inventar.
+
+## 3. Desenho
+
+Camada de sobreposição na fase 2, **sem alterar a fase 1** (o motor `calculo.js` e `MOTOR.sha256` seguem intactos; o teste de contrato confere).
+
+* `f2_reabertura` — `id, evento, apresentação, escala, quesito, ciclo, devolucao_acao_id (único), fundamento, motivo, versao_anterior, hash_anterior, assinatura_anterior, usuário (coordenador), em`.
+* `f2_ficha_versao` — `id, ..., reabertura_id (único), versao (= versao_anterior + 1), payload, hash, assinatura (HMAC do servidor), usuário (avaliador designado), em`. O `payload` é o mesmo formato assinado da fase 1 (inclui o elo `reabertura {id, ciclo, versao_anterior, hash_anterior}` dentro do que a assinatura individual cobre).
+* Verificador efetivo (`criarVerificadorEfetivo`): ficha sem reabertura = exatamente o que a fase 1 publica; reaberta e sem reassinatura = `reaberta`; reassinada = última versão verificada (HMAC, prova individual, cabeçalho, vínculo da chave, elo com a reabertura e cadeia inteira). Original adulterado ou versão adulterada = `invalido`.
+* Rotas da fase 1 que dependem da versão vigente (`previa`, `classificacoes-demo`, `GET /api/planilhas/:id/comprovante`, `POST /api/comprovantes/verificar`) passam pela fase 2 **somente** quando o evento (ou a ficha) tem reabertura; sem reabertura a requisição segue intacta para a fase 1. A conta continua sendo feita pelas funções da fase 1.
+* Tela da coordenação: `/fase2/reabertura` (fila de fichas devolvidas, formulário com fundamento e motivo, histórico). Perfil `coordenador` apenas.
+
+### Arquivos da fase 1 tocados (mesma lista fechada da integração, precedente D6; nada de motor, fórmulas, assinatura ou regulamento)
+
+`sync-outbox.js` (dois tipos novos em `TIPOS_FASE2`), `sql/sync-central.sql` e `sql/sync-central-migracao-f2.sql` (CHECK com 11 tipos), `test/sync-fase2-tipos.test.js`. A migração do central **continua preparada e NÃO aplicada** (Supabase intocado).
+
+### Banco
+
+Schema `w9_fase2` v2 (`sql/fase2-postgres.sql`, manifesto `schema-fase2-postgres-v2.json`). Banco já em v1: `sql/fase2-postgres-migracao-v1-v2.sql` (só acrescenta; teste prova que v1 + migração tem o **mesmo** manifesto da instalação nova; o runtime v2 recusa banco v1). O `deploy/importar.sh` aplica a migração automaticamente em volume já importado.
+
+## 4. Evidências (rodar)
+
+* `cd sistema/fase2 && npm test`: inclui `test/reabertura.test.js` (fluxo completo, autorização, validações, quesito liberado, adulteração, assinatura individual com prova, repetição idempotente) e a regressão de todo o resto.
+* `W9_PG_TEST_DISPOSABLE=1 … npm run test:postgres` (PostgreSQL 16 descartável): fluxo D3 por HTTP, gatilhos, imutabilidade com `42501`, migração v1 para v2 e transporte de **11** tipos ao central.
+* `npm run test:navegador`: tela `/fase2/reabertura` em Chromium.
+
+## 5. O que NÃO está pronto (declarado)
+
+1. **Tela do avaliador para reassinar.** A fase 1 está congelada e a tela dela (`fase1.js`) só conhece `/api/planilhas/:id/enviar`. A API de reassinatura aceita o mesmo corpo; falta a tela (fase 2 ou ajuste futuro da fase 1). Hoje a reassinatura é por API e o aviso ao avaliador é a lista `GET /api/fase2/reaberturas`.
+2. **Leitura direta da fase 1.** `GET /api/planilhas` e `GET /api/planilhas/:id` continuam mostrando a ficha **original** como enviada e verificada (é o histórico preservado). Quem consumir só a fase 1 não vê a reabertura. Precisa de decisão se a fase 1 deve passar a ler a versão vigente.
+3. **Classificação demonstrativa já gerada** antes da reabertura permanece como registro imutável; não é recalculada. A nova classificação usa a versão vigente.
+4. **Quesito já liberado** não reabre por este fluxo (exigiria decisão da comissão sobre o efeito da liberação).
+5. **Confirmação do avaliador por ação própria** (`confirmar_avaliador`) continua recusada: o único caminho é a reassinatura.

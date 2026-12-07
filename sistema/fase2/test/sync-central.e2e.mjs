@@ -14,7 +14,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg, papelRuntime } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio, SEGREDO } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, SEGREDO } = await import('./apoio.js');
   const { ingerir } = await import('../../fase1/src/sync-central.js');
   const { lerProximoEvento, cursorInicial, cursorDoEnvelope, validarEnvelope, TIPOS_FASE2 } = await import('../../fase1/src/sync-outbox.js');
   const driver = (await import('../../fase1/node_modules/pg/lib/index.js')).default;
@@ -56,6 +56,12 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.equal((await acao({ acao: 'devolver', escala_id: i4.escala_id, texto: 'Rever no vídeo' })).status, 201);
     assert.equal((await acao({ acao: 'comentar', texto: 'Comentário geral' })).status, 201);
     assert.equal((await acao({ acao: 'retirar_devolucao', escala_id: i4.escala_id, texto: 'Revisor desiste' })).status, 201);
+    // D3: nova devolução, reabertura pela coordenação e reassinatura pelo avaliador (f2_reabrir_ficha e f2_reassinar_ficha).
+    assert.equal((await acao({ acao: 'devolver', escala_id: i4.escala_id, texto: 'Devolvida de novo' })).status, 201);
+    const reab = await req(`/api/fase2/apresentacoes/${m.id}/reabrir`, 'POST', { escala_id: i4.escala_id, fundamento: 'equivoco_verificado_em_video', motivo: 'Vídeo oficial confirma o equívoco' }, tokens.coord);
+    assert.equal(reab.status, 201, JSON.stringify(reab.dados));
+    const re = await req(`/api/fase2/reaberturas/${reab.dados.id}/enviar`, 'POST', { versao: 1, dados: dados('interpretacao', { interp: 3.5, semDescritivo: [4, 5, 6] }), manifesto_hash: m.hash, requisicao: 'sync-d3-' + 'a'.repeat(16) }, tokens.i4);
+    assert.equal(re.status, 200, JSON.stringify(re.dados));
     p = (await req(base, 'GET', null, ri)).dados;
     for (const x of p.pendencias) assert.equal((await acao({ acao: 'manter', pendencia_id: x.id, texto: 'Conferido: ' + x.tipo })).status, 201);
     const lib = await req(base + '/liberar', 'POST', { versao: (await req(base, 'GET', null, ri)).dados.versao, manifesto_hash: m.hash }, ri);

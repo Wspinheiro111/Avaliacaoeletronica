@@ -6,7 +6,7 @@ import {verificarProvaSnapshot,vinculoSnapshotValido} from './assinatura-individ
 export const ZERO='0'.repeat(64);
 // D6: ações da fase 2 (telas 08, 09 e 16) entram como eventos SOMENTE de auditoria: o `depois` já traz hashes e ids dos
 // registros imutáveis f2_*, então a fase 1 não lê tabelas da fase 2 (sem acoplamento de schema) e `registro` é null.
-export const TIPOS_FASE2=Object.freeze(['f2_configurar_evento','f2_revisao_comentar','f2_revisao_manter','f2_revisao_devolver','f2_revisao_retirar_devolucao','f2_liberar_quesito','f2_tablado_iniciar','f2_tablado_encerrar','f2_tablado_cancelar']);
+export const TIPOS_FASE2=Object.freeze(['f2_configurar_evento','f2_revisao_comentar','f2_revisao_manter','f2_revisao_devolver','f2_revisao_retirar_devolucao','f2_liberar_quesito','f2_tablado_iniciar','f2_tablado_encerrar','f2_tablado_cancelar','f2_reabrir_ficha','f2_reassinar_ficha']);
 export const TIPOS=Object.freeze(['provisionar_demo','preparacao_grupo','fechar_manifesto','salvar','enviar','classificacao_demo','vincular_chave_local','revogar_chave_local','recuperar_chave_local','exigir_assinatura_local',...TIPOS_FASE2]);
 const filtros=TIPOS.map(()=>'?').join(',');
 const fail=m=>{throw Object.assign(Error(m),{code:'W9_SYNC_INTEGRIDADE'});};
