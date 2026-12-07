@@ -1,0 +1,104 @@
+# Sistema integrado (fase 1 + fase 2) em https://avaliacao.w9sistemas.com.br, VPS Hostinger atrás do Traefik.
+# DEMONSTRAÇÃO SINTÉTICA: PostgreSQL 16 do próprio projeto, 28 danças fictícias, 9 contas sintéticas. Não é produção (a fase 1 ainda
+# recusa W9_MODO=producao). Segredos (senha do PostgreSQL, chave de assinatura, PINs) são GERADOS no servidor, no volume `dados`.
+# Substituir __W9_REF__ pelo SHA completo do commit a publicar (o código é baixado desse SHA, nunca de uma branch móvel).
+# Não toca em traefik, hermes-agent-lhcm nem hermes-webui-sbmo. PostgreSQL só em 127.0.0.1:38418; aplicação só em 127.0.0.1:38417.
+name: avaliacao-sistema
+x-codigo: &codigo
+  image: node:22-bookworm-slim
+  volumes:
+    - codigo:/w9/src
+    - dados:/w9/dados
+services:
+  preparar:
+    <<: *codigo
+    restart: "no"
+    environment:
+      W9_REF: __W9_REF__
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        set -eu;
+        D=/w9/src/$${W9_REF};
+        if [ ! -f "$$D/sistema/fase1/package.json" ]; then
+        mkdir -p "$$D";
+        node -e "fetch('https://codeload.github.com/wspinheiro111/avaliacaoeletronica/tar.gz/'+process.env.W9_REF).then(r=>{if(!r.ok)throw Error('download '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('/tmp/src.tgz',Buffer.from(b)))";
+        tar -xzf /tmp/src.tgz -C "$$D" --strip-components=1;
+        fi;
+        [ -d "$$D/sistema/fase1/node_modules" ] || (cd "$$D/sistema/fase1" && npm ci --omit=dev --no-audit --no-fund);
+        ln -sfn "$$D" /w9/src/atual;
+        cd /w9/src/atual/sistema/fase1 && sha256sum -c MOTOR.sha256;
+        node /w9/src/atual/sistema/fase2/deploy/preparar-snapshot.mjs /w9/dados 38418 38417
+  db:
+    image: postgres:16
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      preparar:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: w9_admin
+      POSTGRES_DB: w9_demo_sistema
+      POSTGRES_PASSWORD_FILE: /w9/dados/admin.pw
+    volumes:
+      - dados:/w9/dados:ro
+      - pgdata:/var/lib/postgresql/data
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-p", "38418", "-c", "max_connections=40", "-c", "shared_buffers=128MB"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 38418 -U w9_admin -d w9_demo_sistema"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    mem_limit: 768m
+    cpus: 1.0
+  importar:
+    image: postgres:16
+    network_mode: host
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: 127.0.0.1
+      PGPORT: "38418"
+      PGUSER: w9_admin
+      PGDATABASE: w9_demo_sistema
+      W9_DADOS: /w9/dados
+      W9_SRC: /w9/src/atual
+    volumes:
+      - codigo:/w9/src:ro
+      - dados:/w9/dados
+    command: ["sh", "/w9/src/atual/sistema/fase2/deploy/importar.sh"]
+  app:
+    <<: *codigo
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      importar:
+        condition: service_completed_successfully
+    working_dir: /w9/src/atual/sistema/fase1
+    command:
+      - /bin/sh
+      - -c
+      - set -a; . /w9/dados/runtime.env; set +a; exec node ../fase2/src/servidor-integrado.js
+    mem_limit: 512m
+    cpus: 1.0
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.avaliacao-sistema.rule=Host(`avaliacao.w9sistemas.com.br`)
+      - traefik.http.routers.avaliacao-sistema.entrypoints=websecure
+      - traefik.http.routers.avaliacao-sistema.tls.certresolver=letsencrypt
+      - traefik.http.services.avaliacao-sistema.loadbalancer.server.port=38417
+  verificar:
+    <<: *codigo
+    network_mode: host
+    restart: "no"
+    depends_on:
+      app:
+        condition: service_started
+    command: ["node", "/w9/src/atual/sistema/fase2/deploy/verificar-no-ar.mjs", "/w9/dados", "38417"]
+volumes:
+  codigo:
+  dados:
+  pgdata:
