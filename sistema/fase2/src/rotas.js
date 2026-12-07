@@ -26,6 +26,7 @@ const ESTATICOS = {
   '/fase2/reabertura.js': ['reabertura.js', 'text/javascript; charset=utf-8'],
   '/fase2/reconfirmar': ['reconfirmar.html', 'text/html; charset=utf-8'],
   '/fase2/reconfirmar.js': ['reconfirmar.js', 'text/javascript; charset=utf-8'],
+  '/fase2/reconfirmar-ficha.js': ['reconfirmar-ficha.js', 'text/javascript; charset=utf-8'],
   '/fase2/comum.js': ['comum.js', 'text/javascript; charset=utf-8'],
   '/fase2/revisor.js': ['revisor.js', 'text/javascript; charset=utf-8'],
   '/fase2/coordenacao.js': ['coordenacao.js', 'text/javascript; charset=utf-8'],

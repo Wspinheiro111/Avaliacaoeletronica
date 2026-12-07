@@ -176,7 +176,17 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   if ((b.manifesto_hash ?? null) !== atual) fail(409, 'Manifesto alterado; reabra a ficha antes de confirmar');
   if (!Number.isInteger(b.versao) || b.versao !== r.versao_anterior) fail(409, 'Versão desatualizada; recarregue');
   if (b.hash_anterior !== undefined && b.hash_anterior !== r.hash_anterior) fail(409, 'A ficha mostrada não é a versão anterior desta reabertura; recarregue');
+  // Reconfirmação (b.modo === 'reconfirmacao', usada pela tela do avaliador): vínculo OBRIGATÓRIO com a versão e o hash anteriores e
+  // dados idênticos aos da versão anterior verificada. Sem `modo`, a correção legítima de valores pela API continua permitida.
+  const reconfirmacao = b.modo === 'reconfirmacao';
+  if (b.modo !== undefined && !reconfirmacao) fail(400, 'Modo de envio inválido');
+  if (reconfirmacao && typeof b.hash_anterior !== 'string') fail(400, 'Reconfirmação exige o hash da versão anterior');
   const res = avaliar(s.quesito, fichaEfetiva(s), b.dados, JSON.parse(s.config), s.arredondamento, true);
+  if (reconfirmacao) {
+    const ant = versaoAnteriorDaReabertura(db, secret, s, r);
+    if (!ant) fail(409, 'Versão anterior da ficha não confere com a reabertura; procure a coordenação');
+    if (JSON.stringify(res.dados) !== JSON.stringify(ant.snapshot.dados)) fail(409, 'Reconfirmação exige os mesmos dados da versão anterior; para corrigir valores use o envio de correção');
+  }
   const estado = estadoChave(db, u);
   if (estado.estado === 'revogada') fail(409, 'Chave individual revogada; procure a coordenação para recuperação presencial');
   const chave = estado.ultima ?? null;

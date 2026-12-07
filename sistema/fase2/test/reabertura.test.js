@@ -285,6 +285,31 @@ test('D3 (P1-009-01): versão anterior adulterada não é entregue para reconfir
   assert.equal(f.status, 409, JSON.stringify(f.dados));
 });
 
+// Ressalva do P1-009-01 (rodada 3): o modo `reconfirmacao` exige o vínculo com versão e hash e dados idênticos aos da versão anterior,
+// sem impedir a correção legítima de valores (envio sem `modo`).
+test('D3 (P1-009-01 rodada 3): modo reconfirmacao exige hash e dados da versão anterior; a correção de valores segue permitida', async t => {
+  const { env, alvo, devolver, reabrir, enviarNova, corpoNovo, m } = await cenario(t);
+  const { req, tokens, db } = env;
+  assert.equal((await devolver()).status, 201);
+  const r = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  const f = (await req(`/api/fase2/reaberturas/${r.id}/ficha`, 'GET', null, tokens.i1)).dados;
+  const base = { modo: 'reconfirmacao', versao: f.versao, manifesto_hash: m.hash, dados: f.snapshot.dados };
+  const preparar = c => enviarNova(r.id, { ...c, preparar_assinatura: true });
+  // Sem hash anterior: recusado. Hash errado: recusado. Dados diferentes da versão anterior: recusado. Modo desconhecido: recusado.
+  assert.equal((await preparar({ ...base, requisicao: rid() })).status, 400);
+  assert.equal((await preparar({ ...base, hash_anterior: 'f'.repeat(64), requisicao: rid() })).status, 409);
+  assert.equal((await preparar({ ...base, hash_anterior: f.hash, dados: dados('interpretacao', { interp: 3.4 }), requisicao: rid() })).status, 409);
+  assert.equal((await preparar({ ...base, modo: 'outro', hash_anterior: f.hash, requisicao: rid() })).status, 400);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM f2_ficha_versao').get().n, 0);
+  // Reconfirmação correta passa; a correção de valores (sem `modo`) com os dados diferentes continua aceita em outra ficha/ciclo.
+  const ok = await enviarNova(r.id, { ...base, hash_anterior: f.hash, requisicao: rid() });
+  assert.equal(ok.status, 200, JSON.stringify(ok.dados)); assert.equal(ok.dados.versao, 2);
+  assert.equal((await devolver('Corrigir valores')).status, 201);
+  const r2 = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  const corr = await enviarNova(r2.id, corpoNovo({ versao: 2, dados: dados('interpretacao', { interp: 3.2 }) }));
+  assert.equal(corr.status, 200, JSON.stringify(corr.dados)); assert.equal(corr.dados.versao, 3);
+});
+
 // P2-007-01: a escolha da versão vigente acontece na mesma transação da apuração, depois de lido o corpo HTTP.
 // Cada requisição é enviada em duas partes; a reabertura ocorre enquanto o servidor ainda espera o resto do corpo.
 function enviarFragmentado(env, caminho, token, corpo, aoMeio) {
