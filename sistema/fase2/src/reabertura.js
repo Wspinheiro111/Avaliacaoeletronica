@@ -159,6 +159,13 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   const requisicao = b.requisicao === undefined ? null : b.requisicao;
   if (requisicao !== null && (typeof requisicao !== 'string' || !/^[-a-zA-Z0-9_]{16,100}$/.test(requisicao))) fail(400, 'Identificador de envio inválido');
   const hashRequisicao = requisicao === null ? null : digest(JSON.stringify({ versao: b.versao, manifesto_hash: b.manifesto_hash ?? null, dados: b.dados }));
+  // Contrato do envio (validado ANTES de qualquer retorno idempotente, P3-009-06). Reconfirmação (b.modo === 'reconfirmacao', usada pela
+  // tela do avaliador): vínculo OBRIGATÓRIO com o hash da versão anterior e, adiante, dados idênticos aos da versão anterior verificada.
+  // Sem `modo`, a correção legítima de valores pela API continua permitida.
+  const reconfirmacao = b.modo === 'reconfirmacao';
+  if (b.modo !== undefined && !reconfirmacao) fail(400, 'Modo de envio inválido');
+  if (reconfirmacao && typeof b.hash_anterior !== 'string') fail(400, 'Reconfirmação exige o hash da versão anterior');
+  if (b.hash_anterior !== undefined && b.hash_anterior !== r.hash_anterior) fail(409, 'A ficha mostrada não é a versão anterior desta reabertura; recarregue');
   const jaAssinada = get(db, 'SELECT * FROM f2_ficha_versao WHERE reabertura_id=?', r.id);
   if (jaAssinada) {
     // Repetição do mesmo envio (mesma requisição e mesmos dados) devolve a versão gravada; qualquer outra tentativa é recusada.
@@ -175,12 +182,6 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   const atual = cabecalhoApresentacao(db, s.grupo_id).manifesto_hash ?? null;
   if ((b.manifesto_hash ?? null) !== atual) fail(409, 'Manifesto alterado; reabra a ficha antes de confirmar');
   if (!Number.isInteger(b.versao) || b.versao !== r.versao_anterior) fail(409, 'Versão desatualizada; recarregue');
-  if (b.hash_anterior !== undefined && b.hash_anterior !== r.hash_anterior) fail(409, 'A ficha mostrada não é a versão anterior desta reabertura; recarregue');
-  // Reconfirmação (b.modo === 'reconfirmacao', usada pela tela do avaliador): vínculo OBRIGATÓRIO com a versão e o hash anteriores e
-  // dados idênticos aos da versão anterior verificada. Sem `modo`, a correção legítima de valores pela API continua permitida.
-  const reconfirmacao = b.modo === 'reconfirmacao';
-  if (b.modo !== undefined && !reconfirmacao) fail(400, 'Modo de envio inválido');
-  if (reconfirmacao && typeof b.hash_anterior !== 'string') fail(400, 'Reconfirmação exige o hash da versão anterior');
   const res = avaliar(s.quesito, fichaEfetiva(s), b.dados, JSON.parse(s.config), s.arredondamento, true);
   if (reconfirmacao) {
     const ant = versaoAnteriorDaReabertura(db, secret, s, r);

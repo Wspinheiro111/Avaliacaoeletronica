@@ -118,3 +118,14 @@ P3-009-05 segue encerrado. Fase 1, motor, fórmulas, regulamentos, schema e prot
 | P1-009-01 ressalva contratual | Envio com `modo: "reconfirmacao"` (usado pela tela) exige `hash_anterior`, versão e dados idênticos aos da versão anterior verificada (409/400 caso contrário). Sem `modo`, a correção legítima de valores pela API segue permitida. Nenhuma mudança no protocolo de assinatura | Node: sem hash 400, hash errado 409, dados diferentes 409, modo desconhecido 400, nada gravado; reconfirmação correta 200; correção sem `modo` 200 |
 
 Limite declarado: a operação pendente vive na memória da página; se o avaliador recarregar a tela antes da atualização, a ficha aparece em "Já reassinadas" (versão gravada preservada, sem duplicação), sem a nota calculada.
+
+## 11. Rodada 4 do PR #9 (SHA auditado f489277): matriz de encerramento
+
+P2-009-02, P2-009-04 e P3-009-05 seguem encerrados. Fase 1, motor, fórmulas, regulamentos, schema e protocolo criptográfico: sem alteração. A tela segue somente leitura. `homologacaoOficial` segue falso. Sem merge, deploy, migração central nem fase 3. Nenhuma persistência após recarregar a página foi adicionada (limite declarado na seção 10).
+
+| Achado residual | Correção | Regressão (falha no f489277) |
+|---|---|---|
+| P3-009-06 repetição idempotente ignorava o contrato | Em `reassinarFicha` (`src/reabertura.js`) a validação de `modo` e `hash_anterior` passou para antes do retorno idempotente: modo desconhecido 400, `reconfirmacao` sem hash 400, hash diferente do da reabertura 409. A repetição legítima (mesmo corpo e mesma requisição) segue devolvendo `repeticao: true`, sem gravar de novo | Node: após uma reconfirmação válida, repetir com a mesma requisição sem `hash_anterior` (400), com hash incorreto (409), com `modo: "outro"` (400) e com hash de tipo inválido (400); uma única versão no banco; a repetição legítima e a repetição com `preparar_assinatura` continuam 200 com `repeticao: true` |
+| P2-009-03 falha de reconciliação invisível | `public/reconfirmar.js`: ficha que o servidor já mostra reassinada e cujo envio ainda está pendente deixa de ir para "Já reassinadas" e mostra um cartão `data-confirmacao-pendente` ("Confirmação pendente... não envie outra vez") com o motivo da falha (`data-erro-reabertura`). A recuperação automática continua a cada atualização; quando chega `repeticao: true`, aparecem versão e nota (`data-assinada`) e o aviso e o erro são removidos | Chromium: resposta do envio perdida e reconciliação também recusada (queda de comunicação): cartão de confirmação pendente com a mensagem, sem `data-assinada`, fora de "Já reassinadas", uma só versão; ao voltar a comunicação, `versão 2 · nota` aparece, o aviso some e continua uma só versão |
+
+A contagem de testes passou de 81 para 82 (fase 2), de 12 para 12 (PG) e de 10 para 11 (Chromium da reconfirmação).

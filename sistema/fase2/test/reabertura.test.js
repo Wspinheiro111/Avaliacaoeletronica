@@ -310,6 +310,31 @@ test('D3 (P1-009-01 rodada 3): modo reconfirmacao exige hash e dados da versão 
   assert.equal(corr.status, 200, JSON.stringify(corr.dados)); assert.equal(corr.dados.versao, 3);
 });
 
+// P3-009-06 (rodada 4): o contrato do envio (modo e hash anterior) vale também para a repetição idempotente. A repetição legítima
+// (mesmo corpo, mesma requisição) segue devolvendo a versão gravada; repetição com contrato violado é recusada e nada é gravado.
+test('D3 (P3-009-06 rodada 4): a repetição idempotente também valida modo e hash_anterior; a repetição legítima segue funcionando', async t => {
+  const { env, alvo, devolver, reabrir, enviarNova, m } = await cenario(t);
+  const { req, tokens, db } = env;
+  assert.equal((await devolver()).status, 201);
+  const r = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
+  const f = (await req(`/api/fase2/reaberturas/${r.id}/ficha`, 'GET', null, tokens.i1)).dados;
+  const rq = rid();
+  const corpo = { modo: 'reconfirmacao', versao: f.versao, manifesto_hash: m.hash, dados: f.snapshot.dados, hash_anterior: f.hash, requisicao: rq };
+  const ok = await enviarNova(r.id, corpo);
+  assert.equal(ok.status, 200, JSON.stringify(ok.dados)); assert.equal(ok.dados.repeticao, false);
+  const { hash_anterior, ...semHash } = corpo;
+  assert.equal((await enviarNova(r.id, semHash)).status, 400, 'sem hash_anterior');
+  assert.equal((await enviarNova(r.id, { ...corpo, hash_anterior: 'f'.repeat(64) })).status, 409, 'hash anterior incorreto');
+  assert.equal((await enviarNova(r.id, { ...corpo, modo: 'outro' })).status, 400, 'modo desconhecido');
+  assert.equal((await enviarNova(r.id, { ...corpo, hash_anterior: 1 })).status, 400, 'hash anterior de tipo inválido');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM f2_ficha_versao').get().n, 1, 'nenhuma versão a mais');
+  const rep = await enviarNova(r.id, corpo);
+  assert.equal(rep.status, 200, JSON.stringify(rep.dados)); assert.equal(rep.dados.repeticao, true); assert.equal(rep.dados.hash, ok.dados.hash);
+  const rep2 = await enviarNova(r.id, { ...corpo, preparar_assinatura: true });
+  assert.equal(rep2.status, 200); assert.equal(rep2.dados.repeticao, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM f2_ficha_versao').get().n, 1);
+});
+
 // P2-007-01: a escolha da versão vigente acontece na mesma transação da apuração, depois de lido o corpo HTTP.
 // Cada requisição é enviada em duas partes; a reabertura ocorre enquanto o servidor ainda espera o resto do corpo.
 function enviarFragmentado(env, caminho, token, corpo, aoMeio) {

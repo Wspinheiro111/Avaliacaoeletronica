@@ -62,7 +62,7 @@ async function atualizar() {
     if (obsoleta()) return;
     for (const [id, f] of lidas) { fichas.set(id, f); erros.delete(id); falhas.delete(id); }
     for (const [id, m] of problemas) { falhas.set(id, m); fichas.delete(id); }
-    for (const [id, rep] of concluidas) { resultados.set(id, rep); erros.delete(id); pendentes.delete(id); }
+    for (const [id, rep] of concluidas) { resultados.set(id, rep); erros.delete(id); falhas.delete(id); pendentes.delete(id); }
     for (const id of [...fichas.keys()]) if (!novo.reaberturas.some(r => r.id === id && r.situacao === 'aguarda_reassinatura')) fichas.delete(id);
     lista = novo;
     $('#conexao').textContent = '● atualizado ' + new Date().toLocaleTimeString('pt-BR');
@@ -123,9 +123,21 @@ function cartaoIndisponivel(r, motivo) {
     h('div', { class: 'erro', role: 'alert' }, 'Esta ficha não pôde ser carregada para conferência: ', motivo, ' Procure a coordenação.'));
 }
 
+// Envio gravado no servidor cuja confirmação ainda não chegou a esta tela (resposta perdida, reconciliação recusada ou falha de
+// comunicação): estado explícito e visível, nunca confundido com uma reconfirmação confirmada. A reconciliação segue a cada atualização.
+const aguardaConfirmacao = r => r.situacao === 'reassinada' && pendentes.has(r.id) && !resultados.has(r.id);
+function cartaoPendente(r) {
+  const motivo = falhas.get(r.id);
+  return h('div', { class: 'card', 'data-reabertura': r.id, 'data-confirmacao-pendente': r.id },
+    h('h2', {}, `${r.grupo} · ${r.nome_quesito} · versão ${r.nova_versao.versao}`),
+    h('div', { class: 'aviso', role: 'status' }, 'Confirmação pendente: a ficha consta como reassinada, mas esta tela ainda não recebeu a confirmação do seu envio. A tela tenta confirmar de novo a cada atualização; não envie outra vez.'),
+    motivo ? h('div', { class: 'erro', 'data-erro-reabertura': r.id, role: 'alert' }, motivo) : null);
+}
+
 function cartao(r) {
   const f = fichas.get(r.id);
   const pronto = resultados.get(r.id);
+  if (!f && !pronto && aguardaConfirmacao(r)) return cartaoPendente(r);
   if (!f && !pronto) return falhas.has(r.id) ? cartaoIndisponivel(r, falhas.get(r.id)) : null;
   const cab = f?.ficha.snapshot.cabecalho;
   const conferivel = !!f && f.conferencia.ok;
@@ -149,8 +161,8 @@ function cartao(r) {
 
 function desenhar() {
   if (!lista) return;
-  const abertas = lista.reaberturas.filter(r => (r.situacao === 'aguarda_reassinatura' && (fichas.has(r.id) || falhas.has(r.id))) || resultados.has(r.id));
-  const feitas = lista.reaberturas.filter(r => r.situacao === 'reassinada' && !resultados.has(r.id));
+  const abertas = lista.reaberturas.filter(r => (r.situacao === 'aguarda_reassinatura' && (fichas.has(r.id) || falhas.has(r.id))) || resultados.has(r.id) || aguardaConfirmacao(r));
+  const feitas = lista.reaberturas.filter(r => r.situacao === 'reassinada' && !resultados.has(r.id) && !aguardaConfirmacao(r));
   limpar($('#conteudo'),
     abertas.length ? abertas.map(cartao) : h('div', { class: 'card muted' }, 'Nenhuma ficha sua aguarda reconfirmação.'),
     feitas.length ? h('div', { class: 'card' }, h('h2', {}, 'Já reassinadas'), feitas.map(r => h('div', { class: 'muted' }, `${r.grupo} · ${r.nome_quesito} · versão ${r.nova_versao.versao} às ${hora(r.nova_versao.em)}`))) : null);

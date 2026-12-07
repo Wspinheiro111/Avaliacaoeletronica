@@ -1196,6 +1196,41 @@ test('Tela de reconfirmação (P2-009-03 r3): resposta perdida e nenhuma nova te
   }
 });
 
+test('Tela de reconfirmação (P2-009-03 r4): reconciliação que falha aparece como confirmação pendente (não como reassinada confirmada) e some ao concluir', async t => {
+  const { env, a } = await cenario(t);
+  const alvo = await prepararReaberta(env, a);
+  const { ctx, page, erros } = await abrir(env, 'reconfirmar', 'i2', PIN_EXTRA);
+  t.after(() => ctx.close());
+  const r = await reabrirPorApi(env, a, alvo);
+  const cartao = page.locator(`[data-reabertura="${r.id}"]`);
+  await cartao.waitFor();
+  let perdida = 0, bloquear = false;
+  await page.route('**/api/fase2/reaberturas/*/enviar', async rota => {
+    const corpo = JSON.parse(rota.request().postData() ?? '{}');
+    if (!perdida && !corpo.preparar_assinatura) { perdida++; bloquear = true; await rota.fetch(); return rota.abort('connectionreset'); }
+    if (bloquear) return rota.abort('connectionreset');
+    return rota.continue();
+  });
+  await cartao.locator('input[name=conferi]').check();
+  await cartao.locator('button').click();
+  // O servidor gravou, a resposta se perdeu e a reconciliação também falha: estado intermediário explícito, com o motivo.
+  const pendente = page.locator(`[data-confirmacao-pendente="${r.id}"]`);
+  await pendente.waitFor({ timeout: 20000 });
+  assert.match(await pendente.innerText(), /Confirmação pendente/);
+  assert.match(await pendente.locator(`[data-erro-reabertura="${r.id}"]`).innerText(), /não pôde ser confirmado/);
+  assert.equal(await page.locator(`[data-assinada="${r.id}"]`).count(), 0, 'não aparece como reassinada confirmada');
+  assert.doesNotMatch(await page.locator('#conteudo').innerText(), /Já reassinadas/, 'e também não vai para a lista de já reassinadas');
+  assert.equal(versoes(env, alvo.id).length, 1, 'gravada uma única vez');
+  // A comunicação volta: a recuperação automática conclui, mostra a versão e a nota e remove o aviso.
+  bloquear = false;
+  await page.waitForSelector(`[data-assinada="${r.id}"]`, { timeout: 20000 });
+  assert.match(await page.locator(`[data-assinada="${r.id}"]`).innerText(), /versão 2 · nota/);
+  assert.equal(await page.locator(`[data-confirmacao-pendente="${r.id}"]`).count(), 0);
+  assert.equal(await page.locator(`[data-erro-reabertura="${r.id}"]`).count(), 0);
+  assert.equal(versoes(env, alvo.id).length, 1, 'nenhuma segunda versão');
+  assert.deepEqual(erros.filter(e => !/Failed to load resource/.test(e)), []);
+});
+
 test('Tela de reconfirmação (P2-009-04 r3): ficha inválida não impede as demais; erro de atualização atrasada não altera a tela', async t => {
   const { env, a } = await cenario(t);
   const alvo0 = await prepararReaberta(env, a, 0, 'Rever a dança 1');
