@@ -2,38 +2,268 @@ import {ENDERECO,selarPacote,abrirPacote,fichaDoPacote} from './pacote-offline.j
 import {criarFichasOffline} from './fichas-offline.js';
 import {lerPar,obterOuCriarPar,assinarDesafio} from './assinatura-local.js';
 import {linhasComprovante,matrizDescontos} from './comprovante-layout.js';
-import {chaveLocal,enderecoLocal,cifrarLocal,abrirLocal,compativelLocal,trocarLocal} from './rascunho-local.js';
+import {chaveLocal,enderecoLocal,cifrarLocal,abrirLocal,compativelLocal,lerRegistro,migrarLocal,reservarLocal,trocarLocal,conflitoLocal} from './rascunho-local.js';
 const $=id=>document.getElementById(id);const fichasOffline=criarFichasOffline();let idsOffline=[],offlineAtual=false;let envioPendente=null;let token='',perfil='',atual=null,versao=0,seq=0,quesito='',busy=false,authSeq=0,dirty=false,loading=false,manifestoHash=null;
 const nomes={correcao:'Correção coreográfica',harmonia:'Harmonia de conjunto',interpretacao:'Interpretação artística',musica:'Grupo musical',entrada:'Coreografia de entrada',saida:'Coreografia de saída',indumentaria:'Indumentária'};
 const notaFmt=n=>n==null?'Pendente':n.toFixed(3).replace('.',',');
 const indFmt=d=>quesito==='indumentaria'?' · IND: '+(d?.descontoIND==null?'Pendente':'−'+notaFmt(d.descontoIND)):'';
 const el=(tag,text)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x;};
-const leave=()=>!busy&&!loading&&(!dirty||confirm('Há alterações não confirmadas no servidor. Sair desta ficha? Uma cópia guardada neste aparelho será preservada.'));
+const leave=()=>!busy&&!loading&&!autoSave&&(!dirty||confirm('Há alterações não confirmadas no servidor. Sair desta ficha? Uma cópia guardada neste aparelho será preservada.'));
 let modoPacote=null,materialPacote=null,nomePacote=null;
-let localKey=null,localScope=null,localAddress=null,localRaw=null,localBlocked=false,estadoChaveAtual=null,chaveAnterior=null;
-function estadoLocal(text){$('estadoLocal').textContent=text;$('descartarLocal').hidden=localRaw===null||perfil!=='avaliador';$('salvarLocal').hidden=perfil!=='avaliador'||$('enviar').hidden;$('salvarLocal').disabled=!localKey||localBlocked;}
-function zerarLocal(){localAddress=null;localRaw=null;localBlocked=false;estadoLocal('');}
-async function guardarLocal(data){if(modoPacote)fichaDoPacote(modoPacote,atual);if(!localKey||!localAddress||localBlocked)throw Error('Cópia local indisponível ou em conflito. Confira o estado local.');const next=await cifrarLocal(localKey,localAddress,{dados:data.dados,versao:data.versao,manifesto_hash:data.manifesto_hash,requisicao:data.requisicao??null});trocarLocal(localStorage,localAddress,localRaw,next);localRaw=next;estadoLocal('Cópia cifrada neste aparelho. Não recebida pelo servidor.');}
-function limparLocalConfirmado(){if(localAddress&&localRaw!==null&&!localBlocked){try{trocarLocal(localStorage,localAddress,localRaw,null);localRaw=null;estadoLocal('Dados confirmados pelo servidor; cópia local removida.');}catch(e){estadoLocal('Servidor confirmou; cópia local não removida: '+e.message);}}}
-$('salvarLocal').onclick=async()=>{if(busy||loading||!atual)return;busy=true;$('campos').disabled=true;try{const data={dados:dados(),versao,manifesto_hash:manifestoHash};if(envioPendente?.id===atual&&envioPendente.fingerprint===JSON.stringify(data))data.requisicao=envioPendente.requisicao;await guardarLocal(data);}catch(e){estadoLocal('Não foi possível guardar: '+e.message);}finally{busy=false;$('campos').disabled=$('enviar').hidden;}};
-$('descartarLocal').onclick=()=>{if(busy||loading||!localAddress||localRaw===null||!confirm('Excluir definitivamente a cópia deste aparelho?'))return;try{trocarLocal(localStorage,localAddress,localRaw,null);localRaw=null;localBlocked=false;estadoLocal('Cópia local excluída.');}catch(e){estadoLocal(e.message);}};
-window.addEventListener('beforeunload',e=>{if(dirty||busy){e.preventDefault();e.returnValue='';}});
-$('campos').addEventListener('input',()=>{dirty=true;});
-$('campos').addEventListener('change',()=>{dirty=true;});
+let autoSave=null,edicaoPendente=null;
+let localKey=null,localScope=null,localAddress=null,local=null,localBlocked=false;
+let autorizacaoDescarte=null,estadoChaveAtual=null,chaveAnterior=null;
+// A autorização pertence exclusivamente à revisão e à cifra observadas na reconciliação.
+const descarteAutorizado=registro=>!!autorizacaoDescarte&&!!registro?.incerto&&
+ autorizacaoDescarte.endereco===localAddress&&autorizacaoDescarte.revisao===registro.revisao&&
+ autorizacaoDescarte.raw===registro.raw&&autorizacaoDescarte.legado===registro.legado;
+function estadoLocal(text,codigo=''){
+ $('estadoLocal').textContent=text;
+ $('estadoLocal').dataset.codigo=codigo;
+ $('descartarLocal').hidden=perfil!=='avaliador'||!local||(local.raw===null&&local.legado===null)
+  ||(local.incerto&&!descarteAutorizado(local));
+ $('salvarLocal').hidden=perfil!=='avaliador'||$('enviar').hidden;
+ $('salvarLocal').disabled=!localKey||localBlocked||!!local?.incerto;
+}
+function zerarLocal(){
+ localAddress=null;local=null;localBlocked=false;autorizacaoDescarte=null;estadoLocal('');
+}
+async function guardarLocal(data,armazenamento){
+ if(!armazenamento)return reservarLocal(localAddress,copia=>guardarLocal(data,copia));
+ if(modoPacote)fichaDoPacote(modoPacote,atual);
+ if(!localKey||!local||localBlocked||local.incerto)throw Error('Cópia local indisponível ou bloqueada. Reabra a ficha.');
+ const raw=await cifrarLocal(localKey,localAddress,{dados:data.dados,versao:data.versao,
+  manifesto_hash:data.manifesto_hash,requisicao:data.requisicao??null});
+ autorizacaoDescarte=null;
+ local={...await armazenamento.trocar(local.revisao,raw),legado:null};
+ if(!edicaoPendente)estadoLocal('Cópia cifrada neste aparelho. Não recebida pelo servidor.');
+}
+async function limparLocalConfirmado(armazenamento){
+ const texto='Dados confirmados pelo servidor; cópia local removida.';
+ try{
+  autorizacaoDescarte=null;
+  local={...await armazenamento.trocar(local.revisao,null,{reconciliado:true}),legado:null};
+  estadoLocal(texto);
+  return texto;
+ }catch(e){
+  const aviso='Servidor confirmou; cópia local não removida: '+e.message;
+  estadoLocal(aviso);
+  return aviso;
+ }
+}
+async function recuperarConfirmacao(id,ficha,copia,armazenamento){
+ if(offlineAtual||ficha.integridade?.estado!=='verificado'||!copia.requisicao)return null;
+ const payload=JSON.stringify({versao:copia.versao,manifesto_hash:copia.manifesto_hash,dados:copia.dados});
+ try{
+  const prova=await apiComPrazo('planilhas/'+encodeURIComponent(id)+'/comprovante');
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload));
+  const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+  const anterior=prova.snapshot.requisicao;
+  if(prova.hash===ficha.integridade.hash&&anterior?.id===copia.requisicao&&anterior.hash===hex){
+   return limparLocalConfirmado(armazenamento);
+  }
+ }catch{ /* A cópia é preservada enquanto não houver confirmação autenticada. */ }
+ return null;
+}
+function dadosLocais(){
+ const data={dados:dados(),versao,manifesto_hash:manifestoHash};
+ if(envioPendente?.id===atual&&envioPendente.fingerprint===JSON.stringify(data))data.requisicao=envioPendente.requisicao;
+ return data;
+}
+function marcarEdicao(){
+ if(loading||!atual||$('campos').disabled||$('enviar').hidden)return;
+ dirty=true;
+ if(!localKey||!localAddress||localBlocked||local?.incerto)return;
+ edicaoPendente=dadosLocais();
+ if(autoSave)return;
+ estadoLocal('Gravando alterações neste aparelho…');
+ autoSave=(async()=>{
+  try{
+   while(edicaoPendente){
+    const data=edicaoPendente;
+    edicaoPendente=null;
+    await guardarLocal(data);
+   }
+  }catch(e){
+   edicaoPendente=null;
+   if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
+   estadoLocal('Alterações recentes não gravadas neste aparelho. '+e.message,e.code);
+  }finally{autoSave=null;}
+ })();
+}
+$('salvarLocal').onclick=async()=>{
+ if(busy||loading||!atual)return;
+ busy=true;
+ $('campos').disabled=true;
+ try{await autoSave;await guardarLocal(dadosLocais());}
+ catch(e){if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;estadoLocal('Não foi possível guardar: '+e.message,e.code);}
+ finally{busy=false;$('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;}
+};
+$('descartarLocal').onclick=async()=>{
+ if(busy||loading||autoSave||!localAddress||!local||(local.incerto&&!descarteAutorizado(local)))return;
+ if(!confirm('Excluir definitivamente a cópia deste aparelho, inclusive a versão anterior se houver?'))return;
+ busy=true;
+ try{
+  local={...await reservarLocal(localAddress,async copia=>{
+   const atual=await copia.ler();
+   if(atual.revisao!==local.revisao||atual.raw!==local.raw||atual.legado!==local.legado)throw conflitoLocal();
+   if(atual.incerto&&!descarteAutorizado(atual))throw Error('Envio sem confirmação: reconcilie antes de excluir.');
+   return copia.descartar(atual.revisao,atual.legado,{reconciliado:descarteAutorizado(atual)});
+  }),legado:null};
+  autorizacaoDescarte=null;
+  envioPendente=null;
+  localBlocked=false;
+  $('campos').disabled=$('enviar').hidden;
+  estadoLocal('Cópia local excluída.');
+ }catch(e){
+  if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
+  estadoLocal(e.message,e.code);
+  $('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;
+ }
+ finally{busy=false;}
+};
+window.addEventListener('beforeunload',e=>{if(dirty||busy||autoSave){e.preventDefault();e.returnValue='';}});
+$('campos').addEventListener('input',marcarEdicao);
+$('campos').addEventListener('change',marcarEdicao);
 const msg=s=>{$('msg').textContent=s;};
-async function api(path,method='GET',body){if(modoPacote)throw Error('Modo local: saia e entre online para acessar o servidor.');const a=authSeq;let res;try{res=await fetch('/api/'+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}catch(e){throw Object.assign(new Error('Sem comunicação com o servidor. Use a cópia local se disponível.'),{falhaRede:true,cause:e});}if(a===authSeq&&(res.status===401||res.status===403)){fichasOffline.limpar();idsOffline=[];$('estadoOffline').textContent='Acesso recusado pelo servidor; fichas em memória descartadas.';}const r=await res.json();if(!res.ok)throw Object.assign(Error(r.erro),{httpStatus:res.status});return r;}
+async function api(path,method='GET',body,signal){if(modoPacote)throw Error('Modo local: saia e entre online para acessar o servidor.');const a=authSeq;let res;try{res=await fetch('/api/'+path,{method,signal,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}catch(e){throw Object.assign(new Error('Sem comunicação com o servidor. Use a cópia local se disponível.'),{falhaRede:true,cause:e});}if(a===authSeq&&(res.status===401||res.status===403)){fichasOffline.limpar();idsOffline=[];$('estadoOffline').textContent='Acesso recusado pelo servidor; fichas em memória descartadas.';}const r=await res.json();if(!res.ok)throw Object.assign(Error(r.erro),{httpStatus:res.status});return r;}
+const apiComPrazo=(path,method,body)=>api(path,method,body,AbortSignal.timeout(20000));
 async function lista(){const a=authSeq;const rows=await api('planilhas');if(a!==authSeq)return;idsOffline=perfil==='avaliador'?rows.filter(r=>r.status!=='enviada').map(r=>r.id):[];$('prepararOffline').hidden=perfil!=='avaliador';$('lista').replaceChildren();for(const r of rows){const b=el('button',`${nomes[r.quesito]} · ${r.danca} · ${r.grupo} · ${r.avaliador} · ${r.status||'não iniciada'}${r.integridade==='invalido'?' · INTEGRIDADE INVÁLIDA':r.integridade==='legado_sem_snapshot'?' · registro legado':''}`);b.onclick=()=>{if(leave())open(r.id).catch(e=>msg(e.message));};$('lista').append(b);}}
 $('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await api('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;$('painel').hidden=false;$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';e.target.reset();await lista();msg('');}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}};
 $('sair').onclick=async()=>{if(!leave())return;dirty=false;envioPendente=null;const logout=token?api('logout','POST').catch(()=>{}):Promise.resolve();modoPacote=null;materialPacote=null;nomePacote=null;$('formPacote').hidden=true;token='';fichasOffline.limpar();idsOffline=[];offlineAtual=false;$('estadoOffline').textContent='';estadoChaveAtual=null;chaveAnterior=null;mostrarEstadoChave(null,true);localKey=null;localScope=null;zerarLocal();atual=null;seq++;authSeq++;$('painel').hidden=true;$('apuracao').hidden=true;limparPreparacao();$('resultado').replaceChildren();limparClassificacao();limparComprovante();$('formVerificar').reset();$('ficha').hidden=true;$('campos').replaceChildren();$('login').hidden=false;msg('');await logout;};
 function select(options,val){const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}s.value=val;return s;}
 async function open(id){if(busy||loading)return;loading=true;try{await abrirFicha(id);}finally{loading=false;}}
-async function abrirFicha(id){limparComprovante();$('abrirComprovante').hidden=true;const current=++seq;const disabled=$('campos').disabled;$('campos').disabled=true;let r;try{const resultado=modoPacote?{ficha:fichaDoPacote(modoPacote,id),offline:true}:await fichasOffline.obter(id,x=>api('planilhas/'+encodeURIComponent(x)),{permitir:perfil==='avaliador'&&!!localKey});r=resultado.ficha;offlineAtual=resultado.offline;}finally{$('campos').disabled=disabled;}if(current!==seq)return;$('estadoOffline').textContent=offlineAtual?'Ficha em memória, possivelmente desatualizada. Guarde a cópia; confirmação exige servidor.':'';if(!Array.isArray(r.ficha)||!r.regra)throw Error('Ficha sem configuração válida; procure a coordenação.');dirty=false;envioPendente=null;zerarLocal();let recuperado=false,localMsg='';if(perfil==='avaliador'&&localKey&&localScope){try{localAddress=enderecoLocal(localScope,id);localRaw=localStorage.getItem(localAddress);if(localRaw!==null){const p=await abrirLocal(localKey,localAddress,localRaw);if(current!==seq)return;if(r.planilha?.status==='enviada'){localBlocked=true;localMsg='Ficha já enviada. Confira o registro original antes de excluir a cópia local.';}else if(!compativelLocal(p,r.planilha?.versao||0,r.cabecalho.manifesto_hash)){localBlocked=true;localMsg='Conflito: a versão no servidor mudou. A cópia local foi preservada; não será enviada automaticamente.';}else if(confirm('Existe uma cópia local desta ficha. Recuperar os dados não confirmados?')){r.planilha={...(r.planilha||{}),dados:p.dados,versao:p.versao,status:'rascunho',nota:null};recuperado=true;if(p.requisicao)envioPendente={id,requisicao:p.requisicao,fingerprint:JSON.stringify({dados:p.dados,versao:p.versao,manifesto_hash:p.manifesto_hash})};localMsg='Cópia recuperada. Revise e confirme o envio manualmente.';}else{localBlocked=true;localMsg='Cópia preservada. Exclua-a explicitamente para criar outra.';}}else localMsg='Cópia local disponível (não substitui o envio).';}catch(e){localBlocked=true;localMsg='Cópia local indisponível ou inválida; preservada. '+e.message;}}atual=id;quesito=r.cabecalho.quesito;$('tituloFicha').textContent=nomes[quesito];versao=r.planilha?.versao||0;const readonly=perfil!=='avaliador'||r.planilha?.status==='enviada';const h=r.cabecalho;manifestoHash=h.manifesto_hash??null;$('cab').textContent=`${h.evento} | ${h.promotora} | ${h.cidade} · ${h.regiao} · ${h.mtg} · ${h.estado} | ${h.grupo} · ${h.grupo_cidade} · ${h.grupo_regiao} · ${h.grupo_estado} | ${h.categoria} | ${h.etapa||'Sem manifesto (demonstração)'} | ${h.danca} | ${h.avaliador} | Regulamento ${h.regulamento}`;const f=$('campos');f.replaceChildren();if(['musica','entrada','saida','indumentaria'].includes(quesito)){renderComplementar(f,r);}else if(quesito==='interpretacao'){r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{valor:null,descritivo:''};const c=el('article');c.append(el('strong',`${i<3?'A':'B'} · ${item}`));c.append(numero('Nota (0 a 4)',d.valor,4,'valor'),descricao('Descritivo',d.descritivo));f.append(c);});f.append(numero('C · Tradicionalidade',r.planilha?.dados.tradicionalidade??0,r.regra.tradicionalidadeMax,'tradicionalidade'),descricao('Descritivo da tradicionalidade',r.planilha?.dados.descritivoTradicionalidade||'','descTrad'));}else r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{estado:'pendente',ocorrencias:[],descritivo:''};const card=el('article');card.append(el('strong',item.item));const status=select([['pendente','Não avaliado'],['zero','Z — Zero erro'],['desconto','Desconto']],d.estado);status.className='estado';card.append(status);const occ=el('div');occ.className='ocorrencias';card.append(occ);function add(o){const row=el('div');const peso=select(item.pesos.map(p=>[String(p),p.toFixed(3).replace('.',',')]),String(o?.valor??item.pesos[0]));peso.className='peso';const options=[['nao_aplicavel','Não se aplica'],['peao','Peão'],['prenda','Prenda'],['par','Par'],['grupo','Grupo']].filter(([v])=>!item.quem||item.quem.includes(v));const quem=select(options,o?.quem||options[0][0]);quem.className='quem';const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();dirty=true;};row.append(peso,quem,del);occ.append(row);}d.ocorrencias.forEach(add);const b=el('button','Adicionar ocorrência');b.type='button';b.disabled=!item.pesos.length;b.onclick=()=>{if(item.quebraTotal&&occ.children.length)return;status.value='desconto';add();dirty=true;};status.onchange=()=>{if(status.value!=='desconto')occ.replaceChildren();};card.append(b);if(!item.pesos.length)card.append(el('p','Sem faixa cadastrada: desconto bloqueado até parametrização.'));const ta=el('textarea');ta.placeholder='Descritivo';ta.value=d.descritivo;card.append(ta);f.append(card);});if(quesito==='harmonia')f.append(numero('Valorização harmônica',r.planilha?.dados.valorizacao??0,r.regra.bonusMax,'valorizacao'),descricao('Justificativa da valorização',r.planilha?.dados.justificativaValorizacao||'','justBonus'));const p=el('textarea');p.id='parecer';p.placeholder='Parecer obrigatório';p.value=r.planilha?.dados.parecer||'';f.append(el('h3','Parecer da avaliação'),p);f.disabled=readonly;for(const x of ['salvar','enviar','calcular'])$(x).hidden=readonly; if(modoPacote){for(const x of ['salvar','enviar','calcular'])$(x).disabled=true;}else{for(const x of ['salvar','enviar','calcular'])$(x).disabled=false;}$('ficha').hidden=false;dirty=recuperado;estadoLocal(localMsg||'Armazenamento local cifrado indisponível neste navegador.');$('abrirComprovante').hidden=r.integridade?.estado!=='verificado';$('nota').textContent=r.planilha?`${r.planilha.status==='enviada'?'Nota enviada':'Prévia do rascunho (não válida)'}: ${notaFmt(r.planilha.nota)}${indFmt(r.planilha.dados)}`:'Nota ainda não calculada';msg(r.integridade?.estado==='verificado'?'Integridade do registro confirmada pelo servidor.':r.integridade?.estado==='legado_sem_snapshot'?'Registro anterior, sem verificação de snapshot.':'');}
+async function abrirFicha(id){limparComprovante();$('abrirComprovante').hidden=true;const current=++seq;const disabled=$('campos').disabled;$('campos').disabled=true;let r;try{const resultado=modoPacote?{ficha:fichaDoPacote(modoPacote,id),offline:true}:await fichasOffline.obter(id,x=>api('planilhas/'+encodeURIComponent(x)),{permitir:perfil==='avaliador'&&!!localKey});r=resultado.ficha;offlineAtual=resultado.offline;}finally{$('campos').disabled=disabled;}if(current!==seq)return;$('estadoOffline').textContent=offlineAtual?'Ficha em memória, possivelmente desatualizada. Guarde a cópia; confirmação exige servidor.':'';if(!Array.isArray(r.ficha)||!r.regra)throw Error('Ficha sem configuração válida; procure a coordenação.');dirty=false;envioPendente=null;zerarLocal();const {recuperado,texto:localMsg}=await restaurarLocal(id,r);
+ if(current!==seq)return;
+ atual=id;quesito=r.cabecalho.quesito;$('tituloFicha').textContent=nomes[quesito];versao=r.planilha?.versao||0;const readonly=perfil!=='avaliador'||r.planilha?.status==='enviada';const h=r.cabecalho;manifestoHash=h.manifesto_hash??null;$('cab').textContent=`${h.evento} | ${h.promotora} | ${h.cidade} · ${h.regiao} · ${h.mtg} · ${h.estado} | ${h.grupo} · ${h.grupo_cidade} · ${h.grupo_regiao} · ${h.grupo_estado} | ${h.categoria} | ${h.etapa||'Sem manifesto (demonstração)'} | ${h.danca} | ${h.avaliador} | Regulamento ${h.regulamento}`;const f=$('campos');f.replaceChildren();if(['musica','entrada','saida','indumentaria'].includes(quesito)){renderComplementar(f,r);}else if(quesito==='interpretacao'){r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{valor:null,descritivo:''};const c=el('article');c.append(el('strong',`${i<3?'A':'B'} · ${item}`));c.append(numero('Nota (0 a 4)',d.valor,4,'valor'),descricao('Descritivo',d.descritivo));f.append(c);});f.append(numero('C · Tradicionalidade',r.planilha?.dados.tradicionalidade??0,r.regra.tradicionalidadeMax,'tradicionalidade'),descricao('Descritivo da tradicionalidade',r.planilha?.dados.descritivoTradicionalidade||'','descTrad'));}else r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{estado:'pendente',ocorrencias:[],descritivo:''};const card=el('article');card.append(el('strong',item.item));const status=select([['pendente','Não avaliado'],['zero','Z — Zero erro'],['desconto','Desconto']],d.estado);status.className='estado';card.append(status);const occ=el('div');occ.className='ocorrencias';card.append(occ);function add(o){const row=el('div');const peso=select(item.pesos.map(p=>[String(p),p.toFixed(3).replace('.',',')]),String(o?.valor??item.pesos[0]));peso.className='peso';const options=[['nao_aplicavel','Não se aplica'],['peao','Peão'],['prenda','Prenda'],['par','Par'],['grupo','Grupo']].filter(([v])=>!item.quem||item.quem.includes(v));const quem=select(options,o?.quem||options[0][0]);quem.className='quem';const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();marcarEdicao();};row.append(peso,quem,del);occ.append(row);}d.ocorrencias.forEach(add);const b=el('button','Adicionar ocorrência');b.type='button';b.disabled=!item.pesos.length;b.onclick=()=>{if(item.quebraTotal&&occ.children.length)return;status.value='desconto';add();marcarEdicao();};status.onchange=()=>{if(status.value!=='desconto')occ.replaceChildren();};card.append(b);if(!item.pesos.length)card.append(el('p','Sem faixa cadastrada: desconto bloqueado até parametrização.'));const ta=el('textarea');ta.placeholder='Descritivo';ta.value=d.descritivo;card.append(ta);f.append(card);});if(quesito==='harmonia')f.append(numero('Valorização harmônica',r.planilha?.dados.valorizacao??0,r.regra.bonusMax,'valorizacao'),descricao('Justificativa da valorização',r.planilha?.dados.justificativaValorizacao||'','justBonus'));const p=el('textarea');p.id='parecer';p.placeholder='Parecer obrigatório';p.value=r.planilha?.dados.parecer||'';f.append(el('h3','Parecer da avaliação'),p);f.disabled=readonly||localBlocked||!!local?.incerto;for(const x of ['salvar','enviar','calcular'])$(x).hidden=readonly; if(modoPacote){for(const x of ['salvar','enviar','calcular'])$(x).disabled=true;}else{for(const x of ['salvar','enviar','calcular'])$(x).disabled=false;}$('ficha').hidden=false;dirty=recuperado;estadoLocal(localMsg||'Armazenamento local cifrado indisponível neste navegador.');$('abrirComprovante').hidden=r.integridade?.estado!=='verificado';$('nota').textContent=r.planilha?`${r.planilha.status==='enviada'?'Nota enviada':'Prévia do rascunho (não válida)'}: ${notaFmt(r.planilha.nota)}${indFmt(r.planilha.dados)}`:'Nota ainda não calculada';msg(r.integridade?.estado==='verificado'?'Integridade do registro confirmada pelo servidor.':r.integridade?.estado==='legado_sem_snapshot'?'Registro anterior, sem verificação de snapshot.':'');}
+async function restaurarLocal(id,ficha){
+ if(perfil!=='avaliador')return {recuperado:false,texto:''};
+ if(!localKey||!localScope){
+  localBlocked=true;
+  return {recuperado:false,texto:'Armazenamento local cifrado indisponível. Reabra em um navegador compatível.'};
+ }
+ localAddress=enderecoLocal(localScope,id);
+ try{
+  return await reservarLocal(localAddress,async armazenamento=>{
+   local=await armazenamento.ler();
+   if(local.legado!==null)local=await armazenamento.migrar(raw=>abrirLocal(localKey,localAddress,raw));
+   if(local.raw===null)return {recuperado:false,texto:'Cópia local disponível (não substitui o envio).'};
+   const confirmado=ficha.planilha?.status==='enviada'&&ficha.integridade?.estado==='verificado';
+   const p=await abrirLocal(localKey,localAddress,local.raw);
+   const versaoRemota=ficha.planilha?.versao||0;
+   if(local.incerto&&!offlineAtual&&(confirmado||versaoRemota>p.versao)){
+    autorizacaoDescarte={endereco:localAddress,revisao:local.revisao,raw:local.raw,legado:local.legado,
+     requisicao:p.requisicao,versaoRemota};
+   }
+   if(ficha.planilha?.status==='enviada'){
+    const texto=await recuperarConfirmacao(id,ficha,p,armazenamento);
+    localBlocked=local.raw!==null;
+    return {recuperado:false,texto:texto??'Ficha já enviada. Confira o registro antes de excluir a cópia local.'};
+   }
+   if(!compativelLocal(p,ficha.planilha?.versao||0,ficha.cabecalho.manifesto_hash)){
+    localBlocked=true;
+    return {recuperado:false,texto:'Conflito: a versão no servidor mudou. A cópia local foi preservada.'};
+   }
+   if(!confirm('Existe uma cópia local desta ficha. Recuperar os dados não confirmados?')){
+    localBlocked=true;
+    return {recuperado:false,texto:'Cópia preservada. Reabra para recuperar ou confirme a exclusão.'};
+   }
+   ficha.planilha={...(ficha.planilha||{}),dados:p.dados,versao:p.versao,status:'rascunho',nota:null};
+   if(p.requisicao)envioPendente={id,requisicao:p.requisicao,fingerprint:JSON.stringify({
+    dados:p.dados,versao:p.versao,manifesto_hash:p.manifesto_hash})};
+   return {recuperado:true,texto:local.incerto?
+    'Envio sem confirmação. Você pode repetir somente a mesma versão do envio.':
+    'Cópia recuperada. Revise e confirme o envio manualmente.'};
+  });
+ }catch(e){
+  localBlocked=true;
+  return {recuperado:false,texto:'Cópia local indisponível ou inválida; preservada. '+e.message};
+ }
+}
 function numero(label,v,max,cls){const l=el('label',label+' ');const n=el('input');n.type='number';n.min=0;n.max=max;n.step=.001;n.className=cls;n.value=v??'';l.append(n);return l;}
 function descricao(label,v,cls=''){const l=el('label',label);const t=el('textarea');t.className=cls;t.value=v;l.append(t);return l;}
 const lerNumero=n=>n.value===''?null:n.valueAsNumber;
 function dados(){if(['musica','entrada','saida','indumentaria'].includes(quesito))return dadosComplementar();const cards=[...$('campos').querySelectorAll('article')];const parecer=$('parecer').value;if(quesito==='interpretacao')return {itens:cards.map(c=>({valor:lerNumero(c.querySelector('.valor')),descritivo:c.querySelector('textarea').value})),parecer,tradicionalidade:lerNumero($('campos').querySelector('.tradicionalidade')),descritivoTradicionalidade:$('campos').querySelector('.descTrad').value};const base={itens:cards.map(c=>({estado:c.querySelector('.estado').value,descritivo:c.querySelector('textarea').value,ocorrencias:[...c.querySelector('.ocorrencias').children].map(o=>({valor:Number(o.querySelector('.peso').value),quem:o.querySelector('.quem').value}))})),parecer};if(quesito==='harmonia')Object.assign(base,{valorizacao:lerNumero($('campos').querySelector('.valorizacao')),justificativaValorizacao:$('campos').querySelector('.justBonus').value});return base;}
-async function acao(tipo){if(modoPacote){msg('Saia e entre online para confirmar.');return;}if(busy||loading||!atual)return;busy=true;$('campos').disabled=true;const id=atual,s=seq;let localGravado=false;for(const x of ['calcular','salvar','enviar'])$(x).disabled=true;try{const data={dados:dados(),versao,manifesto_hash:manifestoHash};if(tipo==='enviar'){const fingerprint=JSON.stringify(data);if(envioPendente?.id!==id||envioPendente.fingerprint!==fingerprint){const bytes=crypto.getRandomValues(new Uint8Array(16));envioPendente={id,fingerprint,requisicao:Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')};}data.requisicao=envioPendente.requisicao;}if(tipo!=='calcular'&&localKey&&localAddress&&!localBlocked){try{await guardarLocal(data);localGravado=true;}catch(e){estadoLocal('Atenção: não foi possível guardar a cópia local. '+e.message);}}let r;if(tipo==='enviar'){const preparado=await api('planilhas/'+id+'/enviar','POST',{...data,preparar_assinatura:true});if(preparado.repeticao)r=preparado;else{if(preparado.modo==='individual'){const par=await lerPar(localScope);if(!confirm('Assinar individualmente a nota '+notaFmt(preparado.nota)+' calculada pelo servidor? A ficha será bloqueada.'))return;data.prova=await assinarDesafio(par,preparado);}else if(preparado.modo!=='interno')throw Error('Modo de assinatura desconhecido');r=await api('planilhas/'+id+'/enviar','POST',data);}}else r=await api('planilhas/'+id+(tipo==='salvar'?'':'/'+tipo),tipo==='salvar'?'PUT':'POST',data);if(s!==seq)return;$('nota').textContent=(tipo==='enviar'?'Nota enviada: ':tipo==='calcular'?'Prévia (não válida): ':'Nota provisória do rascunho: ')+notaFmt(r.nota)+indFmt(r.dados);if(tipo!=='calcular'){fichasOffline.remover(id);offlineAtual=false;$('estadoOffline').textContent='';versao=r.versao;dirty=false;if(localGravado)limparLocalConfirmado();if(tipo==='enviar'){envioPendente=null;for(const x of ['calcular','salvar','enviar'])$(x).hidden=true;$('abrirComprovante').hidden=false;estadoLocal($('estadoLocal').textContent);msg(r.repeticao?'Envio anterior recuperado e confirmado.':'Registro enviado e bloqueado.');}else msg('Rascunho salvo.');await lista();}}catch(e){if(s===seq)msg(e.message+(localGravado?' Cópia cifrada preservada.':''));}finally{busy=false;$('campos').disabled=$('enviar').hidden;for(const x of ['calcular','salvar','enviar'])$(x).disabled=false;}}
-$('calcular').onclick=()=>acao('calcular');$('salvar').onclick=()=>acao('salvar');$('enviar').onclick=()=>{if(confirm('Confirmar o envio definitivo desta ficha de demonstração?'))acao('enviar');};
+async function acao(tipo){
+ if(modoPacote){msg('Saia e entre online para confirmar.');return;}
+ if(busy||loading||!atual)return;
+ busy=true;
+ $('campos').disabled=true;
+ const id=atual;
+ for(const x of ['calcular','salvar','enviar'])$(x).disabled=true;
+ try{
+  await autoSave;
+  const data=local?.incerto&&tipo==='enviar'&&envioPendente?
+   JSON.parse(envioPendente.fingerprint):{dados:dados(),versao,manifesto_hash:manifestoHash};
+  const path='planilhas/'+encodeURIComponent(id);
+  if(tipo==='calcular'){
+   const r=await api(path+'/calcular','POST',data);
+   $('nota').textContent='Prévia (não válida): '+notaFmt(r.nota)+indFmt(r.dados);
+   return;
+  }
+  if(localBlocked||!local)throw Error('Cópia local bloqueada. Reabra a ficha antes de enviar ou resolva a cópia preservada.');
+  await reservarLocal(localAddress,async armazenamento=>{
+   const atualNoDispositivo=await armazenamento.ler();
+   if(atualNoDispositivo.revisao!==local.revisao||atualNoDispositivo.legado!==null){
+    throw conflitoLocal();
+   }
+   if(tipo==='enviar'&&!confirm('Confirmar o envio definitivo desta ficha de demonstração?'))return;
+   const r=tipo==='enviar'?await enviarFicha(id,path,data,armazenamento):await salvarRemoto(path,data,armazenamento);
+   if(!r)return;
+   fichasOffline.remover(id);
+   offlineAtual=false;
+   $('estadoOffline').textContent='';
+   versao=r.versao;
+   dirty=false;
+   await limparLocalConfirmado(armazenamento);
+   $('nota').textContent=(tipo==='enviar'?'Nota enviada: ':'Nota provisória do rascunho: ')+notaFmt(r.nota)+indFmt(r.dados);
+   if(tipo==='enviar'){
+    envioPendente=null;
+    for(const x of ['calcular','salvar','enviar'])$(x).hidden=true;
+    $('abrirComprovante').hidden=false;
+    estadoLocal($('estadoLocal').textContent);
+    msg(r.repeticao?'Envio anterior recuperado e confirmado.':'Registro enviado e bloqueado.');
+   }else msg('Rascunho salvo.');
+  });
+  await lista();
+ }catch(e){
+  if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
+  msg(e.message+(local?.raw?' Cópia cifrada preservada.':''));
+ }finally{
+  busy=false;
+  $('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;
+  for(const x of ['calcular','salvar','enviar'])$(x).disabled=false;
+ }
+}
+async function salvarRemoto(path,data,armazenamento){
+ await guardarLocal(data,armazenamento);
+ return apiComPrazo(path,'PUT',data);
+}
+async function enviarFicha(id,path,data,armazenamento){
+ const fingerprint=JSON.stringify(data);
+ const mesma=envioPendente?.id===id&&envioPendente.fingerprint===fingerprint;
+ if(local.incerto&&!mesma)throw Error('Envio anterior sem confirmação. Reabra e recupere o mesmo conteúdo.');
+ if(!mesma)envioPendente={id,fingerprint,requisicao:crypto.randomUUID().replaceAll('-','')};
+ data.requisicao=envioPendente.requisicao;
+ if(!local.incerto)await guardarLocal(data,armazenamento);
+ const preparado=await apiComPrazo(path+'/enviar','POST',{...data,preparar_assinatura:true});
+ if(preparado.repeticao)return preparado;
+ if(preparado.modo==='individual'){
+  const par=await lerPar(localScope);
+  if(!confirm('Assinar individualmente a nota '+notaFmt(preparado.nota)+' calculada pelo servidor? A ficha será bloqueada.'))return;
+  data.prova=await assinarDesafio(par,preparado);
+ }else if(preparado.modo!=='interno')throw Error('Modo de assinatura desconhecido');
+ // Sobrevive à perda da aba depois de o POST poder ter chegado ao servidor.
+ if(!local.incerto){
+  autorizacaoDescarte=null;
+  local={...await armazenamento.trocar(local.revisao,local.raw,{incerto:true}),legado:null};
+ }
+ estadoLocal('Envio em confirmação. A cópia cifrada será preservada até o servidor confirmar.');
+ return apiComPrazo(path+'/enviar','POST',data);
+}
+$('calcular').onclick=()=>acao('calcular');
+$('salvar').onclick=()=>acao('salvar');
+$('enviar').onclick=()=>acao('enviar');
 
 function renderComplementar(f,r){
  if(!Array.isArray(r.ficha))throw Error('Ficha complementar sem configuração; abra outro evento');
@@ -42,8 +272,8 @@ function renderComplementar(f,r){
  const estado=(v)=>{const n=select([['pendente','Não avaliado'],['zero','Zero erro'],['desconto','Desconto']],v||'pendente');n.className='estado';return n;};
  function blocoOcorrencias(card,pesos,registros,campos,st){
   const lista=el('div');lista.className='ocorrencias';card.append(lista);
-  const add=(o={})=>{const row=el('div');const peso=select(pesos.map(v=>[String(v),notaFmt(v)]),String(o.valor??pesos[0]));peso.className='peso';row.append(peso);for(const [k,label] of campos){const l=el('label',label+' ');const t=el(k==='descritivo'?'textarea':'input');t.className=k;t.value=o[k]||'';l.append(t);row.append(l);}const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();if(!lista.children.length)st.value='pendente';dirty=true;};row.append(del);lista.append(row);};
-  registros.forEach(add);const b=el('button','Adicionar ocorrência');b.type='button';b.onclick=()=>{st.value='desconto';add();dirty=true;};card.append(b);st.onchange=()=>{if(st.value!=='desconto')lista.replaceChildren();};
+  const add=(o={})=>{const row=el('div');const peso=select(pesos.map(v=>[String(v),notaFmt(v)]),String(o.valor??pesos[0]));peso.className='peso';row.append(peso);for(const [k,label] of campos){const l=el('label',label+' ');const t=el(k==='descritivo'?'textarea':'input');t.className=k;t.value=o[k]||'';l.append(t);row.append(l);}const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();if(!lista.children.length)st.value='pendente';marcarEdicao();};row.append(del);lista.append(row);};
+  registros.forEach(add);const b=el('button','Adicionar ocorrência');b.type='button';b.onclick=()=>{st.value='desconto';add();marcarEdicao();};card.append(b);st.onchange=()=>{if(st.value!=='desconto')lista.replaceChildren();};
  }
  r.ficha.forEach((item,i)=>{const c=el('article');c.className='criterio-complementar';c.append(el('strong',(item.grupo?item.grupo+' · ':'')+item.nome));const d=p?.itens[i];if(quesito==='musica'){const st=estado(d?.estado);c.append(st);blocoOcorrencias(c,item.pesos,d?.ocorrencias||[],[['instrumento','Instrumento'],['parte','Parte'],['compasso','Compasso'],['descritivo','Descritivo']],st);}else c.append(numero('Nota',d?.valor??null,item.max,'valor'),descricao('Descritivo',d?.descritivo||''));f.append(c);});
  if(quesito==='indumentaria'){const c=el('section');c.id='fiscalizacao';c.append(el('h3','Fiscalização de pilcha — IND separado da nota do concurso'));const st=estado(p?.estadoFiscalizacao);c.append(st);blocoOcorrencias(c,r.regra.pesosFiscalizacao,p?.fiscalizacao||[],[['participante','Participante'],['descritivo','Descritivo']],st);f.append(c);}
@@ -77,7 +307,7 @@ $('abrirComprovante').onclick=async()=>{if(!atual)return;const a=authSeq,s=++pro
 $('formVerificar').onsubmit=async e=>{e.preventDefault();const a=authSeq,s=++proofSeq;try{const r=await api('comprovantes/verificar','POST',{codigo:$('codigoComprovante').value.trim()});if(a===authSeq&&s===proofSeq)mostrarComprovante(r);}catch(e){if(a===authSeq&&s===proofSeq){limparComprovante();msg(e.message);}}};
 $('fecharComprovante').onclick=limparComprovante;$('imprimirComprovante').onclick=()=>{if(!$('comprovante').hidden)imprimir('comprovante');};
 
-function mostrarRelatorio(r){const meta=$('metadadosRelatorio');meta.append(el('p',`${r.etapa} · ${r.categoria} | Registro ${r.id}`),el('p',`SHA-256: ${r.hash}`),el('p',r.aviso));const table=$('tabelaRelatorio'),thead=el('thead'),top=el('tr'),bottom=el('tr');for(const group of r.relatorio.grupos){const th=el('th',group.label);th.colSpan=group.cols.length;th.scope='colgroup';top.append(th);for(const label of group.cols){const cell=el('th',label);cell.scope='col';bottom.append(cell);}}thead.append(top,bottom);table.append(thead);const tbody=el('tbody');for(const row of r.relatorio.rows){const tr=el('tr');for(const cell of row){const td=el('td',cell.texto??notaFmt(cell.valor));if(cell.descartada)td.classList.add('descartada');if(cell.subtotal)td.classList.add('subtotal');tr.append(td);}tbody.append(tr);}table.append(tbody);$('relatorioRanking').hidden=false;}
+function mostrarRelatorio(r){const meta=$('metadadosRelatorio');meta.append(el('p',`${r.etapa} · ${r.categoria} | Registro ${r.id}`),el('p',`SHA-256: ${r.hash}`),el('p',r.aviso));const table=$('tabelaRelatorio'),thead=el('thead'),top=el('tr'),bottom=el('tr');const cols=el('colgroup');for(const group of r.relatorio.grupos)for(const _ of group.cols)cols.append(el('col'));table.append(cols);for(const group of r.relatorio.grupos){const th=el('th',group.label);th.colSpan=group.cols.length;th.scope='colgroup';top.append(th);for(const label of group.cols){const cell=el('th',label);cell.scope='col';bottom.append(cell);}}thead.append(top,bottom);table.append(thead);const tbody=el('tbody');for(const row of r.relatorio.rows){const tr=el('tr');for(const cell of row){const td=el('td',cell.texto??notaFmt(cell.valor));if(cell.descartada)td.classList.add('descartada');if(cell.subtotal)td.classList.add('subtotal');tr.append(td);}tbody.append(tr);}table.append(tbody);$('relatorioRanking').hidden=false;}
 function imprimir(tipo){document.body.dataset.print=tipo;try{window.print();}finally{delete document.body.dataset.print;}}
 $('imprimirRanking').onclick=()=>{if(!$('relatorioRanking').hidden)imprimir('ranking');};
 
@@ -100,6 +330,18 @@ $('prepararOffline').onclick=async()=>{if(busy||loading||perfil!=='avaliador'||!
 
 // Modo de contingência: nunca usa token nem efetua chamadas autenticadas.
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{});
-$('formPacote').onsubmit=async e=>{e.preventDefault();if(busy||loading||perfil!=='avaliador'||!materialPacote||modoPacote)return;const a=authSeq;const frase=new FormData(e.target).get('frase');e.target.reset();busy=true;const b=e.target.querySelector('button');b.disabled=true;try{if(!navigator.serviceWorker?.controller)throw Error('Abra novamente a página online após preparar o aplicativo offline.');const anterior=localStorage.getItem(ENDERECO);if(anterior!==null&&!confirm('Substituir o pacote local anterior? Os rascunhos cifrados são preservados.'))return;const fichas=[];if(!idsOffline.length||idsOffline.length>200)throw Error('Seleção de fichas vazia ou superior a 200.');for(const id of idsOffline){const f=await api('planilhas/'+encodeURIComponent(id));if(f.planilha?.status!=='enviada')fichas.push(f);}if(a!==authSeq)throw Error('Sessão alterada');const raw=await selarPacote({scope:localScope,key:materialPacote,nome:nomePacote,fichas},frase);if(a!==authSeq)throw Error('Sessão alterada');trocarLocal(localStorage,ENDERECO,anterior,raw);$('estadoOffline').textContent=`${fichas.length} fichas cifradas. Validade máxima 8 horas. Feche a página somente após guardar os rascunhos.`;}catch(err){msg(err.message);}finally{busy=false;b.disabled=false;}};
-$('formOffline').onsubmit=async e=>{e.preventDefault();if(busy||loading||token)return;const a=++authSeq;busy=true;const b=e.target.querySelector('button');b.disabled=true;try{const frase=new FormData(e.target).get('frase');e.target.reset();const p=await abrirPacote(localStorage.getItem(ENDERECO),frase);const key=await chaveLocal(p.key);if(a!==authSeq)return;modoPacote=p;perfil='avaliador';localKey=key;localScope=p.scope;materialPacote=null;nomePacote=null;fichasOffline.limpar();idsOffline=[];$('usuario').textContent=p.nome+' · trabalho local NÃO autenticado no servidor';$('login').hidden=true;$('painel').hidden=false;$('apuracao').hidden=true;$('preparacao').hidden=true;$('formPacote').hidden=true;$('formVerificar').hidden=true;$('prepararOffline').hidden=true;mostrarEstadoChave(null,true);$('lista').replaceChildren();for(const f of p.fichas){const h=f.cabecalho;const btn=el('button',`${nomes[h.quesito]} · ${h.danca} · ${h.grupo}`);btn.onclick=()=>{if(leave())open(h.id).catch(err=>msg(err.message));};$('lista').append(btn);}$('estadoOffline').textContent='Modo local: rascunhos não enviados. Saia e entre online para revisar e confirmar.';msg('');}catch(err){msg(err.message);}finally{busy=false;b.disabled=false;}};
-$('apagarPacote').onclick=()=>{if(busy||loading||token||modoPacote)return;if(confirm('Excluir o pacote offline? Rascunhos cifrados não serão excluídos.')){localStorage.removeItem(ENDERECO);msg('Pacote removido.');}};
+$('formPacote').onsubmit=async e=>{e.preventDefault();if(busy||loading||perfil!=='avaliador'||!materialPacote||modoPacote)return;const a=authSeq;const frase=new FormData(e.target).get('frase');e.target.reset();busy=true;const b=e.target.querySelector('button');b.disabled=true;try{if(!navigator.serviceWorker?.controller)throw Error('Abra novamente a página online após preparar o aplicativo offline.');const anterior=await lerRegistro(ENDERECO);const legado=localStorage.getItem(ENDERECO);if((anterior.raw!==null||legado!==null)&&!confirm('Substituir o pacote local anterior? Os rascunhos cifrados são preservados.'))return;const fichas=[];if(!idsOffline.length||idsOffline.length>200)throw Error('Seleção de fichas vazia ou superior a 200.');for(const id of idsOffline){const f=await api('planilhas/'+encodeURIComponent(id));if(f.planilha?.status!=='enviada')fichas.push(f);}if(a!==authSeq)throw Error('Sessão alterada');const raw=await selarPacote({scope:localScope,key:materialPacote,nome:nomePacote,fichas},frase);if(a!==authSeq)throw Error('Sessão alterada');await trocarLocal(ENDERECO,anterior.revisao,raw);if(localStorage.getItem(ENDERECO)===legado)localStorage.removeItem(ENDERECO);$('estadoOffline').textContent=`${fichas.length} fichas cifradas. Validade máxima 8 horas. Feche a página somente após guardar os rascunhos.`;}catch(err){msg(err.message);}finally{busy=false;b.disabled=false;}};
+$('formOffline').onsubmit=async e=>{e.preventDefault();if(busy||loading||token)return;const a=++authSeq;busy=true;const b=e.target.querySelector('button');b.disabled=true;try{const frase=new FormData(e.target).get('frase');e.target.reset();const registro=await migrarLocal(ENDERECO,raw=>abrirPacote(raw,frase));const p=await abrirPacote(registro.raw,frase);const key=await chaveLocal(p.key);if(a!==authSeq)return;modoPacote=p;perfil='avaliador';localKey=key;localScope=p.scope;materialPacote=null;nomePacote=null;fichasOffline.limpar();idsOffline=[];$('usuario').textContent=p.nome+' · trabalho local NÃO autenticado no servidor';$('login').hidden=true;$('painel').hidden=false;$('apuracao').hidden=true;$('preparacao').hidden=true;$('formPacote').hidden=true;$('formVerificar').hidden=true;$('prepararOffline').hidden=true;mostrarEstadoChave(null,true);$('lista').replaceChildren();for(const f of p.fichas){const h=f.cabecalho;const btn=el('button',`${nomes[h.quesito]} · ${h.danca} · ${h.grupo}`);btn.onclick=()=>{if(leave())open(h.id).catch(err=>msg(err.message));};$('lista').append(btn);}$('estadoOffline').textContent='Modo local: rascunhos não enviados. Saia e entre online para revisar e confirmar.';msg('');}catch(err){msg(err.message);}finally{busy=false;b.disabled=false;}};
+$('apagarPacote').onclick=async()=>{
+ if(busy||loading||token||modoPacote)return;
+ busy=true;
+ try{
+  const registro=await lerRegistro(ENDERECO);
+  const legado=localStorage.getItem(ENDERECO);
+  if(!confirm('Excluir o pacote offline? Rascunhos cifrados não serão excluídos.'))return;
+  await trocarLocal(ENDERECO,registro.revisao,null);
+  if(localStorage.getItem(ENDERECO)===legado)localStorage.removeItem(ENDERECO);
+  msg('Pacote removido.');
+ }catch(e){msg(e.message);}
+ finally{busy=false;}
+};

@@ -1,0 +1,16 @@
+{
+  "type": "module",
+  "name": "avaliacao-eletronica-fase2",
+  "private": true,
+  "description": "W9 fase 2: revisor por quesito (tela 08), coordenação em tempo real (tela 09) e modo rodeio (tela 16). Consome os contratos da fase 1 sem alterá-los.",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:navegador": "node --test test/navegador.e2e.mjs",
+    "test:postgres": "node --test --test-concurrency=1 test/postgres.e2e.mjs test/sync-central.e2e.mjs test/migracao-central.e2e.mjs test/importar.e2e.mjs",
+    "start:integrado": "node src/servidor-integrado.js",
+    "start:demo": "node scripts/demo-local.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

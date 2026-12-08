@@ -72,8 +72,9 @@ function migrarEscalaV4(db){
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração com violação de integridade');
  });}finally{db.exec('PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;');}
 }
-export function openConfiguredDb(env=process.env){const c=configuracaoBanco(env);return c.backend==='postgresql'?openPostgres(c.dsn):openDb(c.path);}
-export function transaction(db, fn) { db.exec('BEGIN IMMEDIATE'); try { const r=fn(); if(r&&typeof r.then==='function')throw Error('Transação síncrona não aceita Promise'); db.exec('COMMIT'); return r; } catch(e){try{db.exec('ROLLBACK');}catch(rollback){throw new AggregateError([e,rollback],'Transação falhou e rollback não foi confirmado');}throw e;} }
+export function openConfiguredDb(env=process.env,options){const c=configuracaoBanco(env);return c.backend==='postgresql'?openPostgres(c.dsn,options):openDb(c.path);}
+export function transaction(db, fn, {leitura=false}={}) {
+ db.exec(leitura?(db.backend==='postgresql'?'BEGIN READ SNAPSHOT':'BEGIN'):'BEGIN IMMEDIATE'); try { const r=fn(); if(r&&typeof r.then==='function')throw Error('Transação síncrona não aceita Promise'); db.exec('COMMIT'); return r; } catch(e){try{db.exec('ROLLBACK');}catch(rollback){throw new AggregateError([e,rollback],'Transação falhou e rollback não foi confirmado');}throw e;} }
 export function audit(db,u,acao,alvo,antes=null,depois=null){db.prepare('INSERT INTO auditoria(evento_id,usuario_id,acao,alvo,antes,depois,em) VALUES(?,?,?,?,?,?,?)').run(u.evento_id,u.id,acao,alvo,antes==null?null:JSON.stringify(antes),depois==null?null:JSON.stringify(depois),now());}
 // Importação explicitamente de demonstração: o arquivo original fica fora do repositório público.
 export function seedDemo(db, catalog, pins) {
