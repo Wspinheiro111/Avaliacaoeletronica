@@ -1,0 +1,26 @@
+-- Esquema de referência do incremento 3, sem dados reais.
+    CREATE TABLE IF NOT EXISTS org(id TEXT PRIMARY KEY, nome TEXT NOT NULL, estado TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS regulamento(id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES org(id), versao TEXT NOT NULL, config TEXT NOT NULL, UNIQUE(org_id,versao), UNIQUE(org_id,id));
+    CREATE TABLE IF NOT EXISTS danca(id TEXT PRIMARY KEY, regulamento_id TEXT NOT NULL REFERENCES regulamento(id), nome TEXT NOT NULL, itens TEXT NOT NULL, UNIQUE(regulamento_id,nome), UNIQUE(regulamento_id,id));
+    CREATE TABLE IF NOT EXISTS evento(id TEXT PRIMARY KEY, org_id TEXT NOT NULL, regulamento_id TEXT NOT NULL, nome TEXT NOT NULL, promotora TEXT NOT NULL, cidade TEXT NOT NULL, regiao TEXT NOT NULL, estado TEXT NOT NULL, arredondamento TEXT NOT NULL DEFAULT 'truncar' CHECK(arredondamento IN ('truncar','arredondar')), FOREIGN KEY(org_id,regulamento_id) REFERENCES regulamento(org_id,id), UNIQUE(id,regulamento_id));
+    CREATE TABLE IF NOT EXISTS grupo(id TEXT PRIMARY KEY, evento_id TEXT NOT NULL REFERENCES evento(id), nome TEXT NOT NULL, cidade TEXT NOT NULL, regiao TEXT NOT NULL, estado TEXT NOT NULL, categoria TEXT NOT NULL, UNIQUE(evento_id,id));
+    CREATE TABLE IF NOT EXISTS usuario(id TEXT PRIMARY KEY, evento_id TEXT NOT NULL REFERENCES evento(id), nome TEXT NOT NULL, login TEXT NOT NULL, hash TEXT NOT NULL, perfil TEXT NOT NULL CHECK(perfil IN ('avaliador','coordenador','revisor','entidade','telao')), quesito TEXT, UNIQUE(evento_id,login), UNIQUE(evento_id,id));
+    CREATE TABLE IF NOT EXISTS escala(id TEXT PRIMARY KEY, evento_id TEXT NOT NULL, regulamento_id TEXT NOT NULL, grupo_id TEXT NOT NULL, danca_id TEXT NOT NULL, usuario_id TEXT NOT NULL, quesito TEXT NOT NULL CHECK(quesito IN ('correcao','harmonia','interpretacao')), FOREIGN KEY(evento_id,regulamento_id) REFERENCES evento(id,regulamento_id), FOREIGN KEY(evento_id,grupo_id) REFERENCES grupo(evento_id,id), FOREIGN KEY(regulamento_id,danca_id) REFERENCES danca(regulamento_id,id), FOREIGN KEY(evento_id,usuario_id) REFERENCES usuario(evento_id,id), UNIQUE(grupo_id,danca_id,usuario_id,quesito));
+    CREATE TABLE IF NOT EXISTS planilha(escala_id TEXT PRIMARY KEY REFERENCES escala(id), dados TEXT NOT NULL, nota REAL, versao INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('rascunho','enviada')), assinatura TEXT, assinado_em TEXT, CHECK(status='rascunho' OR (nota IS NOT NULL AND assinatura IS NOT NULL AND assinado_em IS NOT NULL)));
+    CREATE TABLE IF NOT EXISTS sessao(token TEXT PRIMARY KEY, usuario_id TEXT NOT NULL REFERENCES usuario(id), expira INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS auditoria(id INTEGER PRIMARY KEY, evento_id TEXT NOT NULL REFERENCES evento(id), usuario_id TEXT NOT NULL REFERENCES usuario(id), acao TEXT NOT NULL, alvo TEXT NOT NULL, antes TEXT, depois TEXT, em TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS escala_perfil_insert BEFORE INSERT ON escala WHEN NOT EXISTS(SELECT 1 FROM usuario WHERE id=NEW.usuario_id AND evento_id=NEW.evento_id AND perfil='avaliador' AND quesito=NEW.quesito) BEGIN SELECT RAISE(ABORT,'perfil ou quesito incompatível'); END;
+    CREATE TRIGGER IF NOT EXISTS escala_imutavel BEFORE UPDATE ON escala BEGIN SELECT RAISE(ABORT,'escala imutável'); END;
+    CREATE TRIGGER IF NOT EXISTS usuario_escala BEFORE UPDATE OF perfil,quesito,evento_id ON usuario WHEN EXISTS(SELECT 1 FROM escala WHERE usuario_id=OLD.id) BEGIN SELECT RAISE(ABORT,'usuário escalado'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_enviada BEFORE UPDATE ON planilha WHEN OLD.status='enviada' BEGIN SELECT RAISE(ABORT,'planilha enviada'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_exclusao BEFORE DELETE ON planilha BEGIN SELECT RAISE(ABORT,'planilha não pode ser excluída'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_regra_update BEFORE UPDATE ON regulamento BEGIN SELECT RAISE(ABORT,'criar nova versão'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_danca_update BEFORE UPDATE ON danca BEGIN SELECT RAISE(ABORT,'criar nova versão'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_evento_regra BEFORE UPDATE OF regulamento_id,arredondamento ON evento WHEN EXISTS(SELECT 1 FROM escala WHERE evento_id=OLD.id) BEGIN SELECT RAISE(ABORT,'evento já escalado'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_auditoria_update BEFORE UPDATE ON auditoria BEGIN SELECT RAISE(ABORT,'log imutável'); END;
+    CREATE TRIGGER IF NOT EXISTS bloquear_auditoria_delete BEFORE DELETE ON auditoria BEGIN SELECT RAISE(ABORT,'log imutável'); END;
+    CREATE TABLE IF NOT EXISTS registro_enviado(escala_id TEXT PRIMARY KEY REFERENCES planilha(escala_id), payload TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, assinatura TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS registro_imutavel BEFORE UPDATE ON registro_enviado BEGIN SELECT RAISE(ABORT,'registro imutável'); END;
+    CREATE TRIGGER IF NOT EXISTS registro_sem_exclusao BEFORE DELETE ON registro_enviado BEGIN SELECT RAISE(ABORT,'registro imutável'); END;
+    CREATE TABLE IF NOT EXISTS tentativa_login(chave TEXT PRIMARY KEY, desde INTEGER NOT NULL, quantidade INTEGER NOT NULL CHECK(quantidade>0));
+    PRAGMA user_version=3;

@@ -1,0 +1,203 @@
+// Contratos da fase 1 de que a fase 2 depende. Se a fase 1 mudar algum deles, estes testes falham primeiro.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { transaction } from '../../fase1/src/fase1-db.js';
+import { fecharManifesto } from '../../fase1/src/apuracao.js';
+import { LIMITES_AVALIADORES, QUESITOS, criarVerificador } from '../src/contexto.js';
+import { exigirEsquema, instalarFase2 } from '../src/esquema.js';
+import { criarBanco, iniciar, novaApresentacao, enviar, enviarTodas, SEGREDO, configRodeio } from './apoio.js';
+
+const raiz = new URL('../../../', import.meta.url);
+
+test('Motor de cálculo da fase 1 intacto (MOTOR.sha256)', () => {
+  const [hash, arquivo] = readFileSync(new URL('sistema/fase1/MOTOR.sha256', raiz), 'utf8').trim().split(/\s+/);
+  const atual = createHash('sha256').update(readFileSync(new URL('sistema/fase1/' + arquivo, raiz))).digest('hex');
+  assert.equal(atual, hash);
+});
+
+// Base da fase 1 sobre a qual a fase 2 foi construída. Ao incorporar uma base validada nova, atualize este SHA
+// (ou passe W9_FASE1_BASE) para que o teste continue provando que a fase 2 não altera a fase 1.
+const BASE_FASE1 = process.env.W9_FASE1_BASE || 'dd5ef634b1123ff06da0a5fa6d70118fbdeb7311';
+
+// Caminhos que a fase 2 pode tocar. Todo o resto (fase 1, motor, workflows, docs existentes, raiz) é protegido.
+export const PERMITIDO = c => c.startsWith('sistema/fase2/') || /^docs\/W9-FASE2-[^/]+$/.test(c);
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' });
+
+// Tudo o que mudou em relação à base, SEM detecção de renomeação: um arquivo protegido movido para a pasta
+// permitida aparece como exclusão (caminho original) + adição (destino), e o caminho original não some (P3-F2-15).
+// Documentos que o PR da base (w9/fase1-integracao) recebeu DEPOIS do SHA base e que o CI do PR #4 traz pelo merge com essa base.
+// São só leitura (documentação, sem código) e só são aceitos com o conteúdo exato (SHA-256) do commit c200c87: qualquer
+// outra alteração neles, ou qualquer outro documento, continua sendo reprovada.
+export const DOCS_POSTERIORES_DA_BASE = {
+  'docs/ADR-001-SUPABASE-OFFLINE-FIRST.md': 'e97e43eae1678ece617087aa1c9746fe3ac7111e51d36b4c9f35e37621e3c438',
+};
+const docDaBase = (cwd, c, docs) => {
+  try { return createHash('sha256').update(readFileSync(join(cwd, c))).digest('hex') === docs[c]; } catch { return false; }
+};
+export function foraDoEscopo(cwd, base, docs = DOCS_POSTERIORES_DA_BASE) {
+  git(cwd, 'cat-file', '-e', base + '^{commit}'); // sem git ou sem a base o teste falha: não pode pular em silêncio
+  const alterados = git(cwd, 'diff', '--no-renames', '--name-only', base).split('\n').filter(Boolean);
+  const novos = git(cwd, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
+  return [...new Set([...alterados, ...novos])].filter(c => !PERMITIDO(c) && !(c in docs && docDaBase(cwd, c, docs))).sort();
+}
+
+// Integração fase 1 + fase 2 (autorizada por Will em 06/12/2026): ÚNICOS arquivos da fase 1 que a integração altera,
+// cada um ligado a uma dependência (D2 provisionamento do revisor, D4 gancho de fechamento do manifesto, D6 outbox).
+// Qualquer outro arquivo fora da fase 2 continua proibido; motor, fórmulas e protocolo de assinatura ficam intactos.
+export const INTEGRACAO_FASE1 = [
+  '.github/workflows/w9-fase1-validacao.yml', // CI: único workflow autorizado pelo Will (job PG da fase 2 e job fase2), conforme docs/W9-FASE2-PROPOSTA-CI.md
+  'sistema/fase1/scripts/validar-sync-postgres.mjs', // D6: ensaio PG transporta os 11 tipos da fase 2
+  'sistema/fase1/sql/sync-central-migracao-f2.sql', // D6: migração preparada, NÃO aplicada
+  'sistema/fase1/sql/sync-central.sql', // D6: CHECK de tipo ampliado
+  'sistema/fase1/src/apuracao.js', // D4: gancho registrarGuardaManifesto
+  'sistema/fase1/src/provisionar.js', // D2: perfil revisor
+  'sistema/fase1/src/sync-outbox.js', // D6: TIPOS_FASE2
+  'sistema/fase1/test/provisionar.test.js', // D2
+  'sistema/fase1/test/sync-fase2-tipos.test.js', // D6
+];
+test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
+  // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
+  assert.deepEqual(foraDoEscopo(fileURLToPath(raiz), BASE_FASE1), [...INTEGRACAO_FASE1].sort());
+});
+
+// CI do PR #4: o merge com a base traz o ADR-001. Com o conteúdo exato é aceito; alterado, ou outro documento, não.
+test('Documento da base posterior ao SHA base: aceito só com o conteúdo exato', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'w9-adr-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...a) => git(dir, ...a);
+  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
+  mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/outro.md'), 'x\n');
+  g('add', '-A'); g('commit', '-qm', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  const adr = join(dir, 'docs/ADR-001-SUPABASE-OFFLINE-FIRST.md');
+  const docs = { 'docs/ADR-001-SUPABASE-OFFLINE-FIRST.md': createHash('sha256').update('conteudo da base\n').digest('hex') };
+  writeFileSync(adr, 'conteudo da base\n');
+  assert.deepEqual(foraDoEscopo(dir, base, docs), [], 'conteúdo exato é aceito');
+  writeFileSync(adr, 'conteudo da base\nalterado\n');
+  assert.deepEqual(foraDoEscopo(dir, base, docs), ['docs/ADR-001-SUPABASE-OFFLINE-FIRST.md'], 'conteúdo diferente é reprovado');
+  rmSync(adr); writeFileSync(join(dir, 'docs/ADR-002.md'), 'y\n');
+  assert.deepEqual(foraDoEscopo(dir, base, docs), ['docs/ADR-002.md'], 'outro documento é reprovado');
+});
+
+test('A integração não toca motor, fórmulas, regulamentos, assinatura nem workflows', () => {
+  for (const c of INTEGRACAO_FASE1) assert.doesNotMatch(c, c === '.github/workflows/w9-fase1-validacao.yml' ? /calculo|MOTOR|regulamento|assinatura/i : /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
+});
+
+test('Regra de isolamento: só sistema/fase2 e docs/W9-FASE2-* são permitidos', () => {
+  for (const c of ['sistema/fase2/src/revisao.js', 'docs/W9-FASE2-DESENVOLVIMENTO.md']) assert.equal(PERMITIDO(c), true, c);
+  for (const c of ['sistema/fase1/src/calculo.js', 'sistema/fase1/MOTOR.sha256', '.github/workflows/w9-fase1-validacao.yml', 'docs/W9-FASE1.md', 'docs/W9-FASE2-x/y.md', 'README.md', 'package.json', 'src/app.js'])
+    assert.equal(PERMITIDO(c), false, c);
+});
+
+// Regressão com Git real em repositório temporário: cada tipo de alteração em arquivo protegido é detectado.
+test('Isolamento detecta arquivo protegido modificado, adicionado, excluído, renomeado para a fase 2 e não rastreado', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'w9-iso-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...a) => git(dir, ...a);
+  const escrever = (c, txt = 'x\n') => { mkdirSync(dirname(join(dir, c)), { recursive: true }); writeFileSync(join(dir, c), txt); };
+  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
+  const conteudo = 'linha 1\nlinha 2\nlinha 3\nlinha 4\nlinha 5\nlinha 6\n';
+  escrever('sistema/fase1/src/a.js', conteudo); escrever('sistema/fase1/src/b.js', 'outro\n'); escrever('.github/workflows/w.yml', 'w\n'); escrever('sistema/fase2/src/ok.js');
+  g('add', '-A'); g('commit', '-qm', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  assert.deepEqual(foraDoEscopo(dir, base), [], 'sem alterações');
+  escrever('sistema/fase2/src/novo.js'); escrever('docs/W9-FASE2-X.md');
+  assert.deepEqual(foraDoEscopo(dir, base), [], 'alterações permitidas');
+
+  const caso = (nome, mexer, esperado) => {
+    mexer(); g('add', '-A');
+    assert.deepEqual(foraDoEscopo(dir, base), esperado, nome);
+    g('reset', '-q', '--hard', 'HEAD'); g('clean', '-qfd');
+    escrever('sistema/fase2/src/novo.js'); escrever('docs/W9-FASE2-X.md');
+  };
+  caso('modificado', () => escrever('sistema/fase1/src/a.js', conteudo + 'mais\n'), ['sistema/fase1/src/a.js']);
+  caso('adicionado', () => escrever('sistema/fase1/src/c.js'), ['sistema/fase1/src/c.js']);
+  caso('excluído', () => rmSync(join(dir, 'sistema/fase1/src/b.js')), ['sistema/fase1/src/b.js']);
+  caso('workflow modificado', () => escrever('.github/workflows/w.yml', 'mudou\n'), ['.github/workflows/w.yml']);
+  // O contorno da auditoria: mover o arquivo protegido para a pasta permitida. O caminho original tem de aparecer.
+  caso('renomeado para a fase 2', () => { rmSync(join(dir, 'sistema/fase1/src/a.js')); escrever('sistema/fase2/src/a.js', conteudo); }, ['sistema/fase1/src/a.js']);
+  // Prova de que o comando sem --no-renames esconderia o caminho original.
+  rmSync(join(dir, 'sistema/fase1/src/a.js')); escrever('sistema/fase2/src/a.js', conteudo); g('add', '-A');
+  const comRenomeacao = g('diff', '--name-only', base).split('\n').filter(Boolean);
+  assert.ok(!comRenomeacao.includes('sistema/fase1/src/a.js'), 'o comando antigo omitia o caminho original');
+  g('reset', '-q', '--hard', 'HEAD'); g('clean', '-qfd');
+  // Não rastreado (nem adicionado ao índice).
+  escrever('raiz-solta.txt');
+  assert.deepEqual(foraDoEscopo(dir, base), ['raiz-solta.txt'], 'não rastreado fora do escopo');
+});
+
+test('Limites de avaliadores espelham fecharManifesto() da fase 1', t => {
+  const { db } = criarBanco(t);
+  const u = db.prepare("SELECT * FROM usuario WHERE id='coord'").get();
+  const dancas = db.prepare('SELECT DISTINCT danca_id FROM escala WHERE danca_id IS NOT NULL ORDER BY danca_id').all().map(x => x.danca_id);
+  const base = { grupo_id: 'grupo-demo', grupo_origem_id: 'grupo-demo', etapa: 'Final', dancas };
+  const roster = { correcao: ['a1', 'a2'], interpretacao: ['i1'], harmonia: ['h1'], musica: ['musica'], indumentaria: ['indumentaria'], entrada: ['entrada'], saida: ['saida'] };
+  // Acima do máximo ou abaixo do mínimo: a fase 1 recusa por quantidade, antes de olhar a escala.
+  for (const q of QUESITOS) {
+    const [min, max] = LIMITES_AVALIADORES[q];
+    const acima = Array.from({ length: max + 1 }, (_, i) => 'x' + i);
+    assert.throws(() => transaction(db, () => fecharManifesto(db, u, { ...base, avaliadores: { ...roster, [q]: acima } })), /Quantidade ou avaliadores incompatíveis/, q + ' máximo');
+    if (min > 0) assert.throws(() => transaction(db, () => fecharManifesto(db, u, { ...base, avaliadores: { ...roster, [q]: [] } })), /Quantidade ou avaliadores incompatíveis/, q + ' mínimo');
+  }
+  // Dentro dos limites o manifesto fecha (sem manifesto parcial em caso de erro).
+  const m = transaction(db, () => fecharManifesto(db, u, { ...base, avaliadores: roster }));
+  assert.equal(m.esperado.length, 18);
+});
+
+test('Backend PostgreSQL só é aceito depois de instalarFase2 medir o schema (D1)', () => {
+  assert.throws(() => exigirEsquema({ backend: 'postgresql' }), e => e.status === 500 && e.code === 'W9_FASE2_SCHEMA_NAO_VERIFICADO');
+  assert.doesNotThrow(() => exigirEsquema({ backend: 'sqlite' }));
+  // O ensaio com PostgreSQL real está em test/postgres.e2e.mjs (banco descartável).
+});
+
+test('instalarFase2 é aditivo e idempotente; não altera user_version nem tabelas da fase 1', t => {
+  const { db } = criarBanco(t);
+  const antes = db.prepare("SELECT name, sql FROM sqlite_master WHERE substr(tbl_name,1,3)<>'f2_' ORDER BY name").all();
+  const versao = db.prepare('PRAGMA user_version').get().user_version;
+  instalarFase2(db); instalarFase2(db);
+  assert.deepEqual(db.prepare("SELECT name, sql FROM sqlite_master WHERE substr(tbl_name,1,3)<>'f2_' ORDER BY name").all(), antes);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, versao);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_ficha_versao', 'f2_liberacao', 'f2_reabertura', 'f2_revisao_acao', 'f2_tablado']);
+  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
+});
+
+test('Verificador da fase 2 concorda com a integridade que a fase 1 publica em /api/planilhas', async t => {
+  const env = await iniciar(t);
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  const m = await novaApresentacao(env, 'Grupo contrato');
+  await enviar(env, m, m.esperado[0]);
+  const verificar = criarVerificador(env.db, SEGREDO);
+  const lista = (await env.req('/api/planilhas', 'GET', null, env.tokens.coord)).dados;
+  const enviada = lista.find(x => x.id === m.esperado[0].id);
+  assert.equal(enviada.integridade, 'verificado');
+  assert.equal(verificar('demo', m.esperado[0].id).estado, 'verificado');
+  assert.equal(verificar('demo', m.esperado[0].id).snapshot.nota, enviada.nota);
+  assert.equal(verificar('demo', m.esperado[1].id).estado, 'nao_iniciada');
+  assert.equal(verificar('outro-evento', m.esperado[0].id).estado, 'inexistente');
+  // Adulteração: a fase 1 deixa de publicar a nota e a fase 2 vê a ficha como inválida.
+  env.db.exec('DROP TRIGGER registro_imutavel');
+  env.db.prepare('UPDATE registro_enviado SET payload=? WHERE escala_id=?').run('{"x":1}', m.esperado[0].id);
+  const depois = (await env.req('/api/planilhas', 'GET', null, env.tokens.coord)).dados.find(x => x.id === m.esperado[0].id);
+  assert.equal(depois.integridade, 'invalido');
+  assert.equal(verificar('demo', m.esperado[0].id).estado, 'invalido');
+});
+
+test('Rotas da fase 1 continuam respondendo com a fase 2 montada', async t => {
+  const env = await iniciar(t);
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  assert.equal((await env.req('/', 'GET')).status, 200);
+  assert.equal((await env.req('/api/preparacao', 'GET', null, env.tokens.coord)).status, 200);
+  assert.equal((await env.req('/api/preparacao', 'GET', null, env.tokens['rev-interpretacao'])).status, 403);
+  const m = await novaApresentacao(env, 'Grupo rotas');
+  await enviarTodas(env, m);
+  const p = await env.req('/api/apresentacoes/' + m.id + '/previa', 'POST', { tpo: 0, reg: 0, justificativa: 'teste' }, env.tokens.coord);
+  assert.equal(p.status, 200);
+  assert.equal(p.dados.completa, true);
+  assert.equal(p.dados.homologavel, false);
+});

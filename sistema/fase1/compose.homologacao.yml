@@ -1,0 +1,33 @@
+# Laboratório local descartável. NÃO usar na VPS como segundo escritor de produção.
+name: w9-avaliacao-lab
+services:
+  postgres:
+    image: postgres:16
+    restart: "no"
+    environment:
+      POSTGRES_DB: w9_demo_lab
+      POSTGRES_USER: w9_lab_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/lab_admin
+    secrets:
+      - lab_admin
+    ports:
+      - "127.0.0.1:${W9_LAB_DB_PORT:?informe porta local livre}:5432"
+    volumes:
+      - dados:/var/lib/postgresql/data
+    networks:
+      - lab
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U w9_lab_admin -d w9_demo_lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 1g
+    cpus: 1.0
+secrets:
+  lab_admin:
+    file: ${W9_LAB_ADMIN_FILE:?informe arquivo privado de senha}
+networks:
+  lab:
+    driver: bridge
+volumes:
+  dados:

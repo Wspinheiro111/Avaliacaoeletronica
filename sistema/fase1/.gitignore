@@ -1,0 +1,16 @@
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.env
+node_modules/
+
+# Exportações de migração contêm dados privados
+*.w9-export.sql
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite3
+*.db
+.env.*
+private/
