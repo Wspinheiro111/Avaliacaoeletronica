@@ -31,11 +31,20 @@ const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' });
 
 // Tudo o que mudou em relação à base, SEM detecção de renomeação: um arquivo protegido movido para a pasta
 // permitida aparece como exclusão (caminho original) + adição (destino), e o caminho original não some (P3-F2-15).
-export function foraDoEscopo(cwd, base) {
+// Documentos que o PR da base (w9/fase1-integracao) recebeu DEPOIS do SHA base e que o CI do PR #4 traz pelo merge com essa base.
+// São só leitura (documentação, sem código) e só são aceitos com o conteúdo exato (SHA-256) do commit c200c87: qualquer
+// outra alteração neles, ou qualquer outro documento, continua sendo reprovada.
+export const DOCS_POSTERIORES_DA_BASE = {
+  'docs/ADR-001-SUPABASE-OFFLINE-FIRST.md': 'e97e43eae1678ece617087aa1c9746fe3ac7111e51d36b4c9f35e37621e3c438',
+};
+const docDaBase = (cwd, c, docs) => {
+  try { return createHash('sha256').update(readFileSync(join(cwd, c))).digest('hex') === docs[c]; } catch { return false; }
+};
+export function foraDoEscopo(cwd, base, docs = DOCS_POSTERIORES_DA_BASE) {
   git(cwd, 'cat-file', '-e', base + '^{commit}'); // sem git ou sem a base o teste falha: não pode pular em silêncio
   const alterados = git(cwd, 'diff', '--no-renames', '--name-only', base).split('\n').filter(Boolean);
   const novos = git(cwd, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
-  return [...new Set([...alterados, ...novos])].filter(c => !PERMITIDO(c)).sort();
+  return [...new Set([...alterados, ...novos])].filter(c => !PERMITIDO(c) && !(c in docs && docDaBase(cwd, c, docs))).sort();
 }
 
 // Integração fase 1 + fase 2 (autorizada por Will em 06/12/2026): ÚNICOS arquivos da fase 1 que a integração altera,
@@ -55,6 +64,25 @@ export const INTEGRACAO_FASE1 = [
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
   assert.deepEqual(foraDoEscopo(fileURLToPath(raiz), BASE_FASE1), [...INTEGRACAO_FASE1].sort());
+});
+
+// CI do PR #4: o merge com a base traz o ADR-001. Com o conteúdo exato é aceito; alterado, ou outro documento, não.
+test('Documento da base posterior ao SHA base: aceito só com o conteúdo exato', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'w9-adr-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...a) => git(dir, ...a);
+  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
+  mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/outro.md'), 'x\n');
+  g('add', '-A'); g('commit', '-qm', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  const adr = join(dir, 'docs/ADR-001-SUPABASE-OFFLINE-FIRST.md');
+  const docs = { 'docs/ADR-001-SUPABASE-OFFLINE-FIRST.md': createHash('sha256').update('conteudo da base\n').digest('hex') };
+  writeFileSync(adr, 'conteudo da base\n');
+  assert.deepEqual(foraDoEscopo(dir, base, docs), [], 'conteúdo exato é aceito');
+  writeFileSync(adr, 'conteudo da base\nalterado\n');
+  assert.deepEqual(foraDoEscopo(dir, base, docs), ['docs/ADR-001-SUPABASE-OFFLINE-FIRST.md'], 'conteúdo diferente é reprovado');
+  rmSync(adr); writeFileSync(join(dir, 'docs/ADR-002.md'), 'y\n');
+  assert.deepEqual(foraDoEscopo(dir, base, docs), ['docs/ADR-002.md'], 'outro documento é reprovado');
 });
 
 test('A integração não toca motor, fórmulas, regulamentos, assinatura nem workflows', () => {
