@@ -37,7 +37,7 @@ export const revisorLigado = (config, q) => config ? config.quesitos[q].revisor 
 export function triagem(q, ficha, unidade, limiteDesvio) {
   const out = [], snap = ficha.snapshot, dados = snap.dados ?? {};
   const add = (tipo, gravidade, ref, titulo, detalhe) => out.push({ id: digest(JSON.stringify([ficha.escala_id, ficha.hash, tipo, ref])), tipo, gravidade, ref, escala_id: ficha.escala_id, titulo, detalhe });
-  if (limiteDesvio != null && unidade.completa && unidade.fichas.length >= 2 && Math.abs(ficha.desvio) > limiteDesvio + 1e-9)
+  if (limiteDesvio != null && unidade.completa && unidade.fichas.length >= 2 && Math.abs(ficha.desvioExato ?? ficha.desvio) > limiteDesvio + 1e-9)
     add('desvio', 'urgente', 'nota', `Desvio de ${ficha.desvio > 0 ? '+' : ''}${ficha.desvio.toFixed(3).replace('.', ',')} da média`, `Limite configurado: ${limiteDesvio.toFixed(3).replace('.', ',')}`);
   const itens = Array.isArray(dados.itens) ? dados.itens : [];
   if (q === 'interpretacao') {
@@ -58,8 +58,25 @@ export function triagem(q, ficha, unidade, limiteDesvio) {
   return out;
 }
 
+// O limite é comparado com o desvio sem arredondar; só a exibição usa 3 casas. `desvioExato` não é
+// enumerável, então não sai no JSON da API.
+export function aplicarDesvios(ok) {
+  for (const f of ok) {
+    const exato = f.nota - ok.reduce((s, x) => s + x.nota, 0) / ok.length;
+    f.desvio = exib3(exato);
+    Object.defineProperty(f, 'desvioExato', { value: exato, enumerable: false });
+  }
+}
+
+// Ocorrência de desconto: Correção e Harmonia guardam `quem` e o descritivo no item; a Música guarda
+// instrumento, parte, compasso e descritivo em cada ocorrência (avaliarComplementar).
+function identificacaoDaOcorrencia(q, o, item) {
+  if (q === 'musica') return { quem: [o.instrumento, o.parte, o.compasso].filter(v => !vazio(v)).join(' · '), descritivo: o.descritivo };
+  return { quem: o.quem, descritivo: item.descritivo };
+}
+
 // Indicadores do quesito para a tabela (exibição). A, B e C de Interpretação vêm dos itens assinados.
-function indicadores(q, snap) {
+export function indicadores(q, snap) {
   const d = snap.dados ?? {}, itens = Array.isArray(d.itens) ? d.itens : [];
   const comDescritivo = itens.filter(x => !vazio(x?.descritivo)).length;
   const base = { descritivos: { preenchidos: comDescritivo, total: itens.length }, parecer: d.parecer ?? '' };
@@ -68,7 +85,7 @@ function indicadores(q, snap) {
     return { ...base, A: exib3(A), B: exib3(B), C: d.tradicionalidade ?? 0, itens: itens.map((x, i) => ({ n: i + 1, valor: x.valor, descritivo: x.descritivo })), descritivoTradicionalidade: d.descritivoTradicionalidade ?? '' };
   }
   if (q === 'correcao' || q === 'harmonia' || q === 'musica') {
-    const descontos = itens.flatMap((x, i) => (x?.ocorrencias ?? []).map(o => ({ item: (snap.ficha?.[i]?.item ?? snap.ficha?.[i]?.nome ?? `Item ${i + 1}`), valor: o.valor, quem: o.quem, descritivo: x.descritivo })));
+    const descontos = itens.flatMap((x, i) => (x?.ocorrencias ?? []).map(o => ({ item: (snap.ficha?.[i]?.item ?? snap.ficha?.[i]?.nome ?? `Item ${i + 1}`), valor: o.valor, ...identificacaoDaOcorrencia(q, o, x) })));
     return { ...base, descontos, ...(q === 'harmonia' ? { valorizacao: d.valorizacao ?? 0 } : {}) };
   }
   return { ...base, itens: itens.map((x, i) => ({ n: i + 1, nome: snap.regra?.itens?.[i]?.nome ?? `Item ${i + 1}`, valor: x?.valor, descritivo: x?.descritivo })), ...(q === 'indumentaria' ? { descontoIND: d.descontoIND ?? 0 } : {}) };
@@ -220,7 +237,7 @@ export function estadoQuesito(db, m, q, verificar, config, nomes = nomesUsuarios
     const ok = fichas.filter(f => f.estado === 'verificado');
     const completa = ok.length === fichas.length && fichas.length > 0;
     const media = ok.length ? exib3(ok.reduce((s, f) => s + f.nota, 0) / ok.length) : null;
-    for (const f of ok) f.desvio = exib3(f.nota - ok.reduce((s, x) => s + x.nota, 0) / ok.length);
+    aplicarDesvios(ok);
     let descarte = null;
     if (completa && fichas.length > 3) {
       const v = validas(fichas.map(f => f.nota));
