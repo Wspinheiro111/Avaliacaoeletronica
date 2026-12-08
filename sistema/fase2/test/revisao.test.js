@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validas } from '../../fase1/src/calculo.js';
-import { triagem } from '../src/revisao.js';
+import { triagem, aplicarDesvios, indicadores } from '../src/revisao.js';
 import { criarVerificador } from '../src/contexto.js';
 import { conferirLiberacao } from '../src/revisao.js';
 import { iniciar, novaApresentacao, enviarTodas, SEGREDO, configRodeio } from './apoio.js';
@@ -179,4 +179,26 @@ test('HTTP: revisor desligado recusa ações; sessão revogada não grava; integ
   db.prepare("DELETE FROM sessao WHERE usuario_id='rev-correcao'").run();
   assert.equal((await req(base + '/acoes', 'POST', { acao: 'comentar', texto: 'x', versao: p.versao }, tokens['rev-correcao'])).status, 401);
   assert.equal(db.prepare("SELECT count(*) n FROM f2_revisao_acao WHERE usuario_id='rev-correcao'").get().n, 0);
+});
+
+// Achados do Codex no PR #11 (P2).
+test('Desvio: o limite compara o valor sem arredondar; só a exibição usa 3 casas', () => {
+  const fichas = [3.9, 3.712, 3.712, 3.712, 3.712].map((nota, i) => ({ escala_id: 'e' + i, hash: 'h' + i, nota, snapshot: { dados: { itens: [] } } }));
+  aplicarDesvios(fichas);
+  assert.equal(fichas[0].desvio, 0.15, 'exibição arredondada a 3 casas');
+  assert.ok(fichas[0].desvioExato > 0.1503 && fichas[0].desvioExato < 0.1505);
+  assert.ok(!Object.keys(fichas[0]).includes('desvioExato') && !JSON.stringify(fichas[0]).includes('desvioExato'), 'não vaza na API');
+  const un = { completa: true, fichas };
+  assert.equal(triagem('interpretacao', fichas[0], un, 0.15).filter(p => p.tipo === 'desvio').length, 1, 'excede 0,150 por menos de meio milésimo');
+  assert.equal(triagem('interpretacao', fichas[0], un, 0.151).filter(p => p.tipo === 'desvio').length, 0);
+});
+
+test('Revisão de música: a ocorrência chega ao revisor com identificação e descritivo', () => {
+  const snap = { dados: { itens: [{ estado: 'desconto', ocorrencias: [{ valor: 0.05, instrumento: 'Gaita', parte: 'Segunda', compasso: '12', descritivo: 'Entrada fora do tempo' }] }, { estado: 'zero', ocorrencias: [] }], parecer: 'x' }, ficha: [{ item: 'Melodias' }, { item: 'Letra' }] };
+  const [d] = indicadores('musica', snap).descontos;
+  assert.equal(d.item, 'Melodias'); assert.equal(d.valor, 0.05);
+  assert.equal(d.quem, 'Gaita · Segunda · 12');
+  assert.equal(d.descritivo, 'Entrada fora do tempo');
+  const h = indicadores('harmonia', { dados: { itens: [{ ocorrencias: [{ valor: 0.01, quem: 'Par 3' }], descritivo: 'texto do item' }] }, ficha: [{ item: 'X' }] }).descontos[0];
+  assert.equal(h.quem, 'Par 3'); assert.equal(h.descritivo, 'texto do item', 'Correção/Harmonia seguem iguais');
 });
