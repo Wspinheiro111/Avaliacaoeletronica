@@ -17,7 +17,7 @@ export function guardaManifesto(db, u, { avaliadores }) {
   const f2 = adaptarBanco(db);
   exigirEsquema(f2);
   const reg = configuracaoVigente(f2, u.evento_id);
-  if (!reg) fail(409, 'Cadastre a configuração do evento (tela 16) antes de fechar apresentações', { code: CODIGO_SEM_CONFIGURACAO });
+  if (!reg) fail(409, 'Cadastre a configuração do evento (tela 16, em /fase2/rodeio) antes de fechar apresentações', { code: CODIGO_SEM_CONFIGURACAO });
   const divergencias = [];
   for (const q of QUESITOS) {
     const configurado = reg.config.quesitos[q].avaliadores, informado = avaliadores[q].length;
