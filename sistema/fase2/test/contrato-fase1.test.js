@@ -52,6 +52,9 @@ export function foraDoEscopo(cwd, base, docs = DOCS_POSTERIORES_DA_BASE) {
 // Qualquer outro arquivo fora da fase 2 continua proibido; motor, fórmulas e protocolo de assinatura ficam intactos.
 export const INTEGRACAO_FASE1 = [
   '.github/workflows/w9-fase1-validacao.yml', // CI: único workflow autorizado pelo Will (job PG da fase 2 e job fase2), conforme docs/W9-FASE2-PROPOSTA-CI.md
+  'sistema/fase1/public/fase1.html', // atalhos da coordenação para as telas da fase 2 (11/12, autorizado pelo Will)
+  'sistema/fase1/public/fase1.js', // idem: mostra os atalhos só ao coordenador e só com a fase 2 montada
+  'sistema/fase1/public/sw.js', // idem: nova versão do cache estático
   'sistema/fase1/scripts/validar-sync-postgres.mjs', // D6: ensaio PG transporta os 11 tipos da fase 2
   'sistema/fase1/sql/sync-central-migracao-f2.sql', // D6: migração preparada, NÃO aplicada
   'sistema/fase1/sql/sync-central.sql', // D6: CHECK de tipo ampliado
