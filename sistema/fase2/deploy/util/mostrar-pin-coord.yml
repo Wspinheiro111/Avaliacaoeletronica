@@ -1,0 +1,24 @@
+# Utilitário avulso (projeto Docker próprio, roda uma vez e para): lê o PIN da conta sintética `coord` no volume privado
+# do projeto avaliacao-sistema, confere o login em 127.0.0.1:38417 e imprime o PIN no log do contêiner, para o dono
+# da VPS ler pelo painel. Não altera banco, PIN nem o projeto avaliacao-sistema (volume montado só para leitura).
+name: w9-pin-coord
+services:
+  mostrar:
+    image: node:22-bookworm-slim
+    network_mode: host
+    restart: "no"
+    volumes:
+      - dados:/w9/dados:ro
+    command:
+      - node
+      - -e
+      - >-
+        const c=JSON.parse(require('fs').readFileSync('/w9/dados/credenciais-sinteticas.json','utf8'));
+        const a=c.contas.find(x=>x.login==='coord');
+        fetch('http://127.0.0.1:38417/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({evento:c.evento,login:a.login,pin:a.pin})})
+        .then(r=>console.log('W9 evento='+c.evento+' login='+a.login+' pin='+a.pin+' teste_login_http='+r.status))
+        .catch(e=>console.log('W9 evento='+c.evento+' login='+a.login+' pin='+a.pin+' teste_login_falhou='+e.message));
+volumes:
+  dados:
+    external: true
+    name: avaliacao-sistema_dados
