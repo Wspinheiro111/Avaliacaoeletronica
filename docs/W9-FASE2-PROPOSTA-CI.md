@@ -7,7 +7,7 @@ no workflow protegido `.github/workflows/w9-fase1-validacao.yml`.
 |---|---|
 | Job `fase2` (`npm test`: contrato com a fase 1, isolamento, revisão, coordenação, rodeio, D3, D5) | **aplicado** |
 | Passo PostgreSQL da fase 2 no job `postgres-runtime` (`npm run test:postgres`) | **aplicado** |
-| Passo Chromium da fase 2 no job `fase2` (`npm run test:navegador`) | **fora do CI** desde `eb3ba84`; teste 19 estabilizado (abaixo), reintegração aguarda o OK do Will |
+| Passo Chromium da fase 2 no job `fase2` (`npm run test:navegador`) | **reaplicado** em 12/12 com o OK do Will (estava fora desde `eb3ba84`), depois de estabilizar o teste 19 (abaixo) |
 
 ## Teste nº 19 do Chromium (relógio do runner)
 
@@ -29,9 +29,9 @@ pelo menos 3 conexões (2 no modo sem primeiro painel), nunca "ao vivo" sem pain
 todas as amostras, recuperação posterior para "ao vivo" e nenhum erro de página. O código da tela não mudou.
 Com o mesmo atraso de 500 ms, a versão nova passa 3 de 3 (3 conexões); a suíte Chromium completa passa 41/41.
 
-## Reintegrar o passo Chromium (proposta, aguarda o OK do Will)
+## Passo Chromium no job `fase2` (reaplicado em 12/12)
 
-Reverter `eb3ba84` no job `fase2`:
+Reversão de `eb3ba84` no job `fase2`, com o OK do Will:
 
 ```yaml
   fase2:
