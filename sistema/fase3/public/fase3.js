@@ -1,0 +1,43 @@
+// Utilitários das telas da fase 3. Reaproveita a base das telas da fase 2 (login pela fase 1, sessão, perda de sessão,
+// montagem de nós só com texto) e acrescenta formatação de dinheiro, datas e leitura de arquivos.
+export { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao } from '/fase2/comum.js';
+import { h, sessao } from '/fase2/comum.js';
+
+export const reais = centavos => (Number(centavos ?? 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+export const dataHora = iso => iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+export const dataCurta = iso => iso ? new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '—';
+export const dataBr = ymd => /^\d{4}-\d{2}-\d{2}$/.test(ymd ?? '') ? ymd.split('-').reverse().join('/') : (ymd || '—');
+export const ROTULO_SITUACAO = { rascunho: 'rascunho', em_analise: 'em análise', pendencia: 'pendência', aprovada: 'aprovado' };
+export const ROTULO_PAGAMENTO = { pendente: 'aguardando', comprovante_enviado: 'comprovante enviado', confirmado: 'pago', isento: 'isento' };
+export const ROTULO_PAR = { peao: 'Peão', prenda: 'Prenda' };
+export const ROTULO_CATEGORIA = { mirim: 'Mirim', juvenil: 'Juvenil', adulta: 'Adulta', chiru: 'Xiru', veterana: 'Veterana', vaqueano: 'Vaqueano' };
+const CLASSE = { rascunho: 'rascunho', em_analise: 'conferir', pendencia: 'urgente', aprovada: 'ok', pendente: 'conferir', comprovante_enviado: 'pronto', confirmado: 'ok', isento: 'ok',
+  ok: 'ok', bloqueio: 'urgente', pendencia_item: 'conferir' };
+export const etiqueta = (estado, texto) => h('span', { class: 'tag t-' + (CLASSE[estado] ?? estado) }, texto ?? ROTULO_SITUACAO[estado] ?? ROTULO_PAGAMENTO[estado] ?? estado);
+export const etiquetaItem = estado => etiqueta(estado === 'pendencia' ? 'pendencia_item' : estado, estado === 'ok' ? '✓' : estado === 'bloqueio' ? 'corrigir' : 'pendente');
+
+// Lê um arquivo do aparelho como base64 (sem o prefixo data:).
+export function lerArquivo(arquivo) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(r.error ?? new Error('Falha ao ler o arquivo'));
+    r.readAsDataURL(arquivo);
+  });
+}
+
+// Baixa um anexo com o token da sessão (o link direto não levaria o cabeçalho de autorização).
+export async function baixar(anexo) {
+  const s = sessao();
+  const r = await fetch('/api/fase3/anexos/' + encodeURIComponent(anexo.id), { headers: { Authorization: 'Bearer ' + s?.token } });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.erro || 'Falha ao baixar'); }
+  const url = URL.createObjectURL(await r.blob());
+  const a = h('a', { href: url, download: anexo.nome }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+// Lista de conferência do regulamento (telas 17 e 18).
+export function listaConferencia(conferencia) {
+  return h('div', { class: 'conf' }, conferencia.itens.map(i => h('div', { class: 'conf-item ' + i.estado, 'data-item': i.id },
+    h('span', { class: 'conf-rotulo' }, i.rotulo), h('span', { class: 'conf-detalhe' }, i.detalhe ?? ''), etiquetaItem(i.estado))));
+}
