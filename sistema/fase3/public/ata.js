@@ -40,8 +40,6 @@ function desenhar(o) {
       o.modo === 'sorteio' ? linha('Semente', o.semente ?? 'revelada na publicação') : null,
       linha('Início, tempo e troca', o.inicio + ' · ' + o.tempoMin + ' min + ' + o.trocaMin + ' min'),
       linha('Grupos da mesma região em sequência', o.regras.mesmaRegiaoEmSequencia ? 'permitido' : 'evitado'),
-      linha('Grupos fixos', o.regras.fixos.map(f => nome(f.inscricao_id) + (f.onde === 'inicio' ? ' (início)' : ' (fim)')).join(', ') || 'nenhum'),
-      linha('Pedidos de horário', o.regras.pedidos.map(p => nome(p.inscricao_id) + (p.tipo === 'ate' ? ' até ' : ' não antes das ') + p.horario + ' (' + p.motivo + ')').join('; ') || 'nenhum'),
       linha('Representantes presentes', o.presentes.length + ' de ' + new Set(o.participantes.map(p => p.entidade_id)).size + (o.presentes.length ? ': ' + o.presentes.map(ent).join(', ') : '')),
       o.publicado_em ? linha('Publicada em', dataHora(o.publicado_em)) : null,
       o.hash_publicado ? linha('Resumo SHA-256 da ordem publicada', o.hash_publicado) : null),

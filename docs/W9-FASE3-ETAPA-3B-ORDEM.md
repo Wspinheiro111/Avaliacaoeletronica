@@ -10,11 +10,8 @@ porque a ordem só existe com inscrições aprovadas. Não homologado, sem dados
 - Dois modos, escolhidos ao abrir:
   - **Sorteio (rodeios):** cerimônia ao vivo, posição a posição. "Sortear próximo", "Desfazer último" (motivo obrigatório), "Trocar duas posições" por decisão da coordenação (motivo obrigatório) e "Reiniciar" (motivo obrigatório).
   - **Ordem oficial do MTG (ENART):** o sistema não sorteia. A coordenação cola da planilha ou digita, uma linha por grupo (`1; CTG X`, `1<tab>CTG X` ou só os nomes na ordem). Nome comparado sem acento e sem caixa. Todas as aprovadas exatamente uma vez, senão a importação é recusada com a lista do que não confere.
-- Regras configuráveis por ordem (só no sorteio, e só antes do primeiro sorteio):
-  - grupos da mesma região em sequência: permitido (padrão nos rodeios, confirmado pelo Will) ou evitado quando houver alternativa;
-  - grupos fixos no início ou no fim;
-  - pedidos de horário: "até HH:MM" ou "não antes das HH:MM", com motivo. Quem pede "até" e não caberia na próxima posição tem prioridade. Horário antes do início do evento conta como madrugada seguinte.
-  - O que não couber fica marcado em vermelho ("decisão da coordenação") e a coordenação resolve com "Trocar".
+- Regra configurável por ordem (só no sorteio, e só antes do primeiro sorteio): grupos da mesma região em sequência **permitido** (padrão nos rodeios, confirmado pelo Will) ou **evitado** quando houver alternativa. Sem alternativa, a posição fica em vermelho para decisão da coordenação.
+- **Pedidos de horário e grupos fixos no início/fim não são regra do sistema** (Will, 12/12/2026): são combinados antes e a ordem chega pronta. Se algo combinado precisar ser respeitado depois do sorteio, a coordenação usa "Trocar duas posições", com o motivo na ata.
 - Horário previsto de cada posição: início + (posição − 1) × (tempo do grupo + troca), no fuso do início. Tempo e troca são informados ao abrir (ex.: 25 + 5 min).
 - Representantes presentes (marcados na tela, contados na ata).
 - **Publicar** exige todas as posições, grava o retrato da ordem com resumo SHA-256 e trava ordem e posições por gatilho no banco.
@@ -54,14 +51,13 @@ Nenhuma tabela das fases 1 e 2 foi alterada. Motor, fórmulas, regulamentos, ass
 
 ```
 cd sistema/fase3
-npm test                  # 22 testes (7 da 3B)
+npm test                  # 21 testes (6 da 3B)
 npm run test:navegador    # 3 testes em Chromium (1 da 3B: tela 19, ata, telão e posição na tela da entidade)
 npm run start:demo        # demo sintética: 7 grupos aprovados para a cerimônia, porta 8093
 ```
 
 ## Fica para depois (precisa de decisão ou de outra etapa)
 
-- **Regras de pedidos de horário e de grupos fixos nos rodeios ainda não confirmadas** pela especificação: a implementação acima é a leitura provável e pode mudar.
 - "Entrada/saída depois da dança": exige amarrar a agenda de duas modalidades; fica para quando a regra for confirmada.
 - Aviso à entidade por WhatsApp (último item do plano). Hoje a entidade vê a posição ao abrir a tela.
 - Levar a ordem publicada para a coordenação ao vivo da fase 2 ("próximo grupo" hoje diz que a ordem é da fase 3): exige mexer na fase 2.

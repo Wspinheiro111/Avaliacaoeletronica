@@ -1,7 +1,8 @@
 // Etapa 3B: ordem de apresentação (tela 19 e o quadro "Ordem de apresentação" da tela 11).
 // Uma ordem por modalidade e categoria, só com inscrições APROVADAS (3A).
 //  - Rodeios (modo 'sorteio'): cerimônia ao vivo, sorteia posição a posição com semente comprometida, desfazer o último
-//    com motivo, regras configuráveis (mesma região em sequência, fixos no início/fim, pedidos de horário).
+//    com motivo e a regra configurável da mesma região em sequência. Pedidos de horário e grupos fixos não são regra:
+//    são combinados antes e a coordenação ajusta com "trocar posições" (motivo na ata).
 //  - ENART (modo 'importada'): o MTG sorteia; a coordenação cola ou digita a ordem oficial e o resto segue igual.
 // Publicar trava a ordem (gatilhos no banco), grava o retrato com hash e revela a semente. A entidade vê a própria posição.
 import { randomBytes } from 'node:crypto';
@@ -116,9 +117,8 @@ export function abrirOrdem(db, u, b) {
   const part = aprovadas(db, u.evento_id, b.modalidade, b.categoria);
   ensure(part.length >= 1, 409, 'Nenhuma inscrição aprovada nesta modalidade e categoria');
   const ids = part.map(p => p.inscricao_id);
-  const v = validarRegras(b.regras ?? REGRAS_PADRAO, ids);
+  const v = validarRegras(b.regras ?? REGRAS_PADRAO);
   ensure(!v.erro, 400, v.erro);
-  ensure(b.modo === 'sorteio' || (!v.regras.fixos.length && !v.regras.pedidos.length), 400, 'Ordem importada do MTG não usa grupos fixos nem pedidos de horário');
   const semente = b.modo === 'sorteio' ? novaSemente() : null;
   const o = { id: id(), compromisso: semente ? sha256(semente) : null };
   db.prepare(`INSERT INTO f3_ordem(id,evento_id,modalidade,categoria,modo,situacao,semente,compromisso,participantes,regras,inicio,tempo_min,troca_min,presentes,versao,criado_em,criado_por)
@@ -135,8 +135,7 @@ export function ajustarOrdem(db, u, ordemId, b) {
   const o = linhaOrdem(db, u, ordemId); exigirVersao(o, b?.versao); exigirAberta(o);
   validarTempo(b);
   const retrato = JSON.parse(o.participantes);
-  const v = validarRegras(b.regras, retrato); ensure(!v.erro, 400, v.erro);
-  ensure(o.modo === 'sorteio' || (!v.regras.fixos.length && !v.regras.pedidos.length), 400, 'Ordem importada do MTG não usa grupos fixos nem pedidos de horário');
+  const v = validarRegras(b.regras); ensure(!v.erro, 400, v.erro);
   ensure(Array.isArray(b.presentes) && b.presentes.length <= retrato.length, 400, 'Representantes presentes: lista de entidades');
   const entidades = new Set(all(db, `SELECT entidade_id FROM f3_inscricao WHERE id IN (${retrato.map(() => '?').join(',')})`, ...retrato).map(r => r.entidade_id));
   ensure(b.presentes.every(e => entidades.has(e)) && new Set(b.presentes).size === b.presentes.length, 400, 'Representante presente fora da ordem ou repetido');
@@ -157,7 +156,7 @@ export function sortearProximo(db, u, ordemId, b) {
   const part = participantesConferidos(db, o), colocados = posicoes(db, o.id);
   ensure(colocados.length < part.length, 409, 'Todas as posições já foram sorteadas');
   const n = get(db, "SELECT count(*) n FROM f3_ordem_registro WHERE ordem_id=? AND acao='sortear'", o.id).n + 1;
-  const r = proximaPosicao({ semente: o.semente, ordemId: o.id, n, participantes: part, colocados, regras: JSON.parse(o.regras), tempo: { inicio: o.inicio, tempoMin: o.tempo_min, trocaMin: o.troca_min } });
+  const r = proximaPosicao({ semente: o.semente, ordemId: o.id, n, participantes: part, colocados, regras: JSON.parse(o.regras) });
   db.prepare('INSERT INTO f3_ordem_posicao(ordem_id,posicao,inscricao_id,origem,sorteio_n,regra,alerta) VALUES(?,?,?,?,?,?,?)')
     .run(o.id, r.posicao, r.inscricao_id, r.origem, r.sorteio_n, r.regra, r.alerta ? 1 : 0);
   avancar(db, o);
@@ -202,12 +201,10 @@ export function reiniciarOrdem(db, u, ordemId, b) {
   const part = aprovadas(db, o.evento_id, o.modalidade, o.categoria);
   ensure(part.length >= 1, 409, 'Nenhuma inscrição aprovada nesta modalidade e categoria');
   const ids = part.map(p => p.inscricao_id);
-  const regras = validarRegras(JSON.parse(o.regras), ids);
-  const novas = regras.erro ? REGRAS_PADRAO : regras.regras; // regra que cite inscrição fora do novo conjunto cai para o padrão
   db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=?').run(o.id);
   const semente = o.modo === 'sorteio' ? novaSemente() : null;
-  avancar(db, o, { participantes: JSON.stringify(ids), regras: JSON.stringify(novas), semente, compromisso: semente ? sha256(semente) : null });
-  registrar(db, u, o.id, 'reiniciar', { motivo: b.motivo.trim(), sementeAnterior: o.semente, compromisso: semente ? sha256(semente) : null, participantes: ids, regrasRedefinidas: !!regras.erro });
+  avancar(db, o, { participantes: JSON.stringify(ids), semente, compromisso: semente ? sha256(semente) : null });
+  registrar(db, u, o.id, 'reiniciar', { motivo: b.motivo.trim(), sementeAnterior: o.semente, compromisso: semente ? sha256(semente) : null, participantes: ids });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 

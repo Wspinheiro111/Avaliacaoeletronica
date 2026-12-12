@@ -4,12 +4,12 @@ import { indiceSorteado, horarioPrevisto, proximaPosicao, lerOrdemImportada, val
 import { iniciar } from './apoio.js';
 
 const SEMENTE = '00112233445566778899aabbccddeeff';
-const TEMPO = { inicio: '2027-01-08T19:00-03:00', tempoMin: 25, trocaMin: 5 };
+const TEMPO = { inicio: '2027-01-08T19:00-03:00' };
 const part = (n, regiao = i => 'R' + (i % 2)) => Array.from({ length: n }, (_, i) => ({ inscricao_id: 'i' + String(i).padStart(2, '0'), entidade: 'CTG ' + i, regiao: regiao(i) }));
 // Sorteia tudo, como a cerimônia faria (n = 1, 2, 3...).
 function sortearTudo(participantes, regras, semente = SEMENTE) {
   const colocados = [];
-  for (let n = 1; colocados.length < participantes.length; n++) colocados.push(proximaPosicao({ semente, ordemId: 'ord', n, participantes, colocados, regras, tempo: TEMPO }));
+  for (let n = 1; colocados.length < participantes.length; n++) colocados.push(proximaPosicao({ semente, ordemId: 'ord', n, participantes, colocados, regras }));
   return colocados;
 }
 
@@ -24,46 +24,27 @@ test('Sorteio puro: índice determinístico pela semente, horário previsto e vi
   assert.equal(sha256('a').length, 64);
 });
 
-test('Sorteio puro: cada participante uma vez, fixos no início e no fim, mesma região evitada quando proibida', () => {
+test('Sorteio puro: cada participante uma vez, determinístico pela semente; mesma região evitada quando a regra proíbe', () => {
   const p = part(8);
   const livre = sortearTudo(p, REGRAS_PADRAO);
   assert.deepEqual(livre.map(x => x.inscricao_id).sort(), p.map(x => x.inscricao_id));
   assert.deepEqual(sortearTudo(p, REGRAS_PADRAO).map(x => x.inscricao_id), livre.map(x => x.inscricao_id), 'mesma semente, mesma ordem');
   assert.notDeepEqual(sortearTudo(p, REGRAS_PADRAO, 'ff'.repeat(16)).map(x => x.inscricao_id), livre.map(x => x.inscricao_id));
 
-  const regras = { mesmaRegiaoEmSequencia: false, fixos: [{ inscricao_id: 'i05', onde: 'inicio' }, { inscricao_id: 'i02', onde: 'fim' }, { inscricao_id: 'i07', onde: 'fim' }], pedidos: [] };
-  const r = sortearTudo(p, regras);
-  assert.equal(r[0].inscricao_id, 'i05'); assert.equal(r[0].origem, 'fixo_inicio');
-  assert.deepEqual(r.slice(-2).map(x => [x.inscricao_id, x.origem]), [['i02', 'fixo_fim'], ['i07', 'fixo_fim']]);
+  const r = sortearTudo(p, { mesmaRegiaoEmSequencia: false });
   const reg = id => p.find(x => x.inscricao_id === id).regiao;
-  for (let k = 1; k < r.length - 2; k++) if (!r[k].alerta) assert.notEqual(reg(r[k].inscricao_id), reg(r[k - 1].inscricao_id), 'posição ' + (k + 1));
+  for (let k = 1; k < r.length; k++) if (!r[k].alerta) assert.notEqual(reg(r[k].inscricao_id), reg(r[k - 1].inscricao_id), 'posição ' + (k + 1));
 
   // Todas da mesma região e regra proibindo: sem alternativa, vai com alerta para a coordenação.
-  const mesma = sortearTudo(part(3, () => 'R1'), { mesmaRegiaoEmSequencia: false, fixos: [], pedidos: [] });
+  const mesma = sortearTudo(part(3, () => 'R1'), { mesmaRegiaoEmSequencia: false });
   assert.equal(mesma[1].alerta, true); assert.match(mesma[1].regra, /sem alternativa/);
   const permitida = sortearTudo(part(3, () => 'R1'), REGRAS_PADRAO);
   assert.match(permitida[1].regra, /Mesma região do nº 1: permitido/); assert.equal(permitida[1].alerta, false);
-});
 
-test('Sorteio puro: pedidos de horário atendidos dentro da regra; o impossível vira alerta', () => {
-  const p = part(6, () => 'R');
-  // i03 precisa dançar até 19:30 (posição 1 ou 2); i04 não antes das 21:00 (posição 5 ou 6).
-  const regras = { mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [{ inscricao_id: 'i03', tipo: 'ate', horario: '19:30', motivo: 'menores' }, { inscricao_id: 'i04', tipo: 'nao_antes', horario: '21:00', motivo: 'viagem' }] };
-  for (const s of ['11'.repeat(16), '22'.repeat(16), '33'.repeat(16), SEMENTE]) {
-    const r = sortearTudo(p, regras, s), pos = id => r.findIndex(x => x.inscricao_id === id) + 1;
-    assert.ok(pos('i03') <= 2, 'até 19:30, semente ' + s); assert.ok(pos('i04') >= 5, 'não antes das 21h, semente ' + s);
-    assert.ok(r.every(x => !x.alerta));
-  }
-  // Dois grupos que precisam da posição 1: um deles fica sem atendimento e vai com alerta.
-  const imp = sortearTudo(part(3, () => 'R'), { mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [{ inscricao_id: 'i00', tipo: 'ate', horario: '19:00', motivo: 'menores' }, { inscricao_id: 'i01', tipo: 'ate', horario: '19:00', motivo: 'viagem' }] });
-  assert.ok(['i00', 'i01'].includes(imp[0].inscricao_id));
-  assert.ok(imp.some(x => x.alerta && /não atendido/.test(x.regra)));
-  // Pedido depois da meia-noite: "até 00:30" entende-se como madrugada seguinte.
-  const noite = sortearTudo(part(12, () => 'R'), { mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [{ inscricao_id: 'i09', tipo: 'nao_antes', horario: '00:30', motivo: 'viagem' }] });
-  assert.equal(noite.findIndex(x => x.inscricao_id === 'i09') + 1, 12);
-  assert.ok(validarRegras({ mesmaRegiaoEmSequencia: true, fixos: [{ inscricao_id: 'i00', onde: 'inicio' }], pedidos: [{ inscricao_id: 'i00', tipo: 'ate', horario: '19:00', motivo: 'menores' }] }, ['i00']).erro, 'fixo não tem pedido');
-  assert.ok(validarRegras({ mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [{ inscricao_id: 'x', tipo: 'ate', horario: '19:00', motivo: 'menores' }] }, ['i00']).erro);
-  assert.ok(validarRegras({ mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [{ inscricao_id: 'i00', tipo: 'ate', horario: '25:00', motivo: 'menores' }] }, ['i00']).erro);
+  // Pedidos de horário e grupos fixos não são regra do sistema (combinados antes; a coordenação troca posições).
+  assert.ok(validarRegras({ mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [] }).erro);
+  assert.ok(validarRegras({ mesmaRegiaoEmSequencia: 'sim' }).erro);
+  assert.deepEqual(validarRegras({ mesmaRegiaoEmSequencia: false }).regras, { mesmaRegiaoEmSequencia: false });
 });
 
 test('ENART: leitura da ordem oficial colada (com ou sem número, acentos e separadores)', () => {
@@ -92,7 +73,7 @@ test('Ordem (rodeio): só aprovadas, compromisso da semente, sortear, desfazer c
   assert.equal((await req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio', inicio: '2027-01-08T19:00', tempoMin: 25, trocaMin: 5 }, coord)).status, 400, 'início sem fuso');
 
   r = await req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio', inicio: '2027-01-08T19:00-03:00', tempoMin: 25, trocaMin: 5,
-    regras: { mesmaRegiaoEmSequencia: true, fixos: [{ inscricao_id: g[3].inscricao.id, onde: 'fim' }], pedidos: [] } }, coord);
+    regras: { mesmaRegiaoEmSequencia: false } }, coord);
   assert.equal(r.status, 201); let o = r.dados;
   assert.equal(o.total, 4, 'rascunho não entra'); assert.equal(o.semente, null, 'semente secreta durante o sorteio');
   assert.match(o.compromisso, /^[0-9a-f]{64}$/); assert.equal(o.compromissoCurto, o.compromisso.slice(0, 4) + '-' + o.compromisso.slice(4, 8));
@@ -118,12 +99,13 @@ test('Ordem (rodeio): só aprovadas, compromisso da semente, sortear, desfazer c
   assert.equal((await req('/api/fase3/ordens/' + o.id + '/publicar', 'POST', { versao: o.versao }, coord)).status, 409);
   for (let k = 0; k < 4; k++) { r = await req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, coord); assert.equal(r.status, 200); o = r.dados; }
   assert.equal((await req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, coord)).status, 409, 'nada mais a sortear');
-  assert.equal(o.posicoes[3].inscricao_id, g[3].inscricao.id, 'fixo no fim'); assert.equal(o.posicoes[3].origem, 'fixo_fim');
+  assert.ok(o.posicoes.every(p => p.origem === 'sorteio'));
+  for (let k = 1; k < 4; k++) if (!o.posicoes[k].alerta) assert.notEqual(o.posicoes[k].regiao, o.posicoes[k - 1].regiao, 'mesma região evitada');
   assert.deepEqual(o.posicoes.map(p => p.horario.hhmm), ['20:00', '20:30', '21:00', '21:30']);
   const sorteios = o.registro.filter(x => x.acao === 'sortear');
   assert.deepEqual(sorteios.map(x => x.detalhe.n), [1, 2, 3, 4, 5], 'o contador não volta depois de desfazer');
   // Qualquer um refaz o sorteio a partir da semente (depois revelada): candidatos em ordem + HMAC.
-  for (const s of sorteios.filter(x => x.detalhe.origem === 'sorteio')) assert.equal(s.detalhe.candidatos[indiceSorteado(semente, o.id, s.detalhe.n, s.detalhe.candidatos.length)], s.detalhe.inscricao_id);
+  for (const s of sorteios) assert.equal(s.detalhe.candidatos[indiceSorteado(semente, o.id, s.detalhe.n, s.detalhe.candidatos.length)], s.detalhe.inscricao_id);
   assert.ok(sorteios[0].detalhe.inscricao_id === primeiro);
 
   r = await req('/api/fase3/ordens/' + o.id + '/trocar', 'POST', { versao: o.versao, a: 1, b: 2, motivo: 'Decisão da coordenação (teste)' }, coord); assert.equal(r.status, 200);
@@ -188,8 +170,8 @@ test('Ordem (ENART): o sistema não sorteia; importa a ordem oficial do MTG, con
   await abrir();
   const a = await aprovada('CTG Querência fictícia'), b = await aprovada('CTG Lanceiros fictícios'), c = await aprovada('CTG Ronda fictícia');
   let r = await req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'importada', inicio: '2027-02-20T08:00-03:00', tempoMin: 25, trocaMin: 5,
-    regras: { mesmaRegiaoEmSequencia: true, fixos: [{ inscricao_id: a.inscricao.id, onde: 'inicio' }], pedidos: [] } }, coord);
-  assert.equal(r.status, 400, 'ordem do MTG não usa grupos fixos');
+    regras: { mesmaRegiaoEmSequencia: true, fixos: [], pedidos: [] } }, coord);
+  assert.equal(r.status, 400, 'pedidos de horário e grupos fixos não existem no sistema');
   r = await req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'importada', inicio: '2027-02-20T08:00-03:00', tempoMin: 25, trocaMin: 5 }, coord);
   let o = r.dados; assert.equal(o.compromisso, null);
   assert.equal((await req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, coord)).status, 409, 'ENART: o sistema não sorteia');

@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS f3_ordem_posicao(
   ordem_id TEXT NOT NULL REFERENCES f3_ordem(id),
   posicao INTEGER NOT NULL CHECK(posicao >= 1),
   inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
-  origem TEXT NOT NULL CHECK(origem IN ('sorteio','fixo_inicio','fixo_fim','importada')),
+  origem TEXT NOT NULL CHECK(origem IN ('sorteio','importada')),
   sorteio_n INTEGER,
   regra TEXT NOT NULL,
   alerta INTEGER NOT NULL DEFAULT 0 CHECK(alerta IN (0,1)),

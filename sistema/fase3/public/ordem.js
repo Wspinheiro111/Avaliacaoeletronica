@@ -64,11 +64,11 @@ function abrirForm(item) {
     h('div', { class: 'grade-config' }, h('label', {}, 'Como a ordem é definida', modo), h('label', {}, 'Início da primeira apresentação', inicio), h('label', {}, 'Fuso (ex.: -03:00)', fuso),
       h('label', {}, 'Tempo de cada grupo (min)', tempoMin), h('label', {}, 'Troca de grupo (min)', troca),
       h('label', { class: 'cats' }, regiao, 'Grupos da mesma região podem ficar em sequência')),
-    h('div', { class: 'muted' }, 'No sorteio, o sistema gera uma semente secreta agora e mostra só o compromisso (resumo SHA-256). A semente é revelada na ata, ao publicar, para qualquer pessoa refazer o sorteio. Grupos fixos e pedidos de horário são definidos depois de abrir, antes do primeiro sorteio.'),
+    h('div', { class: 'muted' }, 'No sorteio, o sistema gera uma semente secreta agora e mostra só o compromisso (resumo SHA-256). A semente é revelada na ata, ao publicar, para qualquer pessoa refazer o sorteio.'),
     h('div', { class: 'acoes' }, h('button', { type: 'button', id: 'abrir', disabled: ocupado, onclick: () => {
       if (!inicio.value) { mensagem = { tipo: 'erro', texto: 'Informe o início' }; return desenhar(); }
       acao(() => api('fase3/ordens', 'POST', { modalidade: item.modalidade, categoria: item.categoria, modo: modo.value, inicio: inicio.value + fuso.value.trim(),
-        tempoMin: Number(tempoMin.value), trocaMin: Number(troca.value), regras: { mesmaRegiaoEmSequencia: regiao.checked, fixos: [], pedidos: [] } }), 'Ordem aberta.');
+        tempoMin: Number(tempoMin.value), trocaMin: Number(troca.value), regras: { mesmaRegiaoEmSequencia: regiao.checked } }), 'Ordem aberta.');
     } }, 'Abrir a ordem')));
 }
 
@@ -118,34 +118,18 @@ function trocar() {
       onclick: () => acao(() => postar('trocar', { a: Number(a.value), b: Number(b.value), motivo: motivo.value }), 'Posições trocadas.') }, 'Trocar')));
 }
 
-const nomeDe = id => det.participantes.find(p => p.inscricao_id === id)?.entidade ?? id;
 function cartaoRegras() {
   const iniciado = det.posicoes.length > 0, bloq = ocupado || iniciado;
-  const livres = det.participantes.filter(p => !regras.fixos.some(f => f.inscricao_id === p.inscricao_id) && !regras.pedidos.some(x => x.inscricao_id === p.inscricao_id));
-  const escolha = id => h('select', { id }, livres.map(p => h('option', { value: p.inscricao_id }, p.entidade)));
-  const fixoSel = escolha('fixo-grupo'), fixoOnde = h('select', { id: 'fixo-onde' }, h('option', { value: 'inicio' }, 'no início'), h('option', { value: 'fim' }, 'no fim'));
-  const pedSel = escolha('pedido-grupo'), pedTipo = h('select', { id: 'pedido-tipo' }, h('option', { value: 'ate' }, 'até'), h('option', { value: 'nao_antes' }, 'não antes das'));
-  const pedHora = h('input', { id: 'pedido-hora', type: 'time' }), pedMotivo = h('input', { id: 'pedido-motivo', placeholder: 'motivo (viagem, menores…)', maxlength: 200 });
   const reg = h('input', { type: 'checkbox', id: 'regra-regiao', checked: regras.mesmaRegiaoEmSequencia, disabled: bloq, onchange: ev => { regras.mesmaRegiaoEmSequencia = ev.target.checked; } });
   const tIni = h('input', { id: 'ajuste-inicio', value: tempo.inicio, disabled: bloq, onchange: ev => { tempo.inicio = ev.target.value.trim(); } });
   const tTempo = h('input', { id: 'ajuste-tempo', type: 'number', value: tempo.tempoMin, disabled: bloq, onchange: ev => { tempo.tempoMin = Number(ev.target.value); } });
   const tTroca = h('input', { id: 'ajuste-troca', type: 'number', value: tempo.trocaMin, disabled: bloq, onchange: ev => { tempo.trocaMin = Number(ev.target.value); } });
-  return h('div', { class: 'card', id: 'regras' }, h('h3', {}, 'Regras do sorteio (configuráveis)'),
-    iniciado ? h('div', { class: 'muted' }, 'O sorteio já começou: regras e horários travados (reinicie se precisar mudar).') : null,
+  return h('div', { class: 'card', id: 'regras' }, h('h3', {}, 'Regras do sorteio'),
+    iniciado ? h('div', { class: 'muted' }, 'O sorteio já começou: regra e horários travados (reinicie se precisar mudar).') : null,
     h('label', { class: 'cats' }, reg, 'Grupos da mesma região em sequência permitidos'),
     h('div', { class: 'grade-config' }, h('label', {}, 'Início', tIni), h('label', {}, 'Tempo (min)', tTempo), h('label', {}, 'Troca (min)', tTroca)),
-    h('h4', {}, 'Grupos fixos'),
-    regras.fixos.length ? regras.fixos.map((f, i) => h('div', { class: 'linha' }, nomeDe(f.inscricao_id) + ' · ' + (f.onde === 'inicio' ? 'no início' : 'no fim'),
-      h('button', { type: 'button', class: 'sec', disabled: bloq, onclick: () => { regras.fixos.splice(i, 1); desenhar(); } }, 'remover'))) : h('div', { class: 'muted' }, 'nenhum'),
-    !iniciado && livres.length ? h('div', { class: 'acoes' }, fixoSel, fixoOnde, h('button', { type: 'button', class: 'sec', id: 'add-fixo', disabled: bloq,
-      onclick: () => { regras.fixos.push({ inscricao_id: fixoSel.value, onde: fixoOnde.value }); desenhar(); } }, '+ fixo')) : null,
-    h('h4', {}, 'Pedidos de horário'),
-    regras.pedidos.length ? regras.pedidos.map((p, i) => h('div', { class: 'linha', 'data-pedido': p.inscricao_id }, nomeDe(p.inscricao_id) + ' · ' + (p.tipo === 'ate' ? 'até ' : 'não antes das ') + p.horario + ' (' + p.motivo + ')',
-      h('button', { type: 'button', class: 'sec', disabled: bloq, onclick: () => { regras.pedidos.splice(i, 1); desenhar(); } }, 'remover'))) : h('div', { class: 'muted' }, 'nenhum'),
-    !iniciado && livres.length ? h('div', { class: 'acoes' }, pedSel, pedTipo, pedHora, pedMotivo, h('button', { type: 'button', class: 'sec', id: 'add-pedido', disabled: bloq,
-      onclick: () => { if (!pedHora.value) return; regras.pedidos.push({ inscricao_id: pedSel.value, tipo: pedTipo.value, horario: pedHora.value, motivo: pedMotivo.value }); desenhar(); } }, '+ pedido')) : null,
-    h('div', { class: 'muted' }, 'Atendidos pelo sistema dentro da regra; o que não couber aparece em vermelho para decisão da coordenação.'),
-    !iniciado ? h('button', { type: 'button', id: 'salvar-regras', disabled: ocupado, onclick: () => salvarAjuste('Regras salvas.') }, 'Salvar regras e horários') : null);
+    h('div', { class: 'muted' }, 'Pedidos de horário e grupos no início ou no fim são combinados antes: a coordenação ajusta com "trocar duas posições", e o motivo vai para a ata.'),
+    !iniciado ? h('button', { type: 'button', id: 'salvar-regras', disabled: ocupado, onclick: () => salvarAjuste('Regra e horários salvos.') }, 'Salvar regra e horários') : null);
 }
 
 function resumoRegras() {
@@ -153,8 +137,6 @@ function resumoRegras() {
   return h('div', { class: 'card resumo', id: 'regras' }, h('h3', {}, 'Regras'),
     h('div', {}, h('span', {}, 'Definição da ordem'), h('b', {}, det.modo === 'sorteio' ? 'sorteio pelo sistema' : 'feita pelo MTG')),
     h('div', {}, h('span', {}, 'Mesma região em sequência'), h('b', {}, r.mesmaRegiaoEmSequencia ? 'permitido' : 'evitado')),
-    h('div', {}, h('span', {}, 'Grupos fixos'), h('b', {}, r.fixos.length ? r.fixos.map(f => nomeDe(f.inscricao_id) + (f.onde === 'inicio' ? ' (início)' : ' (fim)')).join(', ') : 'nenhum')),
-    h('div', {}, h('span', {}, 'Pedidos de horário'), h('b', {}, r.pedidos.length ? r.pedidos.length + ' pedido(s)' : 'nenhum')),
     h('div', {}, h('span', {}, 'Tempo + troca'), h('b', {}, det.tempoMin + ' + ' + det.trocaMin + ' min')));
 }
 
