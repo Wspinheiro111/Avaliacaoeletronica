@@ -1,0 +1,39 @@
+// Demonstração local da fase 3 (etapa 3A) com dados 100% sintéticos (banco temporário). Nunca usar com dados reais.
+// Uso: node scripts/demo-local.mjs [porta]
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { openDb, seedDemo } from '../../fase1/src/fase1-db.js';
+import { catalogo, pins } from '../../fase2/test/apoio.js';
+import { criarAppFase3 } from '../src/servidor.js';
+import { configExemplo, dadosValidos, PDF } from '../test/apoio.js';
+
+const porta = Number(process.argv[2] ?? 8093);
+const dir = mkdtempSync(join(tmpdir(), 'w9-fase3-demo-'));
+const db = openDb(join(dir, 'demo.sqlite'));
+seedDemo(db, catalogo, pins);
+const { app } = criarAppFase3({ db, secret: randomBytes(32).toString('hex') });
+await new Promise(r => app.listen(porta, '127.0.0.1', r));
+const base = 'http://127.0.0.1:' + porta;
+const req = async (p, m = 'GET', b, tk) => (await fetch(base + p, { method: m, headers: { ...(tk ? { Authorization: 'Bearer ' + tk } : {}), ...(b ? { 'Content-Type': 'application/json' } : {}) }, ...(b ? { body: JSON.stringify(b) } : {}) })).json();
+const coord = (await req('/api/login', 'POST', { evento: 'demo', login: 'coord', pin: pins[2] })).token;
+const cfg = configExemplo(); cfg.prazos.inscricao = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10) + 'T23:59:00-03:00';
+await req('/api/fase3/config', 'PUT', { versao: 0, config: cfg }, coord);
+const contas = [];
+for (const [k, nome] of ['CTG Exemplo da Tradição (fictício)', 'CTG Ronda Charrua (fictício)', 'CTG Herança Farrapa (fictício)'].entries()) {
+  const e = await req('/api/fase3/entidades', 'POST', { nome, cidade: 'Cidade ' + (k + 1), regiao: (k * 4 + 3) + 'ª RT', estado: 'RS', login: 'ctg' + (k + 1) }, coord);
+  const tk = (await req('/api/login', 'POST', { evento: 'demo', login: 'ctg' + (k + 1), pin: e.pin })).token;
+  contas.push({ nome, login: 'ctg' + (k + 1), pin: e.pin });
+  let i = await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, tk);
+  const d = dadosValidos(12, k * 100 + 1); if (k === 0) d.dancarinos[3].nascimento = '2009-09-19';
+  if (k === 2) d.dancarinos[5].documento = 'DOC00006'; // mesmo documento de um dançarino do primeiro CTG
+  i = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: d, versao: i.versao }, tk);
+  if (k === 1) i = await req('/api/fase3/inscricoes/' + i.id + '/anexos', 'POST', { tipo: 'comprovante_pagamento', referencia: null, nome: 'comprovante.pdf', mime: 'application/pdf', conteudo: PDF, versao: i.versao }, tk);
+  i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
+  if (k === 1) { i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord); }
+}
+console.log(`W9 fase 3 · etapa 3A (demonstração sintética): ${base}
+  Organização (tela 18): ${base}/fase3/inscricoes   evento demo · login coord · PIN ${pins[2]}
+  Entidade (tela 17):    ${base}/fase3/inscricao    evento demo · ${contas.map(c => `login ${c.login} PIN ${c.pin}`).join(' | ')}
+  Banco temporário: ${dir}`);

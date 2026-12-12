@@ -1,0 +1,60 @@
+// Ambiente sintético da fase 3. Reaproveita o banco de teste da fase 2 (fase 1 semeada com dados fictícios)
+// e monta fase 1 + fase 2 + fase 3 como o ponto de entrada src/servidor.js. Nada real.
+import { rmSync } from 'node:fs';
+import { criarBanco, SEGREDO, pins } from '../../fase2/test/apoio.js';
+import { criarAppFase3 } from '../src/servidor.js';
+
+export const PIN_COORD = pins[2];
+export const AGORA_INICIAL = Date.parse('2026-12-10T12:00:00-03:00');
+
+// Configuração de exemplo: valores fictícios, como no protótipo da tela 17.
+export const configExemplo = (extra = {}) => ({
+  esquema: 1,
+  prazos: { inscricao: '2026-12-20T23:59:00-03:00', substituicao: '2026-12-28T23:59:00-03:00', pesquisaIndumentaria: '2027-01-05T23:59:00-03:00', sorteio: '2027-01-07T19:00:00-03:00' },
+  dataReferenciaIdade: '2026-01-01',
+  taxas: { grupo: 30000, porDancarino: 2000 },
+  modalidades: [
+    { id: 'dancas_tradicionais', categorias: ['juvenil', 'adulta'], dancarinos: { min: 4, max: 32 }, musicos: { max: 8 }, paresIguais: true },
+    { id: 'entrada_saida', categorias: ['adulta'], dancarinos: { min: 2, max: 40 }, musicos: { max: 8 }, paresIguais: false },
+  ],
+  ...extra,
+});
+
+let seq = 0;
+// Dançarinos fictícios: nomes e documentos gerados, nenhum dado real.
+export const dancarino = (n, { par = n % 2 ? 'peao' : 'prenda', nascimento = '1998-03-12', documento } = {}) =>
+  ({ nome: 'Dançarino fictício ' + n, par, nascimento, documento: documento ?? 'DOC' + String(n).padStart(5, '0') });
+export const dadosValidos = (qtd = 4, base = 1) => ({
+  patrao: { nome: 'Patrão fictício' }, instrutor: { nome: 'Instrutor fictício' },
+  dancarinos: Array.from({ length: qtd }, (_, i) => dancarino(base + i)), musicos: [{ nome: 'Gaiteiro fictício', instrumento: 'gaita' }],
+});
+export const PDF = Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n').toString('base64');
+export const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
+
+export async function iniciar(t) {
+  const { db, dir } = criarBanco(t, { fecharAoFinal: false });
+  const relogio = { agora: AGORA_INICIAL };
+  const { app } = criarAppFase3({ db, secret: SEGREDO, intervaloMs: 40, relogio: () => relogio.agora });
+  await new Promise(r => app.listen(0, '127.0.0.1', r));
+  t.after(async () => { await new Promise(r => app.close(r)); if (db.isOpen !== false) db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const base = 'http://127.0.0.1:' + app.address().port;
+  const req = async (caminho, metodo = 'GET', corpo, token) => {
+    const r = await fetch(base + caminho, { method: metodo, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo !== undefined ? { body: JSON.stringify(corpo) } : {}) });
+    const buf = Buffer.from(await r.arrayBuffer()); let dados; try { dados = JSON.parse(buf.toString()); } catch { dados = buf; }
+    return { status: r.status, dados, headers: r.headers };
+  };
+  const login = async (login, pin) => {
+    const r = await req('/api/login', 'POST', { evento: 'demo', login, pin });
+    if (r.status !== 200) throw Error('login ' + login + ': ' + JSON.stringify(r.dados));
+    return r.dados.token;
+  };
+  const coord = await login('coord', PIN_COORD);
+  // Abre inscrições e cria uma entidade; devolve o token da entidade.
+  const abrir = async (config = configExemplo()) => { const r = await req('/api/fase3/config', 'PUT', { versao: 0, config }, coord); if (r.status !== 200) throw Error(JSON.stringify(r.dados)); return r.dados; };
+  const novaEntidade = async (nome = 'CTG fictício ' + (++seq), conta = 'ctg' + seq + 'x') => {
+    const r = await req('/api/fase3/entidades', 'POST', { nome, cidade: 'Cidade fictícia', regiao: '7ª RT', estado: 'RS', login: conta }, coord);
+    if (r.status !== 201) throw Error(JSON.stringify(r.dados));
+    return { ...r.dados, token: await login(conta, r.dados.pin) };
+  };
+  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade };
+}
