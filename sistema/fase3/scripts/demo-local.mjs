@@ -1,4 +1,4 @@
-// Demonstração local da fase 3 (etapa 3A) com dados 100% sintéticos (banco temporário). Nunca usar com dados reais.
+// Demonstração local da fase 3 (etapas 3A e 3B) com dados 100% sintéticos (banco temporário). Nunca usar com dados reais.
 // Uso: node scripts/demo-local.mjs [porta]
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,7 +33,21 @@ for (const [k, nome] of ['CTG Exemplo da Tradição (fictício)', 'CTG Ronda Cha
   i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
   if (k === 1) { i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord); }
 }
-console.log(`W9 fase 3 · etapa 3A (demonstração sintética): ${base}
+// Etapa 3B: mais grupos aprovados (fictícios) para a cerimônia de sorteio da tela 19.
+for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', 'CTG Querência (fictício)', 'CTG Rancho (fictício)', 'CTG Minuano (fictício)', 'CTG Lanceiros (fictício)'].entries()) {
+  const login = 'apr' + (k + 1);
+  const e = await req('/api/fase3/entidades', 'POST', { nome, cidade: 'Cidade ' + (k + 4), regiao: [3, 9, 10, 3, 12, 7][k] + 'ª RT', estado: 'RS', login }, coord);
+  const tk = (await req('/api/login', 'POST', { evento: 'demo', login, pin: e.pin })).token;
+  contas.push({ nome, login, pin: e.pin });
+  let i = await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, tk);
+  i = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(12, (k + 3) * 100 + 1), versao: i.versao }, tk);
+  i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
+  i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord);
+  await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
+}
+console.log(`W9 fase 3 · etapas 3A e 3B (demonstração sintética): ${base}
+  Ordem de apresentação (tela 19): ${base}/fase3/ordem   (organização)
+  Telão do sorteio:                ${base}/fase3/telao-ordem
   Organização (tela 18): ${base}/fase3/inscricoes   evento demo · login coord · PIN ${pins[2]}
   Entidade (tela 17):    ${base}/fase3/inscricao    evento demo · ${contas.map(c => `login ${c.login} PIN ${c.pin}`).join(' | ')}
   Banco temporário: ${dir}`);
