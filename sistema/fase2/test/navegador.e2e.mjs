@@ -570,8 +570,12 @@ for (const [modo, rotulo, esperado, minimo] of [['sem-cabecalhos', 'conexão pen
     const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD, { ajustes: AJ09, esperar: false, base: px.base, pronto: registrarIndicador });
     t.after(() => ctx.close());
     // Sem nenhum painel recebido: o vigia precisa agir mesmo assim.
+    // Amostra a cada 500 ms por no mínimo 7 s e segue até o proxy ver "minimo" conexões (teto de 30 s).
+    // Antes era uma janela fixa de 7 s: a 3ª conexão chega por volta de 7-8 s depois do login (prazo de 1,5 s,
+    // vigia que confere a cada 1 s e espera de 1 s e depois 2 s entre tentativas), então o resultado dependia
+    // da velocidade do runner (CI de 07/12: 2 conexões). As garantias continuam as mesmas, agora sem corrida.
     const amostras = [];
-    for (let i = 0; i < 14; i++) { await espera(500); amostras.push(await diag(page)); }
+    for (const limite = Date.now() + 30000; amostras.length < 14 || (px.conexoes < minimo && Date.now() < limite);) { await espera(500); amostras.push(await diag(page)); }
     const vistos = await page.evaluate(() => globalThis.__ind);
     registro(`[09] ${rotulo}: conexões=${px.conexoes} indicadores=${JSON.stringify(vistos)} controles=${amostras.map(a => a.controles)} timers=${amostras.map(a => a.timers)}`);
     assert.ok(px.conexoes >= minimo, 'o vigia derrubou e refez a conexão repetidamente: ' + px.conexoes);
