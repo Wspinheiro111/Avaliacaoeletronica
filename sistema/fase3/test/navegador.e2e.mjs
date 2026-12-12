@@ -209,3 +209,106 @@ test('Tela 23: entidade envia o cartão tradicionalista de um dançarino, organi
   assert.deepEqual(ent.erros, []); assert.deepEqual(org.erros, []);
   await ent.ctx.close(); await org.ctx.close();
 });
+
+test('Tela 22: entidade pede substituição, organização pede ajuste, entidade reenvia com a autorização, organização aprova', { timeout: 120000 }, async t => {
+  const { base, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  const e = await aprovada('CTG Substituição Tela fictício');
+  const capturas = process.env.W9_CAPTURAS;
+  const sai = e.inscricao.dados.dancarinos[0];
+  const preencher = async p => {
+    await p.waitForSelector('#sub-pedir');
+    await p.selectOption('#sub-sai', sai.documento);
+    await p.fill('#sub-nome', 'Substituta fictícia'); await p.fill('#sub-nascimento', '2010-05-01'); await p.fill('#sub-documento', 'SUB-TELA-1');
+    await p.fill('#sub-motivo', 'Lesão no tornozelo (fictício)');
+  };
+
+  const ent = await pagina(base, '/fase3/inscricao', e.conta, e.pin);
+  await preencher(ent.p);
+  assert.equal(await ent.p.inputValue('#sub-par'), sai.par, 'par de quem sai vem preenchido');
+  await ent.p.click('#sub-pedir');
+  await ent.p.waitForSelector('#substituicao tr[data-pedido] [data-situacao=em_analise]');
+  assert.match(await ent.p.textContent('#substituicao tr[data-pedido]'), /A corrigir: Autorização do responsável/);
+
+  const org = await pagina(base, '/fase3/substituicoes', 'coord', PIN_COORD);
+  await org.p.waitForSelector('#conferencia-sub');
+  assert.match(await org.p.textContent('#conferencia-sub [data-item=autorizacao_menor]'), /falta anexar/);
+  assert.equal(await org.p.isEnabled('#aprovar'), false);
+  await org.p.fill('#parecer', 'Falta a autorização do responsável (teste de tela).');
+  await org.p.click('#pedir-ajuste'); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.equal(await org.p.locator('#pedidos [data-situacao=ajuste]').count(), 1);
+
+  await ent.p.reload();
+  await ent.p.waitForSelector('#substituicao tr[data-pedido] [data-situacao=ajuste]');
+  assert.match(await ent.p.textContent('#substituicao tr[data-pedido]'), /Organização: Falta a autorização/);
+  await preencher(ent.p);
+  await ent.p.setInputFiles('#sub-aut', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% sintético\n%%EOF\n') });
+  await ent.p.click('#sub-pedir');
+  await ent.p.waitForSelector('#substituicao [data-situacao=em_analise]');
+  assert.equal(await ent.p.locator('#substituicao [data-situacao=cancelada]').count(), 1, 'pedido em ajuste é substituído pelo novo');
+
+  await org.p.reload();
+  await org.p.waitForSelector('#aprovar:not([disabled])');
+  assert.match(await org.p.textContent('#detalhe'), /Autorização · autorizacao\.pdf/);
+  if (capturas) await org.p.screenshot({ path: capturas + '/22-substituicao-organizacao.png' });
+  await org.p.click('#aprovar'); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.equal(await org.p.locator('#pedidos [data-situacao=aprovada]').count(), 1);
+
+  await ent.p.reload();
+  await ent.p.waitForSelector('#substituicao [data-situacao=aprovada]');
+  assert.match(await ent.p.textContent('#sub-sai'), /Substituta fictícia/);
+  assert.doesNotMatch(await ent.p.textContent('#sub-sai'), new RegExp(sai.nome + ' \\('));
+  await ent.p.click('[data-passo="4"]'); await ent.p.waitForSelector('#docs-grupo table');
+  assert.equal(await ent.p.locator('#docs-grupo tr[data-doc=SUBTELA1]').count(), 1, 'cartão de quem entrou passa a ser pedido');
+  if (capturas) await ent.p.screenshot({ path: capturas + '/22-substituicao-entidade.png', fullPage: true });
+  assert.deepEqual(ent.erros, []); assert.deepEqual(org.erros, []);
+  await ent.ctx.close(); await org.ctx.close();
+});
+
+test('Tela 21: portaria lê os crachás, crachá de quem saiu vira divergência, entrada impedida e grupo liberado; crachás com QR para imprimir', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  const e = await aprovada('CTG Portaria Tela fictício'), id = e.inscricao.id;
+  const capturas = process.env.W9_CAPTURAS;
+  await req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: id }, coord);
+  const antes = (await req('/api/fase3/portaria/' + id, 'GET', undefined, coord)).dados;
+  const saiu = antes.crachas.find(c => c.funcao === 'prenda');
+  let r = await req('/api/fase3/inscricoes/' + id + '/substituicoes', 'POST',
+    { sai: e.inscricao.dados.dancarinos[0].documento, entra: { nome: 'Substituta fictícia', par: 'prenda', nascimento: '1999-01-01', documento: 'SUB-PORT-1' }, motivo: 'Lesão (fictício)', anexos: [] }, e.token);
+  r = await req('/api/fase3/substituicoes/' + r.dados.id + '/aprovar', 'POST', { versao: r.dados.versao, mensagem: null }, coord);
+  assert.equal(r.status, 200);
+  const crachas = (await req('/api/fase3/portaria/' + id, 'GET', undefined, coord)).dados.crachas;
+
+  const org = await pagina(base, '/fase3/portaria', 'coord', PIN_COORD);
+  await org.p.click('#grupos tr[data-inscricao]');
+  await org.p.waitForSelector('#ler-codigo');
+  assert.equal(await org.p.locator('#crachas [data-situacao=nao_consta]').count(), 1);
+  await org.p.fill('#ler-codigo', crachas[0].codigo); await org.p.press('#ler-codigo', 'Enter');
+  await org.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('Conferido'));
+  assert.equal(await org.p.locator(`[data-cracha="${crachas[0].numero}"] [data-situacao=conferido]`).count(), 1);
+  await org.p.fill('#ler-codigo', saiu.codigo); await org.p.press('#ler-codigo', 'Enter');
+  await org.p.waitForSelector('[data-divergencia] [data-impedir]'); assert.match(await org.p.textContent('#mensagem.erro'), /Não consta na lista/);
+  assert.match(await org.p.textContent('[data-divergencia]'), /Não consta na lista/);
+  assert.equal(await org.p.isEnabled('#liberar-grupo'), false);
+  if (capturas) await org.p.screenshot({ path: capturas + '/21-portaria-divergencia.png' });
+  await org.p.click('[data-divergencia] [data-impedir]');
+  await org.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('impedida'));
+  for (const c of crachas.slice(1)) {
+    await org.p.fill('#ler-codigo', String(c.numero)); await org.p.press('#ler-codigo', 'Enter');
+    await org.p.waitForSelector(`[data-cracha="${c.numero}"] [data-situacao=conferido]`);
+  }
+  assert.equal(await org.p.textContent('#conferidos'), crachas.length + ' / ' + crachas.length);
+  await org.p.click('#liberar-grupo');
+  await org.p.waitForSelector('#liberado');
+  assert.equal(await org.p.locator('#ler-codigo').count(), 0, 'grupo liberado não lê mais crachás');
+  if (capturas) await org.p.screenshot({ path: capturas + '/21-portaria-liberado.png' });
+
+  const ent = await pagina(base, '/fase3/crachas?inscricao=' + id, e.conta, e.pin);
+  await ent.p.waitForSelector('#crachas canvas.qr');
+  assert.equal(await ent.p.locator('#crachas [data-cracha]').count(), crachas.length);
+  const escuros = await ent.p.evaluate(() => { const c = document.querySelector('canvas.qr'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 50) n++; return n; });
+  assert.ok(escuros > 100, 'QR desenhado');
+  if (capturas) await ent.p.screenshot({ path: capturas + '/21-crachas-impressao.png', fullPage: true });
+  assert.deepEqual(ent.erros, []); assert.deepEqual(org.erros, []);
+  await ent.ctx.close(); await org.ctx.close();
+});

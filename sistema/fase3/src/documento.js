@@ -6,6 +6,7 @@
 import { digest, id, now } from '../../fase1/src/fase1-db.js';
 import { fail, ensure } from './erros.js';
 import { normalizarDocumento } from './conferencia.js';
+import { dancarinosVigentes } from './vigente.js';
 import { decodificarArquivo, linha, historico, exigirConfig, coordenacao, CODIGO_CONFLITO } from './inscricao.js';
 
 export const TIPOS = {
@@ -20,11 +21,11 @@ const chavesExatas = (o, ks) => o && typeof o === 'object' && !Array.isArray(o) 
 const texto = (v, max, min = 1) => typeof v === 'string' && v.trim().length >= min && v.length <= max;
 
 const exigirTipo = tipo => TIPOS[tipo] ?? fail(404, 'Documento não previsto');
-// Dançarinos atuais da inscrição (a lista pode mudar numa inscrição devolvida ou, na 3D, numa substituição).
-const dancarinosDe = r => JSON.parse(r.dados).dancarinos.map(d => ({ referencia: normalizarDocumento(d.documento), nome: d.nome, documento: d.documento })).filter(d => d.referencia);
-const exigirDancarino = (r, referencia) => {
+// Dançarinos atuais da inscrição: a lista pode mudar numa inscrição devolvida ou numa substituição aprovada (3D).
+const dancarinosDe = (db, r) => dancarinosVigentes(db, r).map(d => ({ referencia: normalizarDocumento(d.documento), nome: d.nome, documento: d.documento })).filter(d => d.referencia);
+const exigirDancarino = (db, r, referencia) => {
   const ref = normalizarDocumento(referencia);
-  return dancarinosDe(r).find(d => d.referencia === ref) ?? fail(404, 'Dançarino não encontrado nesta inscrição');
+  return dancarinosDe(db, r).find(d => d.referencia === ref) ?? fail(404, 'Dançarino não encontrado nesta inscrição');
 };
 const situacaoDe = (db, inscricaoId, tipo, referencia) => get(db, 'SELECT * FROM f3_documento_situacao WHERE inscricao_id=? AND tipo=? AND referencia=?', inscricaoId, tipo, referencia);
 const exigirVersao = (s, versao) => {
@@ -50,7 +51,7 @@ const gravarSituacao = (db, u, r, tipo, ref, s, campos) => {
 const envios = (db, inscricaoId, tipo, ref) => all(db, 'SELECT id,numero,numero_mtg,nome,mime,tamanho,sha256,criado_em FROM f3_documento WHERE inscricao_id=? AND tipo=? AND referencia=? ORDER BY numero DESC', inscricaoId, tipo, ref);
 
 function itensDe(db, r) {
-  return Object.entries(TIPOS).flatMap(([tipo, t]) => dancarinosDe(r).map(d => {
+  return Object.entries(TIPOS).flatMap(([tipo, t]) => dancarinosDe(db, r).map(d => {
     const s = situacaoDe(db, r.id, tipo, d.referencia), lista = envios(db, r.id, tipo, d.referencia);
     const atual = s ? lista.find(v => v.id === s.documento_id) : null;
     return { tipo, nome: t.nome, aprova: t.aprova, referencia: d.referencia, dancarino: d.nome, documento: d.documento,
@@ -79,7 +80,7 @@ export function enviarDocumento(db, u, inscricaoId, tipo, b) {
   ensure(typeof b.numero_mtg === 'string' && NUMERO_MTG.test(b.numero_mtg.trim()), 400, 'Número no MTG: 1 a 30 caracteres (letras, números, ponto, barra ou hífen)');
   ensure(texto(b.nome, 120) && !/[\\/\u0000-\u001f]/.test(b.nome), 400, 'Nome de arquivo inválido');
   const r = inscricaoComDocumentos(db, u, inscricaoId); exigirConfig(db, u.evento_id);
-  const d = exigirDancarino(r, b.referencia);
+  const d = exigirDancarino(db, r, b.referencia);
   const s = situacaoDe(db, r.id, tipo, d.referencia);
   exigirVersao(s, b.versao);
   if (s?.situacao === 'aprovado') fail(409, 'Cartão aprovado não pode ser trocado', { code: CODIGO_DOC_SITUACAO });
@@ -98,7 +99,7 @@ export function devolverDocumento(db, u, inscricaoId, tipo, b) {
   ensure(chavesExatas(b, ['referencia', 'versao', 'parecer']), 400, 'Informe referencia, versao e parecer');
   ensure(texto(b.parecer, 2000, 5), 400, 'Escreva o que a entidade precisa corrigir (5 a 2000 caracteres)');
   const r = inscricaoComDocumentos(db, u, inscricaoId); exigirConfig(db, u.evento_id);
-  const d = exigirDancarino(r, b.referencia), s = situacaoDe(db, r.id, tipo, d.referencia);
+  const d = exigirDancarino(db, r, b.referencia), s = situacaoDe(db, r.id, tipo, d.referencia);
   exigirVersao(s, b.versao);
   if (s?.situacao !== 'em_analise') fail(409, 'Só se devolve documento em análise', { code: CODIGO_DOC_SITUACAO });
   gravarSituacao(db, u, r, tipo, d.referencia, s, { situacao: 'devolvido', parecer: b.parecer.trim(), decidido_por: u.id, decidido_em: now() });
@@ -112,7 +113,7 @@ export function aprovarDocumento(db, u, inscricaoId, tipo, b) {
   ensure(chavesExatas(b, ['referencia', 'versao', 'documento_id', 'parecer']), 400, 'Informe referencia, versao, documento_id e parecer (ou vazio)');
   ensure(b.parecer === null || texto(b.parecer, 2000), 400, 'Parecer com até 2000 caracteres');
   const r = inscricaoComDocumentos(db, u, inscricaoId); exigirConfig(db, u.evento_id);
-  const d = exigirDancarino(r, b.referencia), s = situacaoDe(db, r.id, tipo, d.referencia);
+  const d = exigirDancarino(db, r, b.referencia), s = situacaoDe(db, r.id, tipo, d.referencia);
   exigirVersao(s, b.versao);
   if (s?.situacao !== 'em_analise') fail(409, 'Só se aprova documento em análise', { code: CODIGO_DOC_SITUACAO });
   if (s.documento_id !== b.documento_id) fail(409, 'A entidade enviou outra versão; recarregue', { code: CODIGO_CONFLITO, versao: s.versao });

@@ -42,3 +42,12 @@ button.grande{font-size:18px;padding:16px}
 .ordem-entidade b.pos{font-size:26px;color:#1f4d3a}
 @media print{.nao-imprimir{display:none}body.ata{background:#fff}body.ata .card{box-shadow:none;border:0}}
 header a.pill{color:#fff;text-decoration:none}
+/* Etapa 3D: crachás para imprimir */
+.crachas{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.cracha{background:#fff;border:1.5px dashed #b9b09c;border-radius:12px;padding:12px;display:grid;justify-items:center;gap:4px;text-align:center;break-inside:avoid}
+.cracha-evento{font-size:11px;color:#6b6b60;text-transform:uppercase;letter-spacing:.06em}
+.cracha-num{font-size:34px;font-weight:800;color:#1f4d3a;font-variant-numeric:tabular-nums}
+.cracha-nome{font-size:16px;font-weight:700}
+.cracha-funcao{font-size:13px;color:#6b6b60}
+.cracha-codigo{font-size:11px;font-family:monospace;color:#6b6b60}
+canvas.qr{width:132px;height:132px;image-rendering:pixelated}

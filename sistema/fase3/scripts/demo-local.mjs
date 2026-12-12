@@ -54,8 +54,19 @@ for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', '
     if (k === 1) await req(url + 'cartao_tradicionalista/devolver', 'POST', { referencia: c.referencia, versao: 1, parecer: 'Cartão vencido (demonstração).' }, coord);
     if (k === 2) await req(url + 'cartao_tradicionalista/aprovar', 'POST', { referencia: c.referencia, versao: 1, documento_id: c.documento_id, parecer: null }, coord);
   }
+  // Etapa 3D: pedidos de substituição (um em análise, um aprovado) para a tela 22.
+  if (k === 0 || k === 1) {
+    const sai = i.dados.dancarinos[k === 0 ? 3 : 5];
+    const p = await req('/api/fase3/inscricoes/' + i.id + '/substituicoes', 'POST', { sai: sai.documento, motivo: k === 0 ? 'Lesão no joelho (demonstração)' : 'Mudou de cidade (demonstração)', anexos: [],
+      entra: { nome: 'Substituto fictício ' + (k + 1), par: sai.par, nascimento: '2000-04-1' + k, documento: 'SUBDEMO' + (k + 1) } }, tk);
+    if (k === 1) await req('/api/fase3/substituicoes/' + p.id + '/aprovar', 'POST', { versao: p.versao, mensagem: null }, coord);
+  }
 }
-console.log(`W9 fase 3 · etapas 3A, 3B e 3C (demonstração sintética): ${base}
+// Etapa 3D: crachás emitidos para todos os grupos aprovados (portaria, tela 21).
+await req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: null }, coord);
+console.log(`W9 fase 3 · etapas 3A a 3D (demonstração sintética): ${base}
+  Substituição (tela 22):          ${base}/fase3/substituicoes   (organização)
+  Portaria (tela 21):              ${base}/fase3/portaria   (organização) · crachás em /fase3/crachas?inscricao=…
   Documentos do grupo (tela 23):   ${base}/fase3/documentos   (organização)
   Ordem de apresentação (tela 19): ${base}/fase3/ordem   (organização)
   Telão do sorteio:                ${base}/fase3/telao-ordem

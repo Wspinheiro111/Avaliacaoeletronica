@@ -2,7 +2,7 @@
   "type": "module",
   "name": "avaliacao-eletronica-fase3",
   "private": true,
-  "description": "W9 fase 3, etapas 3A (inscrição, telas 17 e 18), 3B (ordem de apresentação, tela 19) e 3C (documentos do grupo, tela 23). Montada sobre as fases 1 e 2 sem alterá-las.",
+  "description": "W9 fase 3, etapas 3A (inscrição, telas 17 e 18), 3B (ordem de apresentação, tela 19), 3C (documentos do grupo, tela 23) e 3D (substituição de dançarino e portaria, telas 22 e 21). Montada sobre as fases 1 e 2 sem alterá-las.",
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:navegador": "node --test test/navegador.e2e.mjs",

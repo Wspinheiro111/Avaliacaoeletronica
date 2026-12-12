@@ -7,6 +7,7 @@ import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { conferir, calcularTaxa, normalizarDocumento, dataValida, PARES, LIMITES_LISTA } from './conferencia.js';
+import { dancarinosVigentes } from './vigente.js';
 
 export const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
 export const CODIGO_PRAZO = 'W9_FASE3_PRAZO_ENCERRADO';
@@ -24,7 +25,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{
 const instante = v => typeof v === 'string' && ISO.test(v) && Number.isFinite(Date.parse(v));
 
 export const coordenacao = u => { if (u.perfil !== 'coordenador') fail(403, 'Somente a organização do evento'); };
-const somenteEntidade = u => { if (u.perfil !== 'entidade') fail(403, 'Somente a entidade'); };
+export const somenteEntidade = u => { if (u.perfil !== 'entidade') fail(403, 'Somente a entidade'); };
 
 export function historico(db, u, inscricaoId, acao, detalhe = {}) {
   db.prepare('INSERT INTO f3_historico(evento_id,inscricao_id,usuario_id,perfil,acao,detalhe,em) VALUES(?,?,?,?,?,?,?)')
@@ -116,7 +117,7 @@ export function reemitirPinEntidade(db, u, entidadeId) {
   return { id: e.id, pin, aviso: 'PIN anterior e sessões abertas da entidade foram invalidados.' };
 }
 
-const entidadeDe = (db, u) => get(db, 'SELECT * FROM f3_entidade WHERE usuario_id=? AND evento_id=?', u.id, u.evento_id) ?? fail(403, 'Conta sem cadastro de entidade');
+export const entidadeDe = (db, u) => get(db, 'SELECT * FROM f3_entidade WHERE usuario_id=? AND evento_id=?', u.id, u.evento_id) ?? fail(403, 'Conta sem cadastro de entidade');
 
 // ---------------------------------------------------------------- inscrições
 
@@ -161,11 +162,12 @@ function exigirEditavel(r, config, agora) {
 }
 
 // Mapa documento normalizado -> outras inscrições ENVIADAS da mesma categoria (rascunho de terceiros não conta).
-function mapaConflitos(db, r) {
+// Usa a lista vigente de cada grupo (com as substituições aprovadas da 3D aplicadas).
+export function mapaConflitos(db, r) {
   const mapa = new Map();
   const outras = all(db, `SELECT i.id,i.dados,e.nome entidade FROM f3_inscricao i JOIN f3_entidade e ON e.id=i.entidade_id
     WHERE i.evento_id=? AND i.categoria=? AND i.id<>? AND i.situacao IN ('em_analise','pendencia','aprovada')`, r.evento_id, r.categoria, r.id);
-  for (const o of outras) for (const d of JSON.parse(o.dados).dancarinos) {
+  for (const o of outras) for (const d of dancarinosVigentes(db, o)) {
     const k = normalizarDocumento(d.documento); if (!k) continue;
     const lista = mapa.get(k) ?? []; lista.push({ entidade: o.entidade, inscricao_id: o.id }); mapa.set(k, lista);
   }
