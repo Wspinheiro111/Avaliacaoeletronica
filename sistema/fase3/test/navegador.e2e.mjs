@@ -156,3 +156,53 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   assert.deepEqual([...org.erros, ...tel.erros, ...ent.erros], []);
   await org.ctx.close(); await tel.ctx.close(); await ent.ctx.close();
 });
+
+test('Tela 23: entidade envia documentos, organização devolve com parecer, entidade reenvia, organização aprova', { timeout: 120000 }, async t => {
+  const { base, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  const e = await aprovada('CTG Documentos Tela fictício');
+  const capturas = process.env.W9_CAPTURAS;
+  const pdf = nome => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n') });
+
+  const ent = await pagina(base, '/fase3/inscricao', e.conta, e.pin);
+  await ent.p.click('[data-passo="4"]');
+  await ent.p.waitForSelector('#docs-grupo table');
+  assert.equal(await ent.p.locator('#docs-grupo tr[data-doc]').count(), 4);
+  await ent.p.setInputFiles('input[data-enviar=pesquisa_indumentaria]', pdf('pesquisa.pdf'));
+  await ent.p.waitForSelector('tr[data-doc=pesquisa_indumentaria] [data-situacao=em_analise]');
+  await ent.p.click('[data-nao-se-aplica=pedido_ritmo]');
+  await ent.p.waitForSelector('tr[data-doc=pedido_ritmo] [data-situacao=nao_se_aplica]');
+
+  const org = await pagina(base, '/fase3/documentos', 'coord', PIN_COORD);
+  await org.p.waitForSelector('#grupos tr[data-inscricao]');
+  await org.p.click('#grupos tr[data-inscricao]');
+  await org.p.waitForSelector('#avaliacao');
+  assert.match(await org.p.textContent('#avaliacao h2'), /Pesquisa de indumentária/, 'abre no documento em análise');
+  await org.p.click('#devolver'); await org.p.waitForSelector('#mensagem.erro');
+  await org.p.fill('#parecer', 'Faltam as fontes da pesquisa (teste de tela).');
+  await org.p.click('#devolver'); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.equal(await org.p.locator('tr[data-doc=pesquisa_indumentaria] [data-situacao=devolvido]').count(), 1);
+
+  await ent.p.reload(); await ent.p.click('[data-passo="4"]');
+  await ent.p.waitForSelector('tr[data-doc=pesquisa_indumentaria] [data-situacao=devolvido]');
+  assert.match(await ent.p.textContent('tr[data-doc=pesquisa_indumentaria]'), /Corrigir: Faltam as fontes/);
+  await ent.p.setInputFiles('input[data-enviar=pesquisa_indumentaria]', pdf('pesquisa-v2.pdf'));
+  await ent.p.waitForSelector('tr[data-doc=pesquisa_indumentaria] [data-situacao=em_analise]');
+
+  await org.p.reload();
+  await org.p.waitForSelector('#grupos tr[data-inscricao]'); await org.p.click('#grupos tr[data-inscricao]');
+  await org.p.waitForSelector('#aprovar');
+  assert.match(await org.p.textContent('#registro'), /v2 · pesquisa-v2\.pdf[\s\S]*v1 · pesquisa\.pdf/);
+  await org.p.fill('#parecer', 'Conferida pela comissão (teste de tela).');
+  if (capturas) await org.p.screenshot({ path: capturas + '/23-documentos-organizacao.png' });
+  await org.p.click('#aprovar'); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.equal(await org.p.locator('tr[data-doc=pesquisa_indumentaria] [data-situacao=aprovado]').count(), 1);
+  assert.equal(await org.p.locator('#aprovar').count(), 0, 'aprovado não tem mais ação');
+
+  await ent.p.reload(); await ent.p.click('[data-passo="4"]');
+  await ent.p.waitForSelector('tr[data-doc=pesquisa_indumentaria] [data-situacao=aprovado]');
+  assert.equal(await ent.p.locator('input[data-enviar=pesquisa_indumentaria]').count(), 0, 'aprovado não aceita troca');
+  if (capturas) await ent.p.screenshot({ path: capturas + '/23-documentos-entidade.png', fullPage: true });
+  assert.deepEqual(ent.erros, []); assert.deepEqual(org.erros, []);
+  await ent.ctx.close(); await org.ctx.close();
+});

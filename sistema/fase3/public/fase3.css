@@ -41,3 +41,4 @@ button.grande{font-size:18px;padding:16px}
 .ordem-entidade{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-bottom:1px dashed #ece6d8}
 .ordem-entidade b.pos{font-size:26px;color:#1f4d3a}
 @media print{.nao-imprimir{display:none}body.ata{background:#fff}body.ata .card{box-shadow:none;border:0}}
+header a.pill{color:#fff;text-decoration:none}

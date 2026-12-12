@@ -26,7 +26,7 @@ const instante = v => typeof v === 'string' && ISO.test(v) && Number.isFinite(Da
 export const coordenacao = u => { if (u.perfil !== 'coordenador') fail(403, 'Somente a organização do evento'); };
 const somenteEntidade = u => { if (u.perfil !== 'entidade') fail(403, 'Somente a entidade'); };
 
-function historico(db, u, inscricaoId, acao, detalhe = {}) {
+export function historico(db, u, inscricaoId, acao, detalhe = {}) {
   db.prepare('INSERT INTO f3_historico(evento_id,inscricao_id,usuario_id,perfil,acao,detalhe,em) VALUES(?,?,?,?,?,?,?)')
     .run(u.evento_id, inscricaoId, u.id, u.perfil, acao, JSON.stringify(detalhe), now());
 }
@@ -60,7 +60,7 @@ export function configVigente(db, eventoId) {
   if (digest(r.payload) !== r.hash) fail(409, 'Configuração de inscrição adulterada', { code: 'W9_FASE3_CONFIG_INVALIDA' });
   return { versao: r.versao, config: JSON.parse(r.payload), criado_em: r.criado_em };
 }
-const exigirConfig = (db, eventoId) => configVigente(db, eventoId) ?? fail(409, 'A organização ainda não abriu as inscrições deste evento', { code: CODIGO_SEM_CONFIG });
+export const exigirConfig = (db, eventoId) => configVigente(db, eventoId) ?? fail(409, 'A organização ainda não abriu as inscrições deste evento', { code: CODIGO_SEM_CONFIG });
 
 export function lerConfig(db, u) {
   coordenacao(u);
@@ -139,7 +139,7 @@ export function canonizarDados(d) {
 }
 const DADOS_VAZIOS = { patrao: { nome: '' }, instrutor: { nome: '' }, dancarinos: [], musicos: [] };
 
-const linha = (db, u, inscricaoId) => {
+export const linha = (db, u, inscricaoId) => {
   const r = get(db, 'SELECT * FROM f3_inscricao WHERE id=? AND evento_id=?', inscricaoId, u.evento_id);
   if (!r) fail(404, 'Inscrição não encontrada');
   if (u.perfil === 'entidade' && r.entidade_id !== entidadeDe(db, u).id) fail(404, 'Inscrição não encontrada');

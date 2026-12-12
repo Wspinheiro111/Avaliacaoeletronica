@@ -14,6 +14,10 @@ export const ROTULO_CATEGORIA = { mirim: 'Mirim', juvenil: 'Juvenil', adulta: 'A
 const CLASSE = { rascunho: 'rascunho', em_analise: 'conferir', pendencia: 'urgente', aprovada: 'ok', pendente: 'conferir', comprovante_enviado: 'pronto', confirmado: 'ok', isento: 'ok',
   ok: 'ok', bloqueio: 'urgente', pendencia_item: 'conferir' };
 export const etiqueta = (estado, texto) => h('span', { class: 'tag t-' + (CLASSE[estado] ?? estado) }, texto ?? ROTULO_SITUACAO[estado] ?? ROTULO_PAGAMENTO[estado] ?? estado);
+// Etapa 3C: situação de cada documento do grupo.
+export const ROTULO_DOCUMENTO = { faltando: 'faltando', em_analise: 'em análise', devolvido: 'devolvido', aprovado: 'aprovado', nao_se_aplica: 'não se aplica' };
+const CLASSE_DOC = { faltando: 'urgente', em_analise: 'conferir', devolvido: 'urgente', aprovado: 'ok', nao_se_aplica: 'rascunho' };
+export const etiquetaDocumento = s => h('span', { class: 'tag t-' + (CLASSE_DOC[s] ?? s), 'data-situacao': s }, ROTULO_DOCUMENTO[s] ?? s);
 export const etiquetaItem = estado => etiqueta(estado === 'pendencia' ? 'pendencia_item' : estado, estado === 'ok' ? '✓' : estado === 'bloqueio' ? 'corrigir' : 'pendente');
 
 // Lê um arquivo do aparelho como base64 (sem o prefixo data:).
@@ -26,10 +30,11 @@ export function lerArquivo(arquivo) {
   });
 }
 
-// Baixa um anexo com o token da sessão (o link direto não levaria o cabeçalho de autorização).
-export async function baixar(anexo) {
+// Baixa um anexo (ou, com rota 'documentos', uma versão de documento do grupo) com o token da sessão
+// (o link direto não levaria o cabeçalho de autorização).
+export async function baixar(anexo, rota = 'anexos') {
   const s = sessao();
-  const r = await fetch('/api/fase3/anexos/' + encodeURIComponent(anexo.id), { headers: { Authorization: 'Bearer ' + s?.token } });
+  const r = await fetch('/api/fase3/' + rota + '/' + encodeURIComponent(anexo.id), { headers: { Authorization: 'Bearer ' + s?.token } });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.erro || 'Falha ao baixar'); }
   const url = URL.createObjectURL(await r.blob());
   const a = h('a', { href: url, download: anexo.nome }); document.body.append(a); a.click(); a.remove();

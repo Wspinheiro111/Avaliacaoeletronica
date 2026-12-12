@@ -43,9 +43,18 @@ for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', '
   i = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(12, (k + 3) * 100 + 1), versao: i.versao }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord);
-  await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
+  i = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
+  // Etapa 3C: alguns documentos do grupo já enviados (arquivo sintético), um deles devolvido.
+  if (k < 3) {
+    const url = '/api/fase3/inscricoes/' + i.id + '/documentos/';
+    const d = await req(url + 'pesquisa_indumentaria', 'POST', { nome: 'pesquisa.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, tk);
+    if (k === 1) await req(url + 'pesquisa_indumentaria/devolver', 'POST', { versao: 1, parecer: 'Faltam as fontes da pesquisa (demonstração).' }, coord);
+    if (k === 2) await req(url + 'pesquisa_indumentaria/aprovar', 'POST', { versao: 1, documento_id: d.itens[0].documento_id, parecer: null }, coord);
+    await req(url + 'pedido_ritmo/nao-se-aplica', 'POST', { versao: 0 }, tk);
+  }
 }
-console.log(`W9 fase 3 · etapas 3A e 3B (demonstração sintética): ${base}
+console.log(`W9 fase 3 · etapas 3A, 3B e 3C (demonstração sintética): ${base}
+  Documentos do grupo (tela 23):   ${base}/fase3/documentos   (organização)
   Ordem de apresentação (tela 19): ${base}/fase3/ordem   (organização)
   Telão do sorteio:                ${base}/fase3/telao-ordem
   Organização (tela 18): ${base}/fase3/inscricoes   evento demo · login coord · PIN ${pins[2]}
