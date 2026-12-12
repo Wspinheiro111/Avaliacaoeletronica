@@ -157,50 +157,54 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.ctx.close(); await tel.ctx.close(); await ent.ctx.close();
 });
 
-test('Tela 23: entidade envia o cartão tradicionalista, organização devolve com parecer, entidade reenvia, organização aprova', { timeout: 120000 }, async t => {
+test('Tela 23: entidade envia o cartão tradicionalista de um dançarino, organização devolve com parecer, entidade reenvia, organização aprova', { timeout: 120000 }, async t => {
   const { base, abrir, aprovada } = await iniciar(t);
   await abrir();
   const e = await aprovada('CTG Documentos Tela fictício');
   const capturas = process.env.W9_CAPTURAS;
   const pdf = nome => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n') });
-  const C = 'cartao_tradicionalista';
+  const ref = e.inscricao.dados.dancarinos[0].documento.replace(/[^0-9a-z]/gi, '').toUpperCase();
 
   const ent = await pagina(base, '/fase3/inscricao', e.conta, e.pin);
   await ent.p.click('[data-passo="4"]');
   await ent.p.waitForSelector('#docs-grupo table');
-  assert.equal(await ent.p.locator('#docs-grupo tr[data-doc]').count(), 1);
-  await ent.p.setInputFiles(`input[data-enviar=${C}]`, pdf('cartoes.pdf'));
-  await ent.p.waitForSelector(`tr[data-doc=${C}] [data-situacao=em_analise]`);
+  assert.equal(await ent.p.locator('#docs-grupo tr[data-doc]').count(), 4, 'uma linha por dançarino');
+  // Sem número no MTG, o arquivo não vai.
+  await ent.p.setInputFiles(`input[data-enviar=${ref}]`, pdf('cartao.pdf'));
+  await ent.p.waitForSelector('#mensagem.erro');
+  await ent.p.fill(`input[data-mtg=${ref}]`, 'MTG-4521');
+  await ent.p.setInputFiles(`input[data-enviar=${ref}]`, pdf('cartao.pdf'));
+  await ent.p.waitForSelector(`tr[data-doc=${ref}] [data-situacao=em_analise]`);
 
   const org = await pagina(base, '/fase3/documentos', 'coord', PIN_COORD);
   await org.p.waitForSelector('#grupos tr[data-inscricao]');
   await org.p.click('#grupos tr[data-inscricao]');
   await org.p.waitForSelector('#avaliacao');
-  assert.match(await org.p.textContent('#avaliacao h2'), /Cartão tradicionalista/);
+  assert.match(await org.p.textContent('#avaliacao'), /Cartão tradicionalista · Dançarino fictício[\s\S]*Nº no MTG: MTG-4521/, 'abre no cartão em análise');
   await org.p.click('#devolver'); await org.p.waitForSelector('#mensagem.erro');
-  await org.p.fill('#parecer', 'Falta o cartão de um integrante (teste de tela).');
+  await org.p.fill('#parecer', 'Cartão vencido (teste de tela).');
   await org.p.click('#devolver'); await org.p.waitForSelector('#mensagem.sucesso');
-  assert.equal(await org.p.locator(`tr[data-doc=${C}] [data-situacao=devolvido]`).count(), 1);
+  assert.equal(await org.p.locator(`tr[data-doc=${ref}] [data-situacao=devolvido]`).count(), 1);
 
   await ent.p.reload(); await ent.p.click('[data-passo="4"]');
-  await ent.p.waitForSelector(`tr[data-doc=${C}] [data-situacao=devolvido]`);
-  assert.match(await ent.p.textContent(`tr[data-doc=${C}]`), /Corrigir: Falta o cartão/);
-  await ent.p.setInputFiles(`input[data-enviar=${C}]`, pdf('cartoes-v2.pdf'));
-  await ent.p.waitForSelector(`tr[data-doc=${C}] [data-situacao=em_analise]`);
+  await ent.p.waitForSelector(`tr[data-doc=${ref}] [data-situacao=devolvido]`);
+  assert.match(await ent.p.textContent(`tr[data-doc=${ref}]`), /Corrigir: Cartão vencido/);
+  assert.equal(await ent.p.inputValue(`input[data-mtg=${ref}]`), 'MTG-4521', 'número enviado volta preenchido');
+  await ent.p.setInputFiles(`input[data-enviar=${ref}]`, pdf('cartao-v2.pdf'));
+  await ent.p.waitForSelector(`tr[data-doc=${ref}] [data-situacao=em_analise]`);
 
   await org.p.reload();
   await org.p.waitForSelector('#grupos tr[data-inscricao]'); await org.p.click('#grupos tr[data-inscricao]');
   await org.p.waitForSelector('#aprovar');
-  assert.match(await org.p.textContent('#registro'), /v2 · cartoes-v2\.pdf[\s\S]*v1 · cartoes\.pdf/);
+  assert.match(await org.p.textContent('#registro'), /v2 · MTG MTG-4521 · cartao-v2\.pdf[\s\S]*v1 · MTG MTG-4521 · cartao\.pdf/);
   await org.p.fill('#parecer', 'Conferido pela coordenação (teste de tela).');
   if (capturas) await org.p.screenshot({ path: capturas + '/23-documentos-organizacao.png' });
   await org.p.click('#aprovar'); await org.p.waitForSelector('#mensagem.sucesso');
-  assert.equal(await org.p.locator(`tr[data-doc=${C}] [data-situacao=aprovado]`).count(), 1);
-  assert.equal(await org.p.locator('#aprovar').count(), 0, 'aprovado não tem mais ação');
+  assert.equal(await org.p.locator(`tr[data-doc=${ref}] [data-situacao=aprovado]`).count(), 1);
 
   await ent.p.reload(); await ent.p.click('[data-passo="4"]');
-  await ent.p.waitForSelector(`tr[data-doc=${C}] [data-situacao=aprovado]`);
-  assert.equal(await ent.p.locator(`input[data-enviar=${C}]`).count(), 0, 'aprovado não aceita troca');
+  await ent.p.waitForSelector(`tr[data-doc=${ref}] [data-situacao=aprovado]`);
+  assert.equal(await ent.p.locator(`input[data-enviar=${ref}]`).count(), 0, 'aprovado não aceita troca');
   if (capturas) await ent.p.screenshot({ path: capturas + '/23-documentos-entidade.png', fullPage: true });
   assert.deepEqual(ent.erros, []); assert.deepEqual(org.erros, []);
   await ent.ctx.close(); await org.ctx.close();

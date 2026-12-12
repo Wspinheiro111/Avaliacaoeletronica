@@ -214,31 +214,37 @@ async function acaoDoc(i, fn, texto) {
   } finally { ocupado = false; }
   desenhar();
 }
+// Número no MTG digitado antes de escolher o arquivo (guardado por dançarino até o envio).
+const mtgDigitado = {};
 async function enviarDocumento(i, it, input) {
   const arq = input.files?.[0];
   if (!arq) return;
+  const numero_mtg = (mtgDigitado[i.id + '|' + it.referencia] ?? it.numero_mtg ?? '').trim();
+  if (!numero_mtg) { input.value = ''; mensagem = { tipo: 'erro', texto: 'Informe o número no MTG de ' + it.dancarino + ' antes do arquivo.' }; return desenhar(); }
   if (arq.size > 1024 * 1024) { mensagem = { tipo: 'erro', texto: 'Arquivo maior que 1 MB.' }; return desenhar(); }
   const mime = arq.type === 'image/jpg' ? 'image/jpeg' : arq.type, conteudo = await lerArquivo(arq);
-  acaoDoc(i, () => api('fase3/inscricoes/' + i.id + '/documentos/' + it.tipo, 'POST', { nome: arq.name.replace(/[\\/]/g, '_').slice(0, 120), mime, conteudo, versao: it.versao }), 'Documento enviado para análise.');
+  acaoDoc(i, () => api('fase3/inscricoes/' + i.id + '/documentos/' + it.tipo, 'POST', { referencia: it.referencia, numero_mtg, nome: arq.name.replace(/[\\/]/g, '_').slice(0, 120), mime, conteudo, versao: it.versao }), 'Cartão de ' + it.dancarino + ' enviado para análise.');
 }
 function cartaoDocumentosGrupo(i) {
-  const titulo = h('h2', { style: 'margin-top:16px' }, 'Documentos do grupo');
-  if (i.situacao === 'rascunho') return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'muted' }, 'Depois de enviar a inscrição, mande aqui o cartão tradicionalista dos integrantes.'));
+  const titulo = h('h2', { style: 'margin-top:16px' }, 'Cartão tradicionalista de cada dançarino');
+  if (i.situacao === 'rascunho') return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'muted' }, 'Depois de enviar a inscrição, mande aqui o cartão tradicionalista de cada dançarino, com o número dele no MTG.'));
   const d = docs[i.id];
   if (!d) { carregarDocs(i.id); return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'muted' }, 'Carregando…')); }
   if (d.erro) return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'erro' }, d.erro));
-  const podeMudar = it => it.situacao !== 'aprovado';
   return h('div', { id: 'docs-grupo' }, titulo,
-    h('p', { class: 'muted' }, 'PDF, JPG ou PNG de até 1 MB (os cartões de todos os integrantes num arquivo). Cada envio fica guardado; a organização aprova ou devolve com o que corrigir.'),
-    h('table', {}, h('tr', {}, ['Documento', 'Quem aprova', 'Situação', ''].map(t => h('th', {}, t))),
-      d.itens.map(it => h('tr', { 'data-doc': it.tipo },
-        h('td', {}, h('b', {}, it.nome), it.obrigatorio ? null : h('span', { class: 'muted' }, ' (se houver)'),
-          it.parecer && it.situacao === 'devolvido' ? h('div', { class: 'aviso', style: 'margin-top:4px' }, h('b', {}, 'Corrigir: '), it.parecer) : null,
-          it.envios.length ? h('div', { class: 'linha', style: 'margin-top:4px' }, it.envios.slice(0, 1).map(v =>
-            h('button', { type: 'button', class: 'sec', onclick: () => baixar(v, 'documentos').catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ ' + v.nome + ' (v' + v.numero + ')'))) : null),
-        h('td', {}, it.aprova), h('td', {}, etiquetaDocumento(it.situacao)),
-        h('td', {}, podeMudar(it) ? h('input', { type: 'file', 'data-enviar': it.tipo, accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado, onchange: e => enviarDocumento(i, it, e.target) }) : null)))),
-    h('p', { class: 'muted', style: 'margin-top:6px' }, d.completo ? 'Todos os documentos obrigatórios aprovados.' : 'Faltam ' + d.faltam_obrigatorios + ' documento(s) obrigatório(s) aprovado(s).'));
+    h('p', { class: 'muted' }, 'Um arquivo por dançarino (PDF, JPG ou PNG de até 1 MB). Informe o número no MTG e escolha o arquivo. Cada envio fica guardado; a organização aprova ou devolve com o que corrigir.'),
+    h('table', {}, h('tr', {}, ['Dançarino', 'Nº no MTG', 'Cartão', 'Situação'].map(t => h('th', {}, t))),
+      d.itens.map(it => {
+        const chave = i.id + '|' + it.referencia, livre = it.situacao !== 'aprovado';
+        return h('tr', { 'data-doc': it.referencia },
+          h('td', {}, h('b', {}, it.dancarino), h('div', { class: 'muted' }, it.documento),
+            it.parecer && it.situacao === 'devolvido' ? h('div', { class: 'aviso', style: 'margin-top:4px' }, h('b', {}, 'Corrigir: '), it.parecer) : null),
+          h('td', {}, livre ? h('input', { 'data-mtg': it.referencia, value: mtgDigitado[chave] ?? it.numero_mtg ?? '', maxlength: 30, size: 12, disabled: ocupado, oninput: e => { mtgDigitado[chave] = e.target.value; } }) : h('b', {}, it.numero_mtg)),
+          h('td', {}, it.envios[0] ? h('button', { type: 'button', class: 'sec', onclick: () => baixar(it.envios[0], 'documentos').catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ v' + it.envios[0].numero) : null,
+            livre ? h('input', { type: 'file', 'data-enviar': it.referencia, accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado, onchange: e => enviarDocumento(i, it, e.target) }) : null),
+          h('td', {}, etiquetaDocumento(it.situacao)));
+      })),
+    h('p', { class: 'muted', style: 'margin-top:6px' }, d.completo ? 'Todos os cartões aprovados.' : 'Faltam ' + d.faltam_aprovar + ' cartão(ões) aprovado(s).'));
 }
 
 function passoPagamento(i) {

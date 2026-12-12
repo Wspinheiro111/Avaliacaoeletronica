@@ -1,4 +1,4 @@
-// Tela 23 — documentos do grupo (por ora só o cartão tradicionalista), lado da organização: lista das inscrições com a situação de cada documento,
+// Tela 23 — documentos do grupo (por ora só o cartão tradicionalista, um por dançarino), lado da organização: lista das inscrições com a situação de cada documento,
 // leitura das versões enviadas, aprovação (parecer opcional) e devolução com o que corrigir. Tudo fica no histórico.
 import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, dataCurta, baixar, etiquetaDocumento, ROTULO_DOCUMENTO, ROTULO_CATEGORIA } from './fase3.js';
 
@@ -23,7 +23,7 @@ async function carregar() {
 async function abrir(id) {
   if (ocupado) return;
   const minha = geracao;
-  try { const d = await api('fase3/inscricoes/' + id + '/documentos'); if (minha !== geracao) return; sel = id; detalhe = d; docSel = d.itens.find(x => x.situacao === 'em_analise')?.tipo ?? d.itens[0]?.tipo ?? null; parecer = ''; }
+  try { const d = await api('fase3/inscricoes/' + id + '/documentos'); if (minha !== geracao) return; sel = id; detalhe = d; docSel = d.itens.find(x => x.situacao === 'em_analise')?.referencia ?? d.itens[0]?.referencia ?? null; parecer = ''; }
   catch (e) { if (e.descartada) return; mensagem = { tipo: 'erro', texto: e.message }; }
   desenhar();
 }
@@ -43,12 +43,13 @@ function desenhar() {
     .map(k => h('div', { class: 'numero' }, h('b', {}, String(c[k])), ROTULO_DOCUMENTO[k])));
   const msg = mensagem ? h('div', { class: mensagem.tipo, id: 'mensagem' }, mensagem.texto) : null; mensagem = null;
   const lista = h('div', { class: 'card' }, h('h2', {}, 'Grupos'),
-    painel.inscricoes.length ? h('table', { id: 'grupos' }, h('tr', {}, ['Entidade', 'Modalidade', 'Em análise', 'Obrigatórios pendentes'].map(t => h('th', {}, t))),
+    painel.inscricoes.length ? h('table', { id: 'grupos' }, h('tr', {}, ['Entidade', 'Modalidade', 'Cartões', 'Em análise', 'Faltam aprovar'].map(t => h('th', {}, t))),
       painel.inscricoes.map(i => h('tr', { class: 'clicavel' + (i.id === sel ? ' sel' : ''), 'data-inscricao': i.id, onclick: () => abrir(i.id) },
         h('td', {}, h('b', {}, i.entidade), h('div', { class: 'muted' }, i.cidade + ' · ' + i.regiao)),
         h('td', {}, (MODALIDADE[i.modalidade] ?? i.modalidade) + ' · ' + (ROTULO_CATEGORIA[i.categoria] ?? i.categoria)),
+        h('td', { class: 'num' }, String(i.total)),
         h('td', { class: 'num' }, String(i.em_analise)),
-        h('td', { class: 'num' }, i.faltam_obrigatorios ? String(i.faltam_obrigatorios) : '✓'))))
+        h('td', { class: 'num' }, i.faltam_aprovar ? String(i.faltam_aprovar) : '✓'))))
       : h('div', { class: 'muted' }, 'Nenhuma inscrição enviada ainda.'));
   limpar($('#conteudo'), numeros, msg, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, lista, tabela()), lateral()));
 }
@@ -58,32 +59,33 @@ function tabela() {
   const ins = detalhe.inscricao;
   return h('div', { class: 'card', id: 'documentos' },
     h('h2', {}, ins.entidade + ' · ' + (MODALIDADE[ins.modalidade] ?? ins.modalidade) + ' · ' + (ROTULO_CATEGORIA[ins.categoria] ?? ins.categoria)),
-    h('table', {}, h('tr', {}, ['Documento', 'Quem aprova', 'Enviado', 'Situação'].map(t => h('th', {}, t))),
-      detalhe.itens.map(it => h('tr', { class: 'clicavel' + (it.tipo === docSel ? ' sel' : ''), 'data-doc': it.tipo, onclick: () => { docSel = it.tipo; parecer = ''; desenhar(); } },
-        h('td', {}, h('b', {}, it.nome), it.obrigatorio ? null : h('span', { class: 'muted' }, ' (se houver)')),
-        h('td', {}, it.aprova),
+    h('table', {}, h('tr', {}, ['Dançarino', 'Nº no MTG', 'Enviado', 'Situação'].map(t => h('th', {}, t))),
+      detalhe.itens.map(it => h('tr', { class: 'clicavel' + (it.referencia === docSel ? ' sel' : ''), 'data-doc': it.referencia, onclick: () => { docSel = it.referencia; parecer = ''; desenhar(); } },
+        h('td', {}, h('b', {}, it.dancarino), h('div', { class: 'muted' }, it.documento)),
+        h('td', {}, it.numero_mtg ?? '—'),
         h('td', {}, it.envios[0] ? dataCurta(it.envios[0].criado_em) + ' · v' + it.envios[0].numero : '—'),
         h('td', {}, etiquetaDocumento(it.situacao))))));
 }
 
 function lateral() {
-  const it = detalhe?.itens.find(x => x.tipo === docSel);
+  const it = detalhe?.itens.find(x => x.referencia === docSel);
   if (!it) return h('div', {});
   const decide = it.situacao === 'em_analise';
   const txt = h('textarea', { id: 'parecer', rows: 5, maxlength: 2000, placeholder: 'Parecer (opcional para aprovar; obrigatório para devolver)', disabled: ocupado, oninput: e => { parecer = e.target.value; } });
   txt.value = parecer;
   return h('div', { style: 'display:grid;gap:16px;align-content:start' },
-    h('div', { class: 'card', id: 'avaliacao' }, h('h2', {}, it.nome), h('div', { class: 'muted' }, 'Aprova: ' + it.aprova),
+    h('div', { class: 'card', id: 'avaliacao' }, h('h2', {}, it.nome + ' · ' + it.dancarino),
+      h('div', { class: 'muted' }, 'Documento ' + it.documento + ' · Nº no MTG: ' + (it.numero_mtg ?? '—') + ' · aprova: ' + it.aprova),
       h('div', { style: 'margin:8px 0' }, etiquetaDocumento(it.situacao)),
       it.envios[0] ? h('button', { type: 'button', class: 'sec', id: 'abrir-doc', onclick: () => baixar(it.envios[0], 'documentos').catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ Abrir ' + it.envios[0].nome + ' (v' + it.envios[0].numero + ')') : null,
       it.parecer ? h('div', { class: 'aviso', style: 'margin-top:8px' }, h('b', {}, it.situacao === 'devolvido' ? 'Devolvido: ' : 'Parecer: '), it.parecer) : null,
       decide ? h('div', { style: 'display:grid;gap:8px;margin-top:10px' }, txt,
         h('div', { class: 'acoes' },
-          h('button', { type: 'button', id: 'aprovar', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/aprovar', 'POST', { versao: it.versao, documento_id: it.documento_id, parecer: parecer.trim() || null }), 'Documento aprovado.') }, 'Aprovar'),
-          h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/devolver', 'POST', { versao: it.versao, parecer }), 'Documento devolvido para a entidade.') }, 'Devolver com parecer')))
+          h('button', { type: 'button', id: 'aprovar', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/aprovar', 'POST', { referencia: it.referencia, versao: it.versao, documento_id: it.documento_id, parecer: parecer.trim() || null }), 'Documento aprovado.') }, 'Aprovar'),
+          h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/devolver', 'POST', { referencia: it.referencia, versao: it.versao, parecer }), 'Documento devolvido para a entidade.') }, 'Devolver com parecer')))
         : null),
     h('div', { class: 'card resumo', id: 'registro' }, h('h2', {}, 'Fica registrado'),
-      it.envios.length ? it.envios.map(v => h('div', {}, h('span', {}, 'v' + v.numero + ' · ' + v.nome + ' · ' + dataHora(v.criado_em)),
+      it.envios.length ? it.envios.map(v => h('div', {}, h('span', {}, 'v' + v.numero + ' · MTG ' + v.numero_mtg + ' · ' + v.nome + ' · ' + dataHora(v.criado_em)),
         h('button', { type: 'button', class: 'sec', onclick: () => baixar(v, 'documentos').catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓')))
         : h('div', { class: 'muted' }, 'Nenhum envio.'),
       it.decidido_em ? h('div', {}, h('span', {}, (it.situacao === 'aprovado' ? 'Aprovado' : 'Decidido') + ' por ' + (it.decidido_por ?? '—')), h('b', {}, dataHora(it.decidido_em))) : null,

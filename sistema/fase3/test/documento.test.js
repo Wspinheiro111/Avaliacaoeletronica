@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { iniciar, dadosValidos, PDF, PNG } from './apoio.js';
-import { CATALOGO, TIPOS } from '../src/documento.js';
+import { TIPOS } from '../src/documento.js';
 import { pins } from '../../fase2/test/apoio.js';
 
 const T = 'cartao_tradicionalista';
@@ -12,13 +12,13 @@ async function preparada(env, modalidade = 'dancas_tradicionais', categoria = 'a
   r = await env.req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(4, base), versao: i.versao }, e.token); i = r.dados;
   return { e, i, enviar: () => env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token) };
 }
-const item = (d, tipo = T) => d.itens.find(x => x.tipo === tipo);
-const envio = (nome = 'cartoes.pdf', versao = 0, mime = 'application/pdf', conteudo = PDF) => ({ nome, mime, conteudo, versao });
+const REF = 'DOC03000'; // documento do 1º dançarino de dadosValidos(4, 3000)
+const item = (d, ref = REF) => d.itens.find(x => x.referencia === ref);
+const envio = (nome = 'cartao.pdf', versao = 0, mime = 'application/pdf', conteudo = PDF, referencia = REF, numero_mtg = 'MTG-12345') => ({ referencia, numero_mtg, nome, mime, conteudo, versao });
 
-test('Catálogo: por ora só o cartão tradicionalista, obrigatório em todas as modalidades, aprovado pela coordenação', () => {
-  for (const lista of Object.values(CATALOGO)) assert.deepEqual(lista, [[T, true]]);
+test('Catálogo: por ora só o cartão tradicionalista, um por dançarino, aprovado pela coordenação', () => {
   assert.deepEqual(Object.keys(TIPOS), [T]);
-  assert.equal(TIPOS[T].aprova, 'Coordenação');
+  assert.equal(TIPOS[T].aprova, 'Coordenação'); assert.equal(TIPOS[T].porDancarino, true);
 });
 
 test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis, devolução com parecer, reenvio e aprovação', async t => {
@@ -31,11 +31,14 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
 
   r = await env.req(url, 'GET', undefined, e.token);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.dados.itens.map(x => [x.tipo, x.situacao, x.obrigatorio]), [[T, 'faltando', true]]);
-  assert.equal(r.dados.completo, false); assert.equal(r.dados.faltam_obrigatorios, 1);
+  assert.deepEqual(r.dados.itens.map(x => [x.referencia, x.situacao]), [['DOC03000', 'faltando'], ['DOC03001', 'faltando'], ['DOC03002', 'faltando'], ['DOC03003', 'faltando']]);
+  assert.equal(r.dados.completo, false); assert.equal(r.dados.faltam_aprovar, 4);
 
-  // Tipo fora do catálogo (a pesquisa de indumentária não entra no sistema), formato errado, versão velha.
+  // Tipo fora do catálogo (a pesquisa de indumentária não entra no sistema), dançarino de fora, nº MTG inválido, formato errado, versão velha.
   assert.equal((await env.req(url + '/pesquisa_indumentaria', 'POST', envio(), e.token)).status, 404);
+  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, 'DOC99999'), e.token)).status, 404);
+  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, REF, ''), e.token)).status, 400);
+  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, REF, 'MTG 1; x'), e.token)).status, 400);
   assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'image/png'), e.token)).status, 415);
   assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 3), e.token)).dados.codigo, 'W9_FASE3_CONFLITO');
 
@@ -43,33 +46,36 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
   assert.equal(r.status, 201);
   let c = item(r.dados);
   assert.equal(c.situacao, 'em_analise'); assert.equal(c.versao, 1); assert.equal(c.envios.length, 1); assert.equal(c.envios[0].numero, 1);
+  assert.equal(c.numero_mtg, 'MTG-12345'); assert.equal(c.dancarino, 'Dançarino fictício 3000');
+  // Os outros dançarinos seguem faltando (o reenvio abaixo usa o documento com outra grafia: é normalizado).
+  assert.equal(item(r.dados, 'DOC03001').situacao, 'faltando');
 
   // Entidade não aprova; coordenação devolve com parecer curto demais e depois com parecer.
-  assert.equal((await env.req(url + '/' + T + '/aprovar', 'POST', { versao: 1, documento_id: c.documento_id, parecer: null }, e.token)).status, 403);
-  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', { versao: 1, parecer: 'ok' }, env.coord)).status, 400);
-  r = await env.req(url + '/' + T + '/devolver', 'POST', { versao: 1, parecer: 'Falta o cartão de um integrante (teste).' }, env.coord);
+  assert.equal((await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: REF, versao: 1, documento_id: c.documento_id, parecer: null }, e.token)).status, 403);
+  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', { referencia: REF, versao: 1, parecer: 'ok' }, env.coord)).status, 400);
+  r = await env.req(url + '/' + T + '/devolver', 'POST', { referencia: REF, versao: 1, parecer: 'Cartão vencido (teste).' }, env.coord);
   assert.equal(r.status, 200); c = item(r.dados);
-  assert.equal(c.situacao, 'devolvido'); assert.match(c.parecer, /Falta o cartão/); assert.ok(c.decidido_por);
+  assert.equal(c.situacao, 'devolvido'); assert.match(c.parecer, /vencido/); assert.ok(c.decidido_por);
   // Devolvido não se devolve de novo nem se aprova.
-  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', { versao: 2, parecer: 'De novo (teste).' }, env.coord)).status, 409);
-  assert.equal((await env.req(url + '/' + T + '/aprovar', 'POST', { versao: 2, documento_id: c.documento_id, parecer: null }, env.coord)).status, 409);
+  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', { referencia: REF, versao: 2, parecer: 'De novo (teste).' }, env.coord)).status, 409);
+  assert.equal((await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: REF, versao: 2, documento_id: c.documento_id, parecer: null }, env.coord)).status, 409);
 
   // Reenvio: nova versão (2); a primeira continua guardada.
-  r = await env.req(url + '/' + T, 'POST', envio('cartoes-v2.png', 2, 'image/png', PNG), e.token);
+  r = await env.req(url + '/' + T, 'POST', envio('cartao-v2.png', 2, 'image/png', PNG, 'doc-03000', 'MTG-12346'), e.token);
   assert.equal(r.status, 201); c = item(r.dados);
-  assert.equal(c.situacao, 'em_analise'); assert.deepEqual(c.envios.map(x => x.numero), [2, 1]); assert.equal(c.parecer, null);
+  assert.equal(c.situacao, 'em_analise'); assert.deepEqual(c.envios.map(x => x.numero), [2, 1]); assert.equal(c.parecer, null); assert.equal(c.numero_mtg, 'MTG-12346');
 
   // Aprovar exige a versão que está na tela.
-  r = await env.req(url + '/' + T + '/aprovar', 'POST', { versao: 3, documento_id: c.envios[1].id, parecer: null }, env.coord);
+  r = await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: REF, versao: 3, documento_id: c.envios[1].id, parecer: null }, env.coord);
   assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_CONFLITO');
-  r = await env.req(url + '/' + T + '/aprovar', 'POST', { versao: 3, documento_id: c.documento_id, parecer: 'Conferido (teste).' }, env.coord);
+  r = await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: REF, versao: 3, documento_id: c.documento_id, parecer: 'Conferido (teste).' }, env.coord);
   assert.equal(r.status, 200); c = item(r.dados);
-  assert.equal(c.situacao, 'aprovado'); assert.equal(c.versao, 4); assert.equal(r.dados.completo, true);
+  assert.equal(c.situacao, 'aprovado'); assert.equal(c.versao, 4); assert.equal(r.dados.faltam_aprovar, 3);
 
   // Aprovado fica travado (API e banco).
   r = await env.req(url + '/' + T, 'POST', envio('x.pdf', 4), e.token);
   assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_DOCUMENTO_SITUACAO');
-  assert.throws(() => env.db.prepare("UPDATE f3_documento_situacao SET versao=versao+1, parecer='x' WHERE inscricao_id=?").run(i.id), /aprovado é imutável/);
+  assert.throws(() => env.db.prepare("UPDATE f3_documento_situacao SET versao=versao+1, parecer='x' WHERE inscricao_id=? AND referencia=?").run(i.id, REF), /aprovado é imutável/);
   assert.throws(() => env.db.prepare('UPDATE f3_documento SET nome=? WHERE inscricao_id=?').run('x', i.id), /imutável/);
   assert.throws(() => env.db.prepare('DELETE FROM f3_documento WHERE inscricao_id=?').run(i.id), /não é apagado/);
 
@@ -87,6 +93,13 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
   // Histórico append-only registra cada passo.
   const acoes = env.db.prepare("SELECT acao FROM f3_historico WHERE inscricao_id=? AND acao LIKE 'documento_%' ORDER BY rowid").all(i.id).map(x => x.acao);
   assert.deepEqual(acoes, ['documento_enviado', 'documento_devolvido', 'documento_enviado', 'documento_aprovado']);
+
+  // Todos os cartões aprovados: completo.
+  for (const ref of ['DOC03001', 'DOC03002', 'DOC03003']) {
+    r = await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, ref, 'MTG-' + ref), e.token);
+    r = await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: ref, versao: 1, documento_id: item(r.dados, ref).documento_id, parecer: null }, env.coord);
+  }
+  assert.equal(r.dados.completo, true); assert.equal(r.dados.faltam_aprovar, 0);
 });
 
 test('Documentos: painel da organização conta por situação; só a organização vê', async t => {
@@ -94,13 +107,13 @@ test('Documentos: painel da organização conta por situação; só a organizaç
   const a = await preparada(env, 'dancas_tradicionais', 'adulta', 3100); await a.enviar();
   const b = await preparada(env, 'entrada_saida', 'adulta', 3200); await b.enviar();
   const rascunho = await preparada(env, 'dancas_tradicionais', 'juvenil', 3300);
-  await env.req('/api/fase3/inscricoes/' + a.i.id + '/documentos/' + T, 'POST', envio(), a.e.token);
+  assert.equal((await env.req('/api/fase3/inscricoes/' + a.i.id + '/documentos/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, 'DOC03100'), a.e.token)).status, 201);
   let r = await env.req('/api/fase3/documentos', 'GET', undefined, env.coord);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.dados.contagem, { faltando: 1, em_analise: 1, devolvido: 0, aprovado: 0 });
+  assert.deepEqual(r.dados.contagem, { faltando: 7, em_analise: 1, devolvido: 0, aprovado: 0 });
   assert.ok(!r.dados.inscricoes.some(x => x.id === rascunho.i.id), 'rascunho fora do painel');
   const la = r.dados.inscricoes.find(x => x.id === a.i.id);
-  assert.equal(la.em_analise, 1); assert.equal(la.faltam_obrigatorios, 1);
+  assert.equal(la.total, 4); assert.equal(la.em_analise, 1); assert.equal(la.faltam_aprovar, 4);
   assert.equal((await env.req('/api/fase3/documentos', 'GET', undefined, a.e.token)).status, 403);
   assert.equal((await env.req('/api/fase3/documentos-para-avaliacao', 'GET', undefined, env.coord)).status, 404);
 });
