@@ -47,10 +47,9 @@ for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', '
   // Etapa 3C: alguns documentos do grupo já enviados (arquivo sintético), um deles devolvido.
   if (k < 3) {
     const url = '/api/fase3/inscricoes/' + i.id + '/documentos/';
-    const d = await req(url + 'pesquisa_indumentaria', 'POST', { nome: 'pesquisa.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, tk);
-    if (k === 1) await req(url + 'pesquisa_indumentaria/devolver', 'POST', { versao: 1, parecer: 'Faltam as fontes da pesquisa (demonstração).' }, coord);
-    if (k === 2) await req(url + 'pesquisa_indumentaria/aprovar', 'POST', { versao: 1, documento_id: d.itens[0].documento_id, parecer: null }, coord);
-    await req(url + 'pedido_ritmo/nao-se-aplica', 'POST', { versao: 0 }, tk);
+    const d = await req(url + 'cartao_tradicionalista', 'POST', { nome: 'cartoes.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, tk);
+    if (k === 1) await req(url + 'cartao_tradicionalista/devolver', 'POST', { versao: 1, parecer: 'Falta o cartão de um integrante (demonstração).' }, coord);
+    if (k === 2) await req(url + 'cartao_tradicionalista/aprovar', 'POST', { versao: 1, documento_id: d.itens[0].documento_id, parecer: null }, coord);
   }
 }
 console.log(`W9 fase 3 · etapas 3A, 3B e 3C (demonstração sintética): ${base}

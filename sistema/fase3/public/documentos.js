@@ -1,4 +1,4 @@
-// Tela 23 — documentos do grupo, lado da organização: lista das inscrições com a situação de cada documento,
+// Tela 23 — documentos do grupo (por ora só o cartão tradicionalista), lado da organização: lista das inscrições com a situação de cada documento,
 // leitura das versões enviadas, aprovação (parecer opcional) e devolução com o que corrigir. Tudo fica no histórico.
 import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, dataCurta, baixar, etiquetaDocumento, ROTULO_DOCUMENTO, ROTULO_CATEGORIA } from './fase3.js';
 
@@ -15,7 +15,6 @@ async function carregar() {
     const p = await api('fase3/documentos');
     if (minha !== geracao) return;
     painel = p; $('#conexao').textContent = '● sincronizado';
-    $('#prazo').textContent = p.prazo ? '🗓 entrega até ' + dataCurta(p.prazo) : 'sem prazo de entrega';
     if (sel && p.inscricoes.some(i => i.id === sel)) { const d = await api('fase3/inscricoes/' + sel + '/documentos'); if (minha !== geracao) return; detalhe = d; }
     else { sel = null; detalhe = null; }
     desenhar();
@@ -40,7 +39,7 @@ async function acao(fn, texto) {
 function desenhar() {
   if (!painel || !sessao()) return;
   const c = painel.contagem;
-  const numeros = h('div', { class: 'numeros', id: 'numeros' }, ['em_analise', 'devolvido', 'faltando', 'aprovado', 'nao_se_aplica']
+  const numeros = h('div', { class: 'numeros', id: 'numeros' }, ['em_analise', 'devolvido', 'faltando', 'aprovado']
     .map(k => h('div', { class: 'numero' }, h('b', {}, String(c[k])), ROTULO_DOCUMENTO[k])));
   const msg = mensagem ? h('div', { class: mensagem.tipo, id: 'mensagem' }, mensagem.texto) : null; mensagem = null;
   const lista = h('div', { class: 'card' }, h('h2', {}, 'Grupos'),
@@ -59,20 +58,19 @@ function tabela() {
   const ins = detalhe.inscricao;
   return h('div', { class: 'card', id: 'documentos' },
     h('h2', {}, ins.entidade + ' · ' + (MODALIDADE[ins.modalidade] ?? ins.modalidade) + ' · ' + (ROTULO_CATEGORIA[ins.categoria] ?? ins.categoria)),
-    h('table', {}, h('tr', {}, ['Documento', 'Quem aprova', 'Prazo', 'Enviado', 'Situação'].map(t => h('th', {}, t))),
+    h('table', {}, h('tr', {}, ['Documento', 'Quem aprova', 'Enviado', 'Situação'].map(t => h('th', {}, t))),
       detalhe.itens.map(it => h('tr', { class: 'clicavel' + (it.tipo === docSel ? ' sel' : ''), 'data-doc': it.tipo, onclick: () => { docSel = it.tipo; parecer = ''; desenhar(); } },
         h('td', {}, h('b', {}, it.nome), it.obrigatorio ? null : h('span', { class: 'muted' }, ' (se houver)')),
-        h('td', {}, it.aprova), h('td', {}, dataCurta(detalhe.prazo)),
+        h('td', {}, it.aprova),
         h('td', {}, it.envios[0] ? dataCurta(it.envios[0].criado_em) + ' · v' + it.envios[0].numero : '—'),
-        h('td', {}, etiquetaDocumento(it.situacao))))),
-    h('p', { class: 'muted', style: 'margin-top:8px' }, 'Descontos ligados a documentos (letras, ritmo fora da lista) continuam sendo aplicados pelo avaliador na planilha, como hoje.'));
+        h('td', {}, etiquetaDocumento(it.situacao))))));
 }
 
 function lateral() {
   const it = detalhe?.itens.find(x => x.tipo === docSel);
   if (!it) return h('div', {});
-  const decide = it.situacao === 'em_analise' || it.situacao === 'nao_se_aplica';
-  const txt = h('textarea', { id: 'parecer', rows: 5, maxlength: 2000, placeholder: it.situacao === 'em_analise' ? 'Parecer (opcional para aprovar; obrigatório para devolver)' : 'O que a entidade precisa corrigir', disabled: ocupado, oninput: e => { parecer = e.target.value; } });
+  const decide = it.situacao === 'em_analise';
+  const txt = h('textarea', { id: 'parecer', rows: 5, maxlength: 2000, placeholder: 'Parecer (opcional para aprovar; obrigatório para devolver)', disabled: ocupado, oninput: e => { parecer = e.target.value; } });
   txt.value = parecer;
   return h('div', { style: 'display:grid;gap:16px;align-content:start' },
     h('div', { class: 'card', id: 'avaliacao' }, h('h2', {}, it.nome), h('div', { class: 'muted' }, 'Aprova: ' + it.aprova),
@@ -81,7 +79,7 @@ function lateral() {
       it.parecer ? h('div', { class: 'aviso', style: 'margin-top:8px' }, h('b', {}, it.situacao === 'devolvido' ? 'Devolvido: ' : 'Parecer: '), it.parecer) : null,
       decide ? h('div', { style: 'display:grid;gap:8px;margin-top:10px' }, txt,
         h('div', { class: 'acoes' },
-          it.situacao === 'em_analise' ? h('button', { type: 'button', id: 'aprovar', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/aprovar', 'POST', { versao: it.versao, documento_id: it.documento_id, parecer: parecer.trim() || null }), 'Documento aprovado.') }, 'Aprovar') : null,
+          h('button', { type: 'button', id: 'aprovar', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/aprovar', 'POST', { versao: it.versao, documento_id: it.documento_id, parecer: parecer.trim() || null }), 'Documento aprovado.') }, 'Aprovar'),
           h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/devolver', 'POST', { versao: it.versao, parecer }), 'Documento devolvido para a entidade.') }, 'Devolver com parecer')))
         : null),
     h('div', { class: 'card resumo', id: 'registro' }, h('h2', {}, 'Fica registrado'),

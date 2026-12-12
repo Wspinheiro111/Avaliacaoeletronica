@@ -204,7 +204,7 @@ CREATE TABLE IF NOT EXISTS f3_documento_situacao(
   inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
   tipo TEXT NOT NULL,
   evento_id TEXT NOT NULL REFERENCES evento(id),
-  situacao TEXT NOT NULL CHECK(situacao IN ('em_analise','devolvido','aprovado','nao_se_aplica')),
+  situacao TEXT NOT NULL CHECK(situacao IN ('em_analise','devolvido','aprovado')),
   documento_id TEXT REFERENCES f3_documento(id),
   versao INTEGER NOT NULL CHECK(versao >= 1),
   parecer TEXT,
@@ -212,7 +212,7 @@ CREATE TABLE IF NOT EXISTS f3_documento_situacao(
   decidido_em TEXT,
   atualizado_em TEXT NOT NULL,
   PRIMARY KEY(inscricao_id, tipo),
-  CHECK(situacao NOT IN ('em_analise','aprovado') OR documento_id IS NOT NULL),
+  CHECK(documento_id IS NOT NULL),
   CHECK(situacao <> 'devolvido' OR parecer IS NOT NULL)
 );
 CREATE TRIGGER IF NOT EXISTS f3_docsit_sem_delete BEFORE DELETE ON f3_documento_situacao BEGIN SELECT RAISE(ABORT,'situação de documento não é apagada'); END;

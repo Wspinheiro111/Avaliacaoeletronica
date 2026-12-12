@@ -15,8 +15,8 @@ const CLASSE = { rascunho: 'rascunho', em_analise: 'conferir', pendencia: 'urgen
   ok: 'ok', bloqueio: 'urgente', pendencia_item: 'conferir' };
 export const etiqueta = (estado, texto) => h('span', { class: 'tag t-' + (CLASSE[estado] ?? estado) }, texto ?? ROTULO_SITUACAO[estado] ?? ROTULO_PAGAMENTO[estado] ?? estado);
 // Etapa 3C: situação de cada documento do grupo.
-export const ROTULO_DOCUMENTO = { faltando: 'faltando', em_analise: 'em análise', devolvido: 'devolvido', aprovado: 'aprovado', nao_se_aplica: 'não se aplica' };
-const CLASSE_DOC = { faltando: 'urgente', em_analise: 'conferir', devolvido: 'urgente', aprovado: 'ok', nao_se_aplica: 'rascunho' };
+export const ROTULO_DOCUMENTO = { faltando: 'faltando', em_analise: 'em análise', devolvido: 'devolvido', aprovado: 'aprovado' };
+const CLASSE_DOC = { faltando: 'urgente', em_analise: 'conferir', devolvido: 'urgente', aprovado: 'ok' };
 export const etiquetaDocumento = s => h('span', { class: 'tag t-' + (CLASSE_DOC[s] ?? s), 'data-situacao': s }, ROTULO_DOCUMENTO[s] ?? s);
 export const etiquetaItem = estado => etiqueta(estado === 'pendencia' ? 'pendencia_item' : estado, estado === 'ok' ? '✓' : estado === 'bloqueio' ? 'corrigir' : 'pendente');
 
