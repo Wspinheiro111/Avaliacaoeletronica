@@ -51,3 +51,50 @@ export function montarPng(w = 4, h = 3, { brutos, extras = [] } = {}) {
 export const JPEG_VALIDO = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAP/xAAeEAAABAcAAAAAAAAAAAAAAAAFERITAAEVI0JRYf/EABUBAQEAAAAAAAAAAAAAAAAAAAMF/8QAIBEAAAILAAAAAAAAAAAAAAAAABETFCMkMVFiY4GR8P/aAAwDAQACEQMRAD8AuMi1LZsOuqzSRFye4AwtVHrDTSc1GZ8lqAyE1Rm+00rBRmXZagDBNLevuupwSRH2e4kuSldzPUOMM0SUj//Z', 'base64');
 
 export const PDF_VALIDO = pdfValido(), PNG_VALIDO = montarPng();
+
+// ---------------------------------------------------------------- rodada 3 (P2-GERAL-10)
+// JPEG PROGRESSIVO sintético (24x16, gerado com Pillow a partir de pixels aleatórios; nenhum dado real).
+export const JPEG_PROGRESSIVO = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wgARCAAQABgDASIAAhEBAxEB/8QAFwAAAwEAAAAAAAAAAAAAAAAAAAYHBP/EABcBAAMBAAAAAAAAAAAAAAAAAAQFBgf/2gAMAwEAAhADEAAAAZVQFV1NfOxuIHN//8QAGxAAAwEAAwEAAAAAAAAAAAAAAQIDBAAFESP/2gAIAQEAAQUCwTogxKynrYvPmP62yD04pFH/AP/EACARAAECBgMBAAAAAAAAAAAAAAECAwAEEjFBYQVxwfD/2gAIAQMBAT8B5V9LYNJtbA8+7h6eVLqpbJF951H/xAAbEQABBAMAAAAAAAAAAAAAAAACAAEGEQMEQv/aAAgBAgEBPwHejt8rPGmM7cV//8QAIhAAAQMEAAcAAAAAAAAAAAAAAQIRIQASMWEDQVFxkdHw/9oACAEBAAY/AnSmOaS57VwyRYpXTGvvVRKk5AOBQsSWAjWN0l12tMjdLFzgQxjzFf/EAB0QAQACAgMBAQAAAAAAAAAAAAERITFRAEFhgbH/2gAIAQEAAT8hzSpUyMuXcVeIji4IJMmX1V+RffDyhYASbK/IoMYBRe66xF7EPN44I8Hbdwgx91p4JaiGUhgwRo5//9oADAMBAAIAAwAAABAoH//EABsRAQEBAAIDAAAAAAAAAAAAAAEhEQAxUZGh/9oACAEDAQE/ECBUhKaGKimNNYhXajiyyCeQjv0vwnP/xAAcEQABBAMBAAAAAAAAAAAAAAABABEhMVFhsfD/2gAIAQIBAT8QKZeRuHOsv7CMQjWur//EABoQAQEBAQEBAQAAAAAAAAAAAAERMSEAQVH/2gAIAQEAAT8QFgBMcwGTiEIK2F9JcRSrArQDabchQl+05+aZQBNDOPB2kVpUFEJgxxMPF9BFuzlIrki2qQlHW9QcLqF8FESCHP/Z', 'base64');
+// Mesmo JPEG com os dados de TODAS as varreduras removidos (ficam só os cabeçalhos SOS): caso do auditor.
+export function semDadosDeVarredura(j) {
+  const partes = []; let p = 2, ultimo = 0;
+  while (p < j.length) {
+    while (j[p] === 0xff) p++;
+    const m = j[p++];
+    if (m === 0xd9) break;
+    const fimSeg = p + j.readUInt16BE(p);
+    if (m !== 0xda) { p = fimSeg; continue; }
+    let q = fimSeg;
+    while (!(j[q] === 0xff && j[q + 1] !== 0 && !(j[q + 1] >= 0xd0 && j[q + 1] <= 0xd7))) q++;
+    partes.push(j.subarray(ultimo, fimSeg)); ultimo = q; p = q;
+  }
+  partes.push(j.subarray(ultimo));
+  return Buffer.concat(partes);
+}
+// PDF cujo /Root aponta para um objeto que não existe.
+export const pdfRootInexistente = () => Buffer.from(pdfValido().toString('latin1').replace('/Root 1 0 R', '/Root 9 0 R'), 'latin1');
+// Conteúdo da página com filtros encadeados (a ordem do array é a ordem de DECODIFICAÇÃO).
+const codificar = (filtros, dados) => [...filtros].reverse().reduce((d, f) => f === 'FlateDecode' ? deflateSync(d)
+  : f === 'ASCIIHexDecode' ? Buffer.from(d.toString('hex') + '>') : f === 'ASCII85Decode' ? Buffer.from(ascii85(d) + '~>', 'latin1') : Buffer.from('xxxx'), dados);
+function ascii85(d) {
+  let s = '';
+  for (let i = 0; i < d.length; i += 4) {
+    const g = Buffer.alloc(4); d.copy(g, 0, i, i + 4); const k = Math.min(4, d.length - i);
+    let n = g.readUInt32BE(0); if (n === 0 && k === 4) { s += 'z'; continue; }
+    const c = []; for (let j = 0; j < 5; j++) { c.unshift(String.fromCharCode(33 + (n % 85))); n = Math.floor(n / 85); }
+    s += c.join('').slice(0, k + 1);
+  }
+  return s;
+}
+export const pdfComFiltros = (filtros, texto = 'BT 20 100 Td (Documento sintetico) Tj ET') => montarPdf(['<< /Type /Catalog /Pages 2 0 R >>', paginas[0], paginas[1],
+  fluxo('/Filter [' + filtros.map(f => '/' + f).join(' ') + ']', codificar(filtros, Buffer.from(texto)))]);
+// JavaScript num fluxo de objetos codificado com ASCII85 + Flate (antes, filtros encadeados não eram inspecionados).
+export function pdfJsEmObjStmEncadeado() {
+  const corpo = Buffer.from('6 0 << /S /JavaScript /JS (app.alert(1)) >>');
+  return pdfValido('/OpenAction 6 0 R ', [fluxo('/Type /ObjStm /N 1 /First 4 /Filter [/ASCII85Decode /FlateDecode]', codificar(['ASCII85Decode', 'FlateDecode'], corpo))]);
+}
+// Página com uma imagem JPEG (DCTDecode); a imagem pode ser inválida.
+export const pdfComJpeg = jpeg => montarPdf(['<< /Type /Catalog /Pages 2 0 R >>', paginas[0],
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >>',
+  fluxo('', Buffer.from('q 24 0 0 16 10 10 cm /Im0 Do Q')),
+  fluxo('/Type /XObject /Subtype /Image /Width 24 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', jpeg)]);

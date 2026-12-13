@@ -10,8 +10,8 @@
 //         bem formadas e referenciadas; no JPEG sequencial (baseline, o das câmeras de celular) TODOS os blocos de todos
 //         os componentes são decodificados (códigos Huffman e coeficientes) com os marcadores de reinício na ordem; no
 //         progressivo, a varredura é conferida byte a byte (sem pixels). EOI no fim e nada depois (só zeros).
-//   PDF   cabeçalho %PDF-1.x/2.0, %%EOF no fim, startxref apontando para a tabela xref ou para um objeto, /Root, catálogo e
-//         ao menos uma página; fluxos Flate (inclusive fluxos de objetos) descomprimidos com limite para procurar conteúdo
+//   PDF   cabeçalho %PDF-1.x/2.0, %%EOF no fim, startxref apontando para a tabela xref ou para um objeto, /Root que
+//         resolve para o catálogo existente e árvore de páginas que chega a uma página (rodada 3); fluxos Flate (inclusive fluxos de objetos) descomprimidos com limite para procurar conteúdo
 //         ativo. Recusa PDF criptografado (não dá para inspecionar) e PDF com JavaScript, ações automáticas, arquivos
 //         embutidos, formulário XFA ou mídia (nomes com escape #xx também). Nada é executado nem renderizado.
 import { inflateSync, constants } from 'node:zlib';
@@ -165,17 +165,77 @@ function decodificarSequencial(b, p, quadro, comps, dri) {
   ler.alinhar();
   return ler.p;
 }
-// Progressivo: confere só o enchimento (FF 00) e os reinícios até o próximo marcador.
-function pularVarredura(b, p) {
-  let rst = 0;
-  while (p < b.length) {
-    if (b[p] !== 0xff) { p++; continue; }
-    const x = b[p + 1];
-    if (x === 0x00) { p += 2; continue; }
-    if (x >= 0xd0 && x <= 0xd7) { if (x !== 0xd0 + rst) invalido('marcador de reinício JPEG fora de ordem'); rst = (rst + 1) & 7; p += 2; continue; }
-    return p;
+// Progressivo (reauditoria 3, P2-GERAL-10): cada varredura é DECODIFICADA como na sequencial (JPEG anexo G): DC inicial
+// e refinamento, AC inicial (com sequências de EOB) e AC de refinamento, que exige saber quais coeficientes já são não
+// nulos (mapa de bits por bloco). Varredura sem dados, cortada ou com código Huffman que não existe é recusada.
+const LIMITE_PIXELS_PROGRESSIVO = 24e6;
+function blocosDoComponente(quadro, c) {
+  const bw = Math.ceil(Math.ceil(quadro.w * c.h / quadro.hmax) / 8), bh = Math.ceil(Math.ceil(quadro.h * c.v / quadro.vmax) / 8);
+  return { bw, bh, total: bw * bh };
+}
+function decodificarProgressiva(b, p, quadro, comps, dri, ss, se, ah, al) {
+  const ler = new LeitorBits(b, p);
+  const interleaved = comps.length > 1;
+  const total = interleaved ? Math.ceil(quadro.w / (8 * quadro.hmax)) * Math.ceil(quadro.h / (8 * quadro.vmax)) : blocosDoComponente(quadro, comps[0]).total;
+  const c0 = comps[0];
+  if (ss > 0 && !c0.naoNulos) c0.naoNulos = new Uint8Array(blocosDoComponente(quadro, c0).total * 8);
+  const marcado = (bloco, k) => (c0.naoNulos[bloco * 8 + (k >> 3)] >> (k & 7)) & 1;
+  const marcar = (bloco, k) => { c0.naoNulos[bloco * 8 + (k >> 3)] |= 1 << (k & 7); };
+  let rst = 0, eobrun = 0;
+  for (let m = 0; m < total; m++) {
+    if (dri && m && m % dri === 0) {
+      ler.alinhar();
+      if (b[ler.p] !== 0xff || b[ler.p + 1] !== 0xd0 + rst) invalido('marcador de reinício JPEG fora de ordem');
+      ler.p += 2; rst = (rst + 1) & 7; eobrun = 0;
+    }
+    if (ss === 0) {
+      // DC: intercalado por MCU (h*v blocos de cada componente) ou um bloco por unidade.
+      for (const c of comps) for (let k = 0, n = interleaved ? c.h * c.v : 1; k < n; k++) {
+        if (ah) { ler.bit(); continue; }
+        const t = ler.decodificar(c.dc);
+        if (t > 11) invalido('coeficiente JPEG inválido');
+        ler.bits(t);
+      }
+      continue;
+    }
+    if (!ah) { // AC inicial
+      if (eobrun) { eobrun--; continue; }
+      for (let k = ss; k <= se;) {
+        const rs = ler.decodificar(c0.ac), r = rs >> 4, t = rs & 15;
+        if (!t) {
+          if (r < 15) { eobrun = (1 << r) - 1; if (r) eobrun += ler.bits(r); break; }
+          k += 16; continue;
+        }
+        if (t > 10) invalido('coeficiente JPEG inválido');
+        k += r; if (k > se) invalido('coeficiente JPEG fora da faixa da varredura');
+        ler.bits(t); marcar(m, k); k++;
+      }
+      continue;
+    }
+    // AC de refinamento (como decode_mcu_AC_refine da libjpeg).
+    let k = ss;
+    if (!eobrun) {
+      for (; k <= se; k++) {
+        const rs = ler.decodificar(c0.ac);
+        let r = rs >> 4; const t = rs & 15;
+        if (t) { if (t !== 1) invalido('coeficiente JPEG de refinamento inválido'); ler.bit(); }
+        else if (r !== 15) { eobrun = 1 << r; if (r) eobrun += ler.bits(r); break; }
+        for (; k <= se; k++) {
+          if (marcado(m, k)) ler.bit();
+          else if (--r < 0) break;
+        }
+        if (t) { if (k > se) invalido('coeficiente JPEG fora da faixa da varredura'); marcar(m, k); }
+      }
+    }
+    if (eobrun) {
+      for (; k <= se; k++) if (marcado(m, k)) ler.bit();
+      eobrun--;
+    }
   }
-  invalido('dados de imagem JPEG truncados');
+  ler.alinhar();
+  // Depois dos dados vem um marcador (enchimento 0xFF permitido); qualquer outro byte é sobra não decodificada.
+  if (b[ler.p] !== 0xff) invalido('dados de imagem JPEG com sobra');
+  return ler.p;
 }
 
 function validarJpeg(b) {
@@ -248,9 +308,14 @@ function validarJpeg(b) {
         comps.forEach(c => decodificados.add(c.id));
       } else {
         if (ss > se || se > 63 || (ss === 0 && se !== 0) || (ss > 0 && ns !== 1) || ah > 13 || al > 13) invalido('varredura JPEG inválida');
-        if (comps.some(c => ss === 0 ? (!ah && !dc[c.td]) : !ac[c.ta])) invalido('varredura JPEG sem tabela Huffman');
-        p = pularVarredura(b, p);
-        comps.forEach(c => decodificados.add(c.id));
+        if (quadro.w * quadro.h > LIMITE_PIXELS_PROGRESSIVO) invalido('JPEG progressivo grande demais para conferir');
+        for (const c of comps) { c.dc = dc[c.td]; c.ac = ac[c.ta]; if (ss === 0 ? (!ah && !c.dc) : !c.ac) invalido('varredura JPEG sem tabela Huffman'); }
+        // O mapa de coeficientes não nulos é do componente do quadro (vale entre varreduras).
+        if (ss > 0) { const q = quadro.comps.find(x => x.id === comps[0].id); comps[0] = Object.assign(q, { dc: comps[0].dc, ac: comps[0].ac }); }
+        if (ss === 0 && !ah) comps.forEach(c => quadro.comps.find(x => x.id === c.id).dcInicial = true);
+        if (ss === 0 && ah && comps.some(c => !quadro.comps.find(x => x.id === c.id).dcInicial)) invalido('refinamento DC antes da varredura inicial');
+        p = decodificarProgressiva(b, p, quadro, comps, dri, ss, se, ah, al);
+        if (ss === 0 && !ah) comps.forEach(c => decodificados.add(c.id));
       }
       varreduras++;
     } else if (m === 0xdc) invalido('JPEG com DNL não aceito');
@@ -274,6 +339,70 @@ const nomesDe = texto => {
   return nomes;
 };
 
+// Filtros (reauditoria 3, P2-GERAL-10). Os filtros de texto FlateDecode, ASCII85Decode e ASCIIHexDecode são DECODIFICADOS
+// (também encadeados, até 4) e o resultado é inspecionado. Filtros de IMAGEM só valem como último da cadeia e nunca em
+// fluxo de objetos ou de xref: o JPEG (DCT) é validado como um JPEG enviado sozinho; JPX, CCITT e JBIG2 só em XObject de
+// imagem (pixels, sem dicionários). Qualquer outro filtro (LZW, RunLength, Crypt...),
+// filtro indireto ou fluxo de objetos com parâmetros de predição é recusado: o que não dá para inspecionar não entra.
+const FILTROS_IMAGEM = new Set(['DCTDecode', 'JPXDecode', 'CCITTFaxDecode', 'JBIG2Decode']);
+const FILTROS_TEXTO = new Set(['FlateDecode', 'ASCII85Decode', 'ASCIIHexDecode']);
+function filtrosDoFluxo(dic) {
+  const m = /\/Filter\s*(\[[^\]]*\]|\/[^\s/[\]<>(){}%]+|\d+\s+\d+\s+R)/.exec(dic);
+  if (!m) return [];
+  if (/R$/.test(m[1])) invalido('PDF com filtro de fluxo indireto não dá para inspecionar');
+  if (m[1].startsWith('[') && /[^\s\/A-Za-z0-9#\[\]]/.test(m[1])) invalido('PDF com filtro de fluxo inválido');
+  const nomes = [...m[1].matchAll(/\/([^\s/[\]<>(){}%]+)/g)].map(x => x[1].replace(/#([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))));
+  if (nomes.length > 4) invalido('PDF com filtros encadeados demais');
+  nomes.forEach((n, i) => {
+    if (FILTROS_TEXTO.has(n)) return;
+    if (!FILTROS_IMAGEM.has(n)) invalido('PDF com compactação ' + n + ' não dá para inspecionar: salve ou imprima como PDF simples');
+    if (i !== nomes.length - 1) invalido('PDF com compactação de imagem no meio da cadeia');
+  });
+  return nomes;
+}
+function ascii85(d) {
+  const t = d.toString('latin1').replace(/\s+/g, ''), fim = t.indexOf('~>');
+  if (fim < 0) invalido('fluxo ASCII85 do PDF sem fim');
+  const out = []; let grupo = [];
+  for (const ch of t.slice(0, fim).replace(/^<~/, '')) {
+    if (ch === 'z' && !grupo.length) { out.push(0, 0, 0, 0); continue; }
+    const v = ch.charCodeAt(0) - 33;
+    if (v < 0 || v > 84) invalido('fluxo ASCII85 do PDF inválido');
+    grupo.push(v);
+    if (grupo.length === 5) { const n = grupo.reduce((a, x) => a * 85 + x, 0); if (n > 0xffffffff) invalido('fluxo ASCII85 do PDF inválido'); out.push(n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255); grupo = []; }
+  }
+  if (grupo.length === 1) invalido('fluxo ASCII85 do PDF inválido');
+  if (grupo.length) { const k = grupo.length; while (grupo.length < 5) grupo.push(84); const n = grupo.reduce((a, x) => a * 85 + x, 0); out.push(...[n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].slice(0, k - 1)); }
+  return Buffer.from(out);
+}
+function asciiHex(d) {
+  const t = d.toString('latin1'), fim = t.indexOf('>'), h = (fim < 0 ? t : t.slice(0, fim)).replace(/\s+/g, '');
+  if (/[^0-9A-Fa-f]/.test(h)) invalido('fluxo ASCIIHex do PDF inválido');
+  return Buffer.from(h.length % 2 ? h + '0' : h, 'hex');
+}
+
+// Objetos definidos (no corpo e dentro dos fluxos de objetos) para resolver /Root e /Pages.
+function objetosDoPdf(t, fluxosDeObjetos) {
+  const objs = new Map();
+  for (const m of t.matchAll(/\b(\d+)\s+(\d+)\s+obj\b/g)) {
+    const fim = t.indexOf('endobj', m.index);
+    objs.set(m[1] + ' ' + m[2], t.slice(m.index + m[0].length, fim));
+  }
+  for (const { dic, dados } of fluxosDeObjetos) {
+    const n = Number(/\/N\s+(\d+)/.exec(dic)?.[1]), first = Number(/\/First\s+(\d+)/.exec(dic)?.[1]);
+    if (!Number.isInteger(n) || !Number.isInteger(first) || first > dados.length) invalido('fluxo de objetos do PDF inválido');
+    const cab = dados.slice(0, first).trim().split(/\s+/).filter(Boolean).map(Number);
+    if (cab.length !== 2 * n || cab.some(x => !Number.isInteger(x) || x < 0)) invalido('fluxo de objetos do PDF inválido');
+    for (let i = 0; i < n; i++) {
+      const ini = first + cab[2 * i + 1], fim = i + 1 < n ? first + cab[2 * i + 3] : dados.length;
+      if (ini > fim || fim > dados.length) invalido('fluxo de objetos do PDF inválido');
+      if (!objs.has(cab[2 * i] + ' 0')) objs.set(cab[2 * i] + ' 0', dados.slice(ini, fim));
+    }
+  }
+  return objs;
+}
+const referencia = (texto, chave) => { const m = new RegExp('/' + chave + '\\s+(\\d+)\\s+(\\d+)\\s+R').exec(texto); return m ? m[1] + ' ' + m[2] : null; };
+
 function validarPdf(b) {
   const t = b.toString('latin1');
   if (!/^%PDF-(1\.[0-7]|2\.0)[\r\n\s]/.test(t)) invalido('cabeçalho PDF inválido');
@@ -285,9 +414,9 @@ function validarPdf(b) {
   if (!(off > 8 && off < b.length)) invalido('referência cruzada do PDF fora do arquivo');
   const noOff = t.slice(off, off + 64);
   if (!/^xref\b/.test(noOff) && !/^\d+\s+\d+\s+obj\b/.test(noOff)) invalido('referência cruzada do PDF inválida');
-  const textos = [t];
+  const textos = [t], fluxosDeObjetos = [];
   let inflado = 0, objetos = 0;
-  // Fluxos: descomprime os Flate (limite total) para inspecionar dicionários e fluxos de objetos.
+  // Fluxos: decodifica as cadeias de filtros de texto (limite total) para inspecionar dicionários e fluxos de objetos.
   for (const m of t.matchAll(/\b(\d+)\s+(\d+)\s+obj\b/g)) {
     if (++objetos > 200000) invalido('PDF com objetos demais');
     const ini = m.index + m[0].length, fimObj = t.indexOf('endobj', ini);
@@ -297,13 +426,28 @@ function validarPdf(b) {
     const dic = corpo.slice(0, st.index), dIni = ini + st.index + st[0].length;
     const dFim = t.lastIndexOf('endstream', fimObj);
     if (dFim < dIni) invalido('fluxo PDF sem fim (endstream)');
-    const nomes = nomesDe(dic);
-    if (nomes.has('ObjStm') && !(nomes.has('FlateDecode') || !/\/Filter\b/.test(dic))) invalido('PDF com fluxo de objetos que não dá para inspecionar');
-    if (!nomes.has('FlateDecode') || /\/Filter\s*\[[^\]]*\/[A-Za-z0-9]+[^\]]*\/[A-Za-z0-9]+/.test(dic)) continue;
-    let dados;
-    try { dados = inflateSync(b.subarray(dIni, dFim), { maxOutputLength: LIMITE_PDF_INFLADO - inflado, finishFlush: constants.Z_SYNC_FLUSH }); }
-    catch (e) { invalido(e?.code === 'ERR_BUFFER_TOO_LARGE' || e instanceof RangeError ? 'PDF grande demais para conferir' : 'fluxo compactado do PDF corrompido'); }
+    const nomes = nomesDe(dic), filtros = filtrosDoFluxo(dic), estrutural = nomes.has('ObjStm') || nomes.has('XRef');
+    const imagem = FILTROS_IMAGEM.has(filtros.at(-1));
+    if (imagem && (estrutural || (filtros.at(-1) !== 'DCTDecode' && !nomes.has('Image')))) invalido('PDF com compactação de imagem fora de imagem');
+    if (nomes.has('ObjStm') && /\/(DecodeParms|DP)\b/.test(dic)) invalido('PDF com fluxo de objetos que não dá para inspecionar');
+    let dados = b.subarray(dIni, dFim);
+    for (const f of imagem ? filtros.slice(0, -1) : filtros) {
+      if (f === 'ASCII85Decode') dados = ascii85(dados);
+      else if (f === 'ASCIIHexDecode') dados = asciiHex(dados);
+      else {
+        try { dados = inflateSync(dados, { maxOutputLength: LIMITE_PDF_INFLADO - inflado, finishFlush: constants.Z_SYNC_FLUSH }); }
+        catch (e) { invalido(e?.code === 'ERR_BUFFER_TOO_LARGE' || e instanceof RangeError ? 'PDF grande demais para conferir' : 'fluxo compactado do PDF corrompido'); }
+      }
+      if (inflado + dados.length > LIMITE_PDF_INFLADO) invalido('PDF grande demais para conferir');
+    }
+    // Imagem JPEG dentro do PDF: passa pela mesma validação estrutural do JPEG enviado sozinho.
+    if (filtros.at(-1) === 'DCTDecode') {
+      const fimDados = dados.length - (dados.at(-2) === 0x0d && dados.at(-1) === 0x0a ? 2 : /[\r\n]/.test(String.fromCharCode(dados.at(-1) ?? 0)) ? 1 : 0);
+      try { validarJpeg(dados.subarray(0, fimDados)); } catch (e) { invalido('imagem JPEG dentro do PDF inválida' + (e instanceof ArquivoInvalido ? ' (' + e.message + ')' : '')); }
+    }
+    if (imagem || !filtros.length) { if (nomes.has('ObjStm')) fluxosDeObjetos.push({ dic, dados: dados.toString('latin1') }); continue; }
     inflado += dados.length; textos.push(dados.toString('latin1'));
+    if (nomes.has('ObjStm')) fluxosDeObjetos.push({ dic, dados: dados.toString('latin1') });
   }
   if (!objetos) invalido('PDF sem objetos');
   const todos = new Set();
@@ -311,8 +455,28 @@ function validarPdf(b) {
   if (todos.has('Encrypt')) invalido('PDF protegido (criptografado) não é aceito: gere o PDF sem senha');
   const ativos = [...NOMES_ATIVOS].filter(n => todos.has(n));
   if (ativos.length) invalido('PDF com conteúdo ativo não é aceito (' + ativos.join(', ') + '): salve ou imprima como PDF simples');
-  if (!/\/Root\s+\d+\s+\d+\s+R/.test(textos.join('\n'))) invalido('PDF sem catálogo (/Root)');
-  const tudo = textos.join('\n');
-  if (!/\/Type\s*\/Catalog\b/.test(tudo)) invalido('PDF sem catálogo');
-  if (!/\/Type\s*\/Page(?![s\w])/.test(tudo)) invalido('PDF sem páginas');
+  // /Root precisa apontar para um objeto que EXISTE e é o catálogo; o catálogo, para uma árvore de páginas que existe e
+  // chega a ao menos uma página (reauditoria 3: /Root para objeto inexistente era aceito).
+  const objs = objetosDoPdf(t, fluxosDeObjetos);
+  const trailers = [...t.matchAll(/trailer\s*<<([\s\S]*?)>>\s*startxref/g)].map(m => m[1]);
+  const xrefStm = [...t.matchAll(/\b\d+\s+\d+\s+obj\s*<<([\s\S]*?)>>\s*stream/g)].map(m => m[1]).filter(d => /\/Type\s*\/XRef\b/.test(d));
+  const raiz = [...trailers, ...xrefStm].map(d => referencia(d, 'Root')).filter(Boolean).at(-1);
+  if (!raiz) invalido('PDF sem catálogo (/Root)');
+  const catalogo = objs.get(raiz);
+  if (catalogo === undefined) invalido('PDF com /Root apontando para objeto inexistente');
+  if (!/\/Type\s*\/Catalog\b/.test(catalogo)) invalido('PDF sem catálogo');
+  const vistos = new Set();
+  const temPagina = (ref, prof = 0) => {
+    if (!ref || vistos.has(ref) || prof > 64 || vistos.size > 100000) return false;
+    vistos.add(ref);
+    const o = objs.get(ref);
+    if (o === undefined) return false;
+    if (/\/Type\s*\/Page(?![s\w])/.test(o)) return true;
+    if (!/\/Type\s*\/Pages\b/.test(o)) return false;
+    const kids = /\/Kids\s*\[([^\]]*)\]/.exec(o)?.[1] ?? '';
+    return [...kids.matchAll(/(\d+)\s+(\d+)\s+R/g)].some(k => temPagina(k[1] + ' ' + k[2], prof + 1));
+  };
+  const pages = referencia(catalogo, 'Pages');
+  if (!pages || objs.get(pages) === undefined) invalido('PDF com árvore de páginas inexistente');
+  if (!temPagina(pages)) invalido('PDF sem páginas');
 }
