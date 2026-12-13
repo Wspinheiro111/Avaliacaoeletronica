@@ -2,3 +2,34 @@
 Ver `docs/W9-FASE3-POSTGRES-E-DEPLOY.md`. `compose.vps.yml` substitui o compose da fase 2 no projeto `avaliacao-sistema`
 (mesmos volumes). `importar-fase3.sh` faz backup do banco e aplica o schema `w9_fase3` uma vez, confere e completa as permissões do runtime e só então grava o marcador (pode ser repetido depois de uma interrupção); `verificar-no-ar.mjs` roda a
 verificação da fase 2 e as rotas da fase 3. Segredos continuam só no volume `dados`; nada é impresso.
+
+## Backup e recuperação oficial (PostgreSQL 16, auditoria geral P2-GERAL-12)
+
+**Backup** (só lê o banco): `PGDATABASE=<banco> deploy/fazer-backup.sh <pasta>` gera `w9-<UTC>.dump` (pg_dump custom),
+`w9-<UTC>.inventario` (linhas e md5 por tabela das três fases e gatilhos habilitados, lidos no mesmo snapshot do dump)
+e `w9-<UTC>.sha256`. Pasta 0700, arquivos 0600. Guarde os três juntos e fora da VPS.
+
+**Recuperação** (sempre num banco NOVO; o banco em operação nunca é escrito):
+
+```
+W9_RUNTIME_ROLE=w9_runtime W9_RUNTIME_URL=postgresql://w9_runtime:<senha>@127.0.0.1:38418/x \
+W9_SIGNING_KEY=<chave do evento> deploy/restaurar-backup.sh <pasta>/w9-<UTC>.dump w9_demo_restaurado <pasta>/w9-<UTC>.inventario
+```
+
+Conectado como proprietário dos schemas (PGHOST/PGUSER/PGPASSWORD do administrador). Etapas, cada uma fail-closed:
+
+1. arquivo: sha256, índice do `pg_restore`, schemas `w9_avaliacao`, `w9_fase2` e `w9_fase3`;
+2. papéis donos dos objetos e o de runtime existem (o de runtime sem privilégio administrativo); restauração em banco
+   novo numa transação única (falhou, o banco novo é removido);
+3. permissões de runtime das três fases reaplicadas, inclusive as de nível de banco que o `pg_dump` não leva (CONNECT,
+   REVOKE TEMPORARY de PUBLIC), e conferidas;
+4. inventário idêntico ao do backup e nenhum gatilho desabilitado;
+5. sha256 recalculado de cada anexo, documento e anexo de substituição;
+6. runtime real como o papel de runtime: manifestos das fases 1, 2 e 3, auditoria HMAC de fichas, classificações e
+   manifestos com a chave do evento, escritor único, páginas e API (`deploy/verificar-restauracao.mjs`);
+7. relatório. **Voltar à operação é manual**: apontar `W9_DATABASE_URL` para o banco novo, reiniciar e conferir com
+   `verificar-no-ar.mjs`. Num servidor novo, crie antes os papéis (proprietário e `w9_runtime`).
+
+Teste automatizado ponta a ponta (positivo e cinco recusas: dump truncado ou adulterado, banco existente, inventário
+divergente, chave errada, gatilho desabilitado): `W9_FASE3_PG=1 node --test test/restauracao.e2e.mjs`, incluído em
+`npm run test:postgres`.

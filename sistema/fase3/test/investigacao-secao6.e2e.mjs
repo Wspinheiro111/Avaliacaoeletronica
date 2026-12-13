@@ -163,6 +163,7 @@ test('OBS-5: backup da fase 3 (pg_dump -Fc) restaurado por inteiro em banco novo
   const { instalarFase3 } = await import('../src/esquema.js');
   const url = new URL(env.amb.dsn); url.pathname = '/' + destino;
   // OBSERVADO: pg_dump sem --create não leva as permissões do BANCO (REVOKE TEMPORARY de PUBLIC, CONNECT do runtime);
+  // o procedimento oficial (deploy/restaurar-backup.sh, P2-GERAL-12) reaplica e confere isso na etapa 3;
   // o runtime recusa o banco restaurado (fail-closed) até reaplicar sql/permissoes-runtime.sql da fase 1.
   assert.throws(() => openPostgres(url.href), e => { t.diagnostic('runtime no banco recém-restaurado: ' + e.code); return e.code === 'W9_SCHEMA_ACESSO'; });
   execFileSync('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', destino, '-v', 'runtime_role=' + env.amb.papel.user,
