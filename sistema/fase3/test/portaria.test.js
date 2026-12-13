@@ -3,11 +3,21 @@ import assert from 'node:assert/strict';
 import { iniciar } from './apoio.js';
 import { lerCodigoCracha, codigoCracha } from '../src/portaria.js';
 
-test('Código do crachá: QR "W9-CRACHA:0412" ou número digitado', () => {
+test('Código do crachá: QR "W9-CRACHA:0412.<etiqueta>", QR antigo ou número digitado', () => {
   assert.equal(codigoCracha(7), 'W9-CRACHA:0007');
-  assert.equal(lerCodigoCracha('W9-CRACHA:0412'), 412); assert.equal(lerCodigoCracha(' 0412 '), 412); assert.equal(lerCodigoCracha('412'), 412);
-  for (const x of ['', '0', 'W9-CRACHA:', 'abc', '12a', null, 5]) assert.equal(lerCodigoCracha(x), null, String(x));
+  const et = 'ab'.repeat(16);
+  assert.deepEqual(lerCodigoCracha('W9-CRACHA:0412.' + et), { numero: 412, etiqueta: et });
+  assert.deepEqual(lerCodigoCracha('w9-cracha:0412.' + et.toUpperCase()), { numero: 412, etiqueta: et }, 'leitor com maiúsculas trocadas');
+  assert.deepEqual(lerCodigoCracha('W9-CRACHA:0412'), { numero: 412, etiqueta: null }); assert.deepEqual(lerCodigoCracha(' 0412 '), { numero: 412, etiqueta: null });
+  for (const x of ['', '0', 'W9-CRACHA:', 'abc', '12a', null, 5, 'W9-CRACHA:0412.abc', 'W9-CRACHA:0412.' + 'g'.repeat(32)]) assert.equal(lerCodigoCracha(x), null, String(x));
 });
+
+// Reauditoria P3-GERAL-11: ler identifica; confirmar grava. Com o conteúdo do QR impresso (etiqueta) a origem é 'qr'.
+const conferir = async (env, P, codigo) => {
+  const l = await env.req(P + '/ler', 'POST', { codigo }, env.coord);
+  if (l.dados.resultado !== 'identificar') return l;
+  return env.req(P + '/confirmar', 'POST', { codigo, identidade: 'confere' }, env.coord);
+};
 
 test('Portaria: crachás da lista vigente, leitura, crachá de quem saiu vira divergência, decisão e liberação do grupo', async t => {
   const env = await iniciar(t); await env.abrir();
@@ -34,6 +44,8 @@ test('Portaria: crachás da lista vigente, leitura, crachá de quem saiu vira di
   assert.equal(r.status, 200); assert.equal(r.dados.crachas.length, 7);
   assert.deepEqual(r.dados.crachas.map(c => c.funcao), ['patrao', 'instrutor', 'prenda', 'peao', 'prenda', 'peao', 'musico']);
   assert.ok(r.dados.crachas.every(c => Array.isArray(c.qr) && c.qr.length >= 21 && c.qr.length === c.qr[0].length));
+  assert.ok(r.dados.crachas.every(c => new RegExp('^' + c.codigo + '\\.[0-9a-f]{32}$').test(c.conteudo)), 'QR leva a etiqueta autenticada');
+  const qrDe = new Map(r.dados.crachas.map(c => [c.numero, c.conteudo]));
   assert.equal((await env.req(P + '/crachas', 'GET', undefined, b.token)).status, 404);
 
   r = await env.req(P, 'GET', undefined, env.coord);
@@ -41,8 +53,10 @@ test('Portaria: crachás da lista vigente, leitura, crachá de quem saiu vira di
   assert.equal(g.total, 7); assert.equal(g.conferidos, 0);
 
   // Leitura: QR, repetida, código inválido, crachá de outro grupo, crachá inexistente.
-  r = await env.req(P + '/ler', 'POST', { codigo: g.crachas[0].codigo }, env.coord);
-  assert.equal(r.dados.resultado, 'conferido'); assert.equal(r.dados.grupo.conferidos, 1);
+  r = await env.req(P + '/ler', 'POST', { codigo: qrDe.get(g.crachas[0].numero) }, env.coord);
+  assert.equal(r.dados.resultado, 'identificar'); assert.equal(r.dados.cracha.origem, 'qr'); assert.equal(r.dados.grupo.conferidos, 0, 'ler não confere sozinho');
+  r = await env.req(P + '/confirmar', 'POST', { codigo: qrDe.get(g.crachas[0].numero), identidade: 'confere' }, env.coord);
+  assert.equal(r.dados.resultado, 'conferido'); assert.equal(r.dados.grupo.conferidos, 1); assert.equal(r.dados.grupo.crachas[0].origem, 'qr');
   r = await env.req(P + '/ler', 'POST', { codigo: String(g.crachas[0].numero) }, env.coord);
   assert.equal(r.dados.resultado, 'ja_conferido'); assert.equal(r.dados.grupo.conferidos, 1);
   assert.equal((await env.req(P + '/ler', 'POST', { codigo: 'xyz' }, env.coord)).status, 400);
@@ -64,7 +78,7 @@ test('Portaria: crachás da lista vigente, leitura, crachá de quem saiu vira di
   assert.match(r.dados.inativos[0].motivo_inativacao, /substituição 1/);
 
   // Quem saiu tenta entrar: divergência aberta (uma só, mesmo lendo de novo).
-  r = await env.req(P + '/ler', 'POST', { codigo: saiCracha.codigo }, env.coord);
+  r = await env.req(P + '/ler', 'POST', { codigo: qrDe.get(saiCracha.numero) }, env.coord);
   assert.equal(r.dados.resultado, 'divergencia'); assert.match(r.dados.grupo.divergencias[0].detalhe, /Não consta na lista/);
   r = await env.req(P + '/ler', 'POST', { codigo: saiCracha.codigo }, env.coord);
   assert.equal(r.dados.grupo.divergencias.length, 1); assert.equal(r.dados.grupo.abertas, 1);
@@ -88,10 +102,12 @@ test('Portaria: crachás da lista vigente, leitura, crachá de quem saiu vira di
   // Ainda faltam crachás conferidos: liberar exige observação. Com observação, libera uma vez e fecha a portaria do grupo.
   r = await env.req(P + '/liberar', 'POST', { observacao: null }, env.coord);
   assert.equal(r.status, 422); assert.match(r.dados.erro, /sem conferência/);
-  for (const c of (await env.req(P, 'GET', undefined, env.coord)).dados.crachas.slice(1, 6)) await env.req(P + '/ler', 'POST', { codigo: c.codigo }, env.coord);
+  const restantes = (await env.req(P, 'GET', undefined, env.coord)).dados.crachas.slice(1, 6);
+  for (const c of restantes) assert.equal((await conferir(env, P, c.funcao === 'instrutor' ? String(c.numero) : (qrDe.get(c.numero) ?? String(c.numero)))).dados.resultado, 'conferido');
   r = await env.req(P + '/liberar', 'POST', { observacao: 'Músico chega direto ao tablado' }, env.coord);
   assert.equal(r.status, 200);
   assert.equal(r.dados.liberacao.resumo.conferidos, 6); assert.equal(r.dados.liberacao.resumo.ausentes.length, 1);
+  assert.deepEqual(r.dados.liberacao.resumo.digitados, ['Instrutor fictício'], 'conferência por número digitado fica no resumo');
   assert.deepEqual(r.dados.liberacao.resumo.impedidas, [saiCracha.nome]);
   assert.equal((await env.req(P + '/liberar', 'POST', { observacao: 'de novo' }, env.coord)).status, 409);
   assert.equal((await env.req(P + '/ler', 'POST', { codigo: r.dados.crachas[6].codigo }, env.coord)).status, 409);
@@ -103,4 +119,29 @@ test('Portaria: crachás da lista vigente, leitura, crachá de quem saiu vira di
   r = await env.req('/api/fase3/inscricoes/' + ia + '/historico', 'GET', undefined, env.coord);
   for (const acao of ['crachas_atualizados', 'portaria_conferido', 'portaria_divergencia', 'portaria_divergencia_impedida', 'portaria_divergencia_liberada', 'portaria_grupo_liberado'])
     assert.ok(r.dados.some(h => h.acao === acao), acao);
+});
+
+test('P3-GERAL-11: QR com etiqueta adulterada é recusado; confirmação exige "confere"; digitado fica registrado; sem segredo não sobe', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG fictício QR'), P = '/api/fase3/portaria/' + a.inscricao.id;
+  await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: a.inscricao.id }, env.coord);
+  const imp = (await env.req(P + '/crachas', 'GET', undefined, env.coord)).dados.crachas;
+  const [c0, c1] = imp, adulterado = c0.conteudo.slice(0, -1) + (c0.conteudo.endsWith('0') ? '1' : '0');
+  let r = await env.req(P + '/ler', 'POST', { codigo: adulterado }, env.coord);
+  assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_CRACHA_QR');
+  // Etiqueta de OUTRO crachá colada no número deste: recusada.
+  r = await env.req(P + '/ler', 'POST', { codigo: c0.codigo + '.' + c1.conteudo.split('.')[1] }, env.coord);
+  assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_CRACHA_QR');
+  assert.equal((await env.req(P + '/confirmar', 'POST', { codigo: c0.conteudo }, env.coord)).status, 400);
+  assert.equal((await env.req(P + '/confirmar', 'POST', { codigo: c0.conteudo, identidade: 'sim' }, env.coord)).status, 400);
+  assert.equal((await env.req(P + '/confirmar', 'POST', { codigo: adulterado, identidade: 'confere' }, env.coord)).status, 409);
+  assert.equal((await env.req(P, 'GET', undefined, env.coord)).dados.conferidos, 0, 'nada gravado');
+  r = await env.req(P + '/ler', 'POST', { codigo: String(c1.numero) }, env.coord);
+  assert.equal(r.dados.resultado, 'identificar'); assert.equal(r.dados.cracha.origem, 'digitado');
+  r = await env.req(P + '/confirmar', 'POST', { codigo: String(c1.numero), identidade: 'confere' }, env.coord);
+  assert.equal(r.dados.resultado, 'conferido'); assert.equal(r.dados.grupo.digitados, 1);
+  const h = (await env.req('/api/fase3/inscricoes/' + a.inscricao.id + '/historico', 'GET', undefined, env.coord)).dados.filter(x => x.acao === 'portaria_conferido');
+  assert.deepEqual(h.map(x => [x.detalhe.origem, x.detalhe.identidade]), [['digitado', 'confere']]);
+  const { criarManipuladorFase3 } = await import('../src/rotas.js');
+  assert.throws(() => criarManipuladorFase3({ db: env.db, segredo: undefined }), e => e.code === 'W9_FASE3_SEGREDO');
 });

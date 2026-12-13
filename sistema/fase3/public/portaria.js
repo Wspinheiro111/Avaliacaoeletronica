@@ -1,10 +1,12 @@
 // Tela 21 — portaria: conferência dos crachás do grupo contra a lista vigente aprovada (inscrição + substituições).
-// Leitor de QR que digita o código e Enter, ou o número digitado à mão. Crachá de quem saiu vira divergência:
+// Leitor de QR que digita o código e Enter, ou o número digitado à mão. Ler mostra a pessoa; o operador confirma. Crachá de quem saiu vira divergência:
 // ver a substituição, impedir a entrada ou liberar com justificativa. Por fim, liberar o grupo para o tablado.
 import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, ROTULO_CATEGORIA } from './fase3.js';
 
 const MODALIDADE = { dancas_tradicionais: 'Danças tradicionais', entrada_saida: 'Entrada e saída', dancas_salao: 'Danças de salão' };
 let painel = null, sel = null, grupo = null, mensagem = null, ocupado = false, geracao = 0, codigo = '', justificativas = {}, observacao = '', manual = { nome: '', detalhe: '' };
+// Reauditoria P3-GERAL-11: ler identifica; a entrada só é registrada quando o operador confirma a pessoa e o documento.
+let identificando = null;
 
 $('#sair').addEventListener('click', sair);
 document.addEventListener('w9-sessao-perdida', () => { painel = null; grupo = null; geracao++; });
@@ -23,7 +25,7 @@ async function carregar() {
 }
 async function abrir(id) {
   if (ocupado) return;
-  try { grupo = await api('fase3/portaria/' + id); sel = id; justificativas = {}; observacao = ''; codigo = ''; }
+  try { grupo = await api('fase3/portaria/' + id); sel = id; justificativas = {}; observacao = ''; codigo = ''; identificando = null; }
   catch (e) { if (e.descartada) return; mensagem = { tipo: 'erro', texto: e.message }; }
   desenhar();
   $('#ler-codigo')?.focus();
@@ -37,7 +39,8 @@ async function acao(fn, texto, depois) {
   await carregar();
   $('#ler-codigo')?.focus();
 }
-const RESULTADO = { conferido: c => '✓ Conferido: ' + c.nome + ' (' + c.funcaoNome + ')', ja_conferido: c => 'Já conferido: ' + c.nome, divergencia: c => '⚠ Não consta na lista: ' + c.nome };
+const RESULTADO = { conferido: c => '✓ Conferido: ' + c.nome + ' (' + c.funcaoNome + ')' + (c.origem === 'digitado' ? ' · número digitado' : ''), ja_conferido: c => 'Já conferido: ' + c.nome,
+  divergencia: c => '⚠ Não consta na lista: ' + c.nome, identificar: c => 'Confira a pessoa e o documento: ' + c.nome + (c.origem === 'digitado' ? ' (número DIGITADO, sem QR)' : '') };
 
 function desenhar() {
   if (!painel || !sessao()) return;
@@ -61,16 +64,25 @@ function conferencia() {
   const campo = h('input', { id: 'ler-codigo', placeholder: 'Ler crachá (QR) ou digitar o número', autocomplete: 'off', disabled: ocupado || liberado, oninput: e => { codigo = e.target.value; } });
   campo.value = codigo;
   const ler = e => { e.preventDefault(); const c = codigo.trim(); if (!c) return;
-    acao(() => api('fase3/portaria/' + g.inscricao.id + '/ler', 'POST', { codigo: c }), r => RESULTADO[r.resultado](r.cracha), () => { codigo = ''; }); };
+    acao(async () => { const r = await api('fase3/portaria/' + g.inscricao.id + '/ler', 'POST', { codigo: c }); identificando = r.resultado === 'identificar' ? { codigo: c, cracha: r.cracha } : null; return r; },
+      r => RESULTADO[r.resultado](r.cracha), () => { codigo = ''; }); };
+  const idt = identificando, confirmar = () => acao(() => api('fase3/portaria/' + g.inscricao.id + '/confirmar', 'POST', { codigo: idt.codigo, identidade: 'confere' }), r => RESULTADO[r.resultado](r.cracha), () => { identificando = null; });
+  const naoConfere = () => { manual = { nome: idt.cracha.nome, detalhe: 'Pessoa ou documento não confere com o crachá ' + idt.cracha.codigo + (idt.cracha.origem === 'digitado' ? ' (número digitado)' : '') }; identificando = null; desenhar(); $('#div-detalhe')?.focus(); };
   return h('div', { class: 'card', id: 'conferencia' },
     h('div', { class: 'linha' }, h('h2', {}, g.inscricao.entidade + ' · ' + (MODALIDADE[g.inscricao.modalidade] ?? g.inscricao.modalidade) + ' · ' + (ROTULO_CATEGORIA[g.inscricao.categoria] ?? g.inscricao.categoria)),
       h('span', { class: 'grow' }), h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Imprimir crachás')),
     g.total ? null : h('div', { class: 'aviso' }, 'Grupo sem crachás. ', h('button', { type: 'button', class: 'sec', id: 'emitir-grupo', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: g.inscricao.id }), r => r.emitidos + ' crachá(s) emitido(s).') }, 'Emitir crachás deste grupo')),
-    liberado ? null : h('form', { class: 'linha', id: 'form-ler', onsubmit: ler, style: 'margin:8px 0' }, campo, h('button', { type: 'submit', id: 'ler', disabled: ocupado }, 'Conferir')),
+    liberado ? null : h('form', { class: 'linha', id: 'form-ler', onsubmit: ler, style: 'margin:8px 0' }, campo, h('button', { type: 'submit', id: 'ler', disabled: ocupado }, 'Ler')),
+    idt && !liberado ? h('div', { class: idt.cracha.origem === 'digitado' ? 'aviso' : 'card', id: 'identificar', style: 'border:2px solid #1f4d3a' },
+      h('div', {}, h('b', { style: 'font-size:1.2em' }, idt.cracha.nome), ' · ' + idt.cracha.funcaoNome + ' · crachá ' + idt.cracha.codigo),
+      h('div', { class: 'muted', 'data-origem': idt.cracha.origem }, idt.cracha.origem === 'qr' ? 'QR autenticado. Olhe a pessoa e o documento antes de confirmar.' : 'Número DIGITADO (sem QR autenticado): confira o documento com atenção; fica registrado como digitado.'),
+      h('div', { class: 'acoes', style: 'margin-top:8px' },
+        h('button', { type: 'button', id: 'confirmar', disabled: ocupado, onclick: confirmar }, 'Pessoa e documento conferem: registrar entrada'),
+        h('button', { type: 'button', class: 'sec', id: 'nao-confere', disabled: ocupado, onclick: naoConfere }, 'Não confere'))) : null,
     h('table', { id: 'crachas' }, h('tr', {}, ['Crachá', 'Nome', 'Função', 'Situação'].map(t => h('th', {}, t))),
       g.crachas.map(c => h('tr', { 'data-cracha': c.numero },
         h('td', {}, h('b', {}, String(c.numero).padStart(4, '0'))), h('td', {}, c.nome), h('td', {}, c.funcaoNome),
-        h('td', {}, c.conferido_em ? h('span', { class: 'tag t-ok', 'data-situacao': 'conferido' }, 'conferido') : h('span', { class: 'tag t-conferir', 'data-situacao': 'aguardando' }, 'aguardando')))),
+        h('td', {}, c.conferido_em ? h('span', { class: 'tag t-ok', 'data-situacao': 'conferido' }, c.origem === 'digitado' ? 'conferido · digitado' : 'conferido') : h('span', { class: 'tag t-conferir', 'data-situacao': 'aguardando' }, 'aguardando')))),
       g.inativos.map(c => h('tr', { 'data-cracha': c.numero, class: 'linha-erro' },
         h('td', {}, h('b', {}, String(c.numero).padStart(4, '0'))), h('td', {}, c.nome, h('div', { class: 'muted' }, c.motivo_inativacao ?? '')), h('td', {}, '—'),
         h('td', {}, h('span', { class: 'tag t-urgente', 'data-situacao': 'nao_consta' }, 'não consta na lista'))))));
@@ -89,6 +101,7 @@ function lateral() {
   return h('div', { style: 'display:grid;gap:16px;align-content:start' },
     h('div', { class: 'card resumo', id: 'contagem' }, h('h2', {}, 'Conferência do grupo'),
       h('div', {}, h('span', {}, 'Crachás conferidos'), h('b', { id: 'conferidos' }, g.conferidos + ' / ' + g.total)),
+      g.digitados ? h('div', {}, h('span', {}, 'Por número digitado'), h('b', { id: 'digitados' }, String(g.digitados))) : null,
       h('div', {}, h('span', {}, 'Divergências abertas'), h('b', {}, String(abertas.length))),
       h('div', {}, h('span', {}, 'Substituições aprovadas'), h('b', {}, String(g.substituicoes)))),
     ...g.divergencias.map(d => h('div', { class: 'card', 'data-divergencia': d.id, style: d.situacao === 'aberta' ? 'border:2px solid #c8562b' : '' },
@@ -106,7 +119,8 @@ function lateral() {
       h('button', { type: 'button', class: 'sec', id: 'registrar-div', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/' + g.inscricao.id + '/divergencia', 'POST', { nome: manual.nome, detalhe: manual.detalhe }), 'Divergência registrada.', () => { manual = { nome: '', detalhe: '' }; }) }, 'Registrar'))),
     liberado
       ? h('div', { class: 'card sucesso', id: 'liberado' }, h('b', {}, '✓ Grupo liberado para o tablado'), h('div', {}, dataHora(g.liberacao.em) + (g.liberacao.por ? ' · ' + g.liberacao.por : '')),
-          g.liberacao.resumo.ausentes.length ? h('div', {}, 'Sem conferência: ' + g.liberacao.resumo.ausentes.join(', ')) : null, g.liberacao.observacao ? h('div', {}, g.liberacao.observacao) : null)
+          g.liberacao.resumo.ausentes.length ? h('div', {}, 'Sem conferência: ' + g.liberacao.resumo.ausentes.join(', ')) : null,
+          g.liberacao.resumo.digitados?.length ? h('div', {}, 'Conferidos por número digitado: ' + g.liberacao.resumo.digitados.join(', ')) : null, g.liberacao.observacao ? h('div', {}, g.liberacao.observacao) : null)
       : h('div', { class: 'card', style: 'display:grid;gap:8px' }, obs,
           h('button', { type: 'button', class: 'grande', id: 'liberar-grupo', disabled: ocupado || !g.total || abertas.length > 0,
             onclick: () => acao(() => api('fase3/portaria/' + g.inscricao.id + '/liberar', 'POST', { observacao: observacao.trim() || null }), 'Grupo liberado para o tablado.', () => { observacao = ''; }) }, 'Liberar grupo para o tablado'),

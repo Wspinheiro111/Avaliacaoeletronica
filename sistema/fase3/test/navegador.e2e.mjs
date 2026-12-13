@@ -279,15 +279,20 @@ test('Tela 21: portaria lê os crachás, crachá de quem saiu vira divergência,
   r = await req('/api/fase3/substituicoes/' + r.dados.id + '/aprovar', 'POST', { versao: r.dados.versao, mensagem: null }, coord);
   assert.equal(r.status, 200);
   const crachas = (await req('/api/fase3/portaria/' + id, 'GET', undefined, coord)).dados.crachas;
+  const qrDe = new Map((await req('/api/fase3/portaria/' + id + '/crachas', 'GET', undefined, coord)).dados.crachas.map(c => [c.numero, c.conteudo]));
 
   const org = await pagina(base, '/fase3/portaria', 'coord', PIN_COORD);
   await org.p.click('#grupos tr[data-inscricao]');
   await org.p.waitForSelector('#ler-codigo');
   assert.equal(await org.p.locator('#crachas [data-situacao=nao_consta]').count(), 1);
-  await org.p.fill('#ler-codigo', crachas[0].codigo); await org.p.press('#ler-codigo', 'Enter');
+  // P3-GERAL-11: ler mostra a pessoa; a entrada só é registrada quando o operador confirma.
+  await org.p.fill('#ler-codigo', qrDe.get(crachas[0].numero)); await org.p.press('#ler-codigo', 'Enter');
+  await org.p.waitForSelector('#identificar [data-origem=qr]');
+  assert.equal(await org.p.locator(`[data-cracha="${crachas[0].numero}"] [data-situacao=aguardando]`).count(), 1, 'ler não confere sozinho');
+  await org.p.click('#confirmar');
   await org.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('Conferido'));
   assert.equal(await org.p.locator(`[data-cracha="${crachas[0].numero}"] [data-situacao=conferido]`).count(), 1);
-  await org.p.fill('#ler-codigo', saiu.codigo); await org.p.press('#ler-codigo', 'Enter');
+  await org.p.fill('#ler-codigo', qrDe.get(saiu.numero) ?? saiu.codigo); await org.p.press('#ler-codigo', 'Enter');
   await org.p.waitForSelector('[data-divergencia] [data-impedir]'); assert.match(await org.p.textContent('#mensagem.erro'), /Não consta na lista/);
   assert.match(await org.p.textContent('[data-divergencia]'), /Não consta na lista/);
   assert.equal(await org.p.isEnabled('#liberar-grupo'), false);
@@ -296,8 +301,11 @@ test('Tela 21: portaria lê os crachás, crachá de quem saiu vira divergência,
   await org.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('impedida'));
   for (const c of crachas.slice(1)) {
     await org.p.fill('#ler-codigo', String(c.numero)); await org.p.press('#ler-codigo', 'Enter');
+    await org.p.waitForSelector('#identificar [data-origem=digitado]');
+    await org.p.click('#confirmar');
     await org.p.waitForSelector(`[data-cracha="${c.numero}"] [data-situacao=conferido]`);
   }
+  assert.equal(await org.p.textContent('#digitados'), String(crachas.length - 1));
   assert.equal(await org.p.textContent('#conferidos'), crachas.length + ' / ' + crachas.length);
   await org.p.click('#liberar-grupo');
   await org.p.waitForSelector('#liberado');

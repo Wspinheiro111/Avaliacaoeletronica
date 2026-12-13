@@ -105,18 +105,20 @@ test('OBS-3 (P2-GERAL-10, corrigido): "%PDF-" + HTML é recusado pela validaçã
   assert.equal(r.status, 415);
 });
 
-test('OBS-4: crachás são números sequenciais sem prova criptográfica: o número digitado de um crachá do grupo é aceito', async t => {
+test('OBS-4 (P3-GERAL-11, corrigido): QR com etiqueta autenticada; número digitado exige confirmação e fica marcado como digitado', async t => {
   const env = await iniciar(t); await env.abrir();
   const a = await env.aprovada('CTG fictício OBS4'), P = '/api/fase3/portaria/' + a.inscricao.id;
   await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: a.inscricao.id }, env.coord);
-  const g = (await env.req(P, 'GET', undefined, env.coord)).dados;
-  const numeros = g.crachas.map(c => c.numero);
-  t.diagnostic('números emitidos: ' + numeros.join(',') + ' · conteúdo do QR: ' + g.crachas[0].codigo);
-  assert.deepEqual(numeros, numeros.map((_, i) => numeros[0] + i), 'sequenciais');
-  const r = await env.req(P + '/ler', 'POST', { codigo: String(numeros[2]) }, env.coord);
-  assert.equal(r.dados.resultado, 'conferido', 'OBSERVADO: o número basta; a portaria confere o nome mostrado na tela');
-  t.diagnostic('leitura por número digitado devolve nome e função para conferência visual: ' + JSON.stringify(r.dados.cracha));
-  // Crachá de outro grupo e crachá inexistente continuam recusados.
+  const imp = (await env.req(P + '/crachas', 'GET', undefined, env.coord)).dados.crachas;
+  const numeros = imp.map(c => c.numero);
+  t.diagnostic('números emitidos: ' + numeros.join(',') + ' · conteúdo do QR: ' + imp[0].conteudo);
+  assert.deepEqual(numeros, numeros.map((_, i) => numeros[0] + i), 'número sequencial continua sendo a identificação humana');
+  // Em 7e0f170 o número digitado conferia na hora: virou P3-GERAL-11.
+  let r = await env.req(P + '/ler', 'POST', { codigo: String(numeros[2]) }, env.coord);
+  assert.equal(r.dados.resultado, 'identificar'); assert.equal(r.dados.cracha.origem, 'digitado');
+  r = await env.req(P + '/ler', 'POST', { codigo: imp[3].conteudo.replace(/.$/, x => x === 'a' ? 'b' : 'a') }, env.coord);
+  t.diagnostic('QR adulterado: HTTP ' + r.status + ' ' + r.dados.codigo);
+  assert.equal(r.status, 409);
   assert.equal((await env.req(P + '/ler', 'POST', { codigo: '9999' }, env.coord)).status, 404);
 });
 

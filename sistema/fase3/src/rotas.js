@@ -13,7 +13,7 @@ import {
 import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocumento, painelDocumentos, baixarDocumento } from './documento.js';
 import { configSubstituicao, salvarConfigSubstituicao, substituicoesDaInscricao, painelSubstituicoes, pedirSubstituicao, cancelarSubstituicao,
   pedirAjuste, aprovarSubstituicao, baixarAnexoSubstituicao } from './substituicao.js';
-import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, registrarDivergencia, decidirDivergencia, liberarGrupo } from './portaria.js';
+import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, confirmarCracha, registrarDivergencia, decidirDivergencia, liberarGrupo, chaveCrachas } from './portaria.js';
 import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
 
 const ESTATICOS = {
@@ -46,7 +46,8 @@ const ESPERA_ESCRITOR_MS = 1500;
 const LIMITE_JSON = 64000, LIMITE_ANEXO = Math.ceil(TAMANHO_MAX_ANEXO / 3) * 4 + 4000;
 
 // relogio: só para teste (prazos). Em operação é Date.now.
-export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
+export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, segredo }) {
+  const chaveCracha = chaveCrachas(segredo);  // P3-GERAL-11: sem segredo, a fase 3 não sobe (fail-closed)
   const arquivos = Object.fromEntries(Object.entries(ESTATICOS).map(([k, [f, t]]) => [k, [readFileSync(new URL('../public/' + f, import.meta.url)), t]]));
   const cabecalhos = tipo => ({ 'Content-Type': tipo, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP,
     'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', ...(tls ? { 'Strict-Transport-Security': 'max-age=63072000' } : {}) });
@@ -95,7 +96,7 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       const subs = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/substituicoes$/);
       const sub1 = path.match(/^\/api\/fase3\/substituicoes\/([^/]+)\/(ajuste|aprovar|cancelar)$/);
       const dlsub = path.match(/^\/api\/fase3\/substituicoes\/anexos\/([^/]+)$/);
-      const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/divergencia|\/liberar|\/crachas)?$/);
+      const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/confirmar|\/divergencia|\/liberar|\/crachas)?$/);
       const div = path.match(/^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/([^/]+)\/decidir$/);
       const arquivo = a => { res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="anexo"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length }); res.end(a.conteudo); return true; };
       // Etapa 3D: substituição de dançarino (tela 22)
@@ -116,8 +117,9 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       if (port) {
         const [, idIns, acao] = port;
         if (m === 'GET' && !acao) return enviar(res, 200, leitura(() => portariaDoGrupo(db, u, idIns))), true;
-        if (m === 'GET' && acao === '/crachas') return enviar(res, 200, leitura(() => crachasParaImprimir(db, u, idIns))), true;
-        if (m === 'POST' && acao === '/ler') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => lerCracha(db, x, idIns, b))), true; }
+        if (m === 'GET' && acao === '/crachas') return enviar(res, 200, leitura(() => crachasParaImprimir(db, u, idIns, chaveCracha))), true;
+        if (m === 'POST' && acao === '/ler') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => lerCracha(db, x, idIns, b, chaveCracha))), true; }
+        if (m === 'POST' && acao === '/confirmar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => confirmarCracha(db, x, idIns, b, chaveCracha))), true; }
         if (m === 'POST' && acao === '/divergencia') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => registrarDivergencia(db, x, idIns, b))), true; }
         if (m === 'POST' && acao === '/liberar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => liberarGrupo(db, x, idIns, b))), true; }
       }

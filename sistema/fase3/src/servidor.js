@@ -11,7 +11,7 @@ import { montarFase3 } from './rotas.js';
 export function criarAppFase3({ db, secret, tls = null, intervaloMs, relogio } = {}) {
   const { app, f2 } = criarAppIntegrado({ db, secret, tls, ...(intervaloMs ? { intervaloMs } : {}) });
   try {
-    const f3 = montarFase3(app, { db, tls: !!tls, ...(relogio ? { relogio } : {}) });
+    const f3 = montarFase3(app, { db, tls: !!tls, segredo: secret, ...(relogio ? { relogio } : {}) });
     return { app, f2, f3 };
   } catch (e) {
     try { app.close(); } catch { /* ainda não escutava */ }

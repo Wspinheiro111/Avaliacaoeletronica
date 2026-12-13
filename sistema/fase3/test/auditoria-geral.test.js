@@ -29,7 +29,10 @@ test('P1-GERAL-01: substituição não é aprovada depois da liberação definit
   const a = await env.aprovada('CTG fictício Liberado'), ia = a.inscricao.id, P = '/api/fase3/portaria/' + ia;
   await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: ia }, env.coord);
   let g = (await env.req(P, 'GET', undefined, env.coord)).dados;
-  for (const c of g.crachas) assert.equal((await env.req(P + '/ler', 'POST', { codigo: c.codigo }, env.coord)).dados.resultado, 'conferido');
+  for (const c of g.crachas) {
+    assert.equal((await env.req(P + '/ler', 'POST', { codigo: c.codigo }, env.coord)).dados.resultado, 'identificar');
+    assert.equal((await env.req(P + '/confirmar', 'POST', { codigo: c.codigo, identidade: 'confere' }, env.coord)).dados.resultado, 'conferido');
+  }
   let r = await env.req(P + '/liberar', 'POST', { observacao: null }, env.coord);
   assert.equal(r.status, 200); assert.equal(r.dados.conferidos, 7); assert.equal(r.dados.total, 7);
   const liberacao = r.dados.liberacao, crachasAntes = r.dados.crachas.map(c => c.numero);
