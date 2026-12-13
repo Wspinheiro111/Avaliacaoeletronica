@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { iniciar, dadosValidos, PDF, PNG } from './apoio.js';
+import { iniciar, dadosValidos, PDF, PNG, comIdentidade } from './apoio.js';
 import { TIPOS } from '../src/documento.js';
 import { pins } from '../../fase2/test/apoio.js';
 
@@ -25,7 +25,7 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
   const env = await iniciar(t); await env.abrir();
   const { e, i, enviar } = await preparada(env);
   const url = '/api/fase3/inscricoes/' + i.id + '/documentos';
-  let r = await env.req(url + '/' + T, 'POST', envio(), e.token);
+  let r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio(), e.token), e.token);
   assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_DOCUMENTO_SITUACAO');
   assert.equal((await enviar()).status, 200);
 
@@ -36,13 +36,13 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
 
   // Tipo fora do catálogo (a pesquisa de indumentária não entra no sistema), dançarino de fora, nº MTG inválido, formato errado, versão velha.
   assert.equal((await env.req(url + '/pesquisa_indumentaria', 'POST', envio(), e.token)).status, 404);
-  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, 'DOC99999'), e.token)).status, 404);
-  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, REF, ''), e.token)).status, 400);
-  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, REF, 'MTG 1; x'), e.token)).status, 400);
-  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'image/png'), e.token)).status, 415);
-  assert.equal((await env.req(url + '/' + T, 'POST', envio('c.pdf', 3), e.token)).dados.codigo, 'W9_FASE3_CONFLITO');
+  assert.equal((await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('c.pdf', 0, 'application/pdf', PDF, 'DOC99999'), e.token), e.token)).status, 404);
+  assert.equal((await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('c.pdf', 0, 'application/pdf', PDF, REF, ''), e.token), e.token)).status, 400);
+  assert.equal((await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('c.pdf', 0, 'application/pdf', PDF, REF, 'MTG 1; x'), e.token), e.token)).status, 400);
+  assert.equal((await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('c.pdf', 0, 'image/png'), e.token), e.token)).status, 415);
+  assert.equal((await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('c.pdf', 3), e.token), e.token)).dados.codigo, 'W9_FASE3_CONFLITO');
 
-  r = await env.req(url + '/' + T, 'POST', envio(), e.token);
+  r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio(), e.token), e.token);
   assert.equal(r.status, 201);
   let c = item(r.dados);
   assert.equal(c.situacao, 'em_analise'); assert.equal(c.versao, 1); assert.equal(c.envios.length, 1); assert.equal(c.envios[0].numero, 1);
@@ -52,16 +52,16 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
 
   // Entidade não aprova; coordenação devolve com parecer curto demais e depois com parecer.
   assert.equal((await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: REF, versao: 1, documento_id: c.documento_id, parecer: null }, e.token)).status, 403);
-  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', { referencia: REF, versao: 1, parecer: 'ok' }, env.coord)).status, 400);
-  r = await env.req(url + '/' + T + '/devolver', 'POST', { referencia: REF, versao: 1, parecer: 'Cartão vencido (teste).' }, env.coord);
+  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', await comIdentidade(env, i.id, { referencia: REF, versao: 1, parecer: 'ok' }, env.coord), env.coord)).status, 400);
+  r = await env.req(url + '/' + T + '/devolver', 'POST', await comIdentidade(env, i.id, { referencia: REF, versao: 1, parecer: 'Cartão vencido (teste).' }, env.coord), env.coord);
   assert.equal(r.status, 200); c = item(r.dados);
   assert.equal(c.situacao, 'devolvido'); assert.match(c.parecer, /vencido/); assert.ok(c.decidido_por);
   // Devolvido não se devolve de novo nem se aprova.
-  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', { referencia: REF, versao: 2, parecer: 'De novo (teste).' }, env.coord)).status, 409);
+  assert.equal((await env.req(url + '/' + T + '/devolver', 'POST', await comIdentidade(env, i.id, { referencia: REF, versao: 2, parecer: 'De novo (teste).' }, env.coord), env.coord)).status, 409);
   assert.equal((await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: REF, versao: 2, documento_id: c.documento_id, parecer: null }, env.coord)).status, 409);
 
   // Reenvio: nova versão (2); a primeira continua guardada.
-  r = await env.req(url + '/' + T, 'POST', envio('cartao-v2.png', 2, 'image/png', PNG, 'doc-03000', 'MTG-12346'), e.token);
+  r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('cartao-v2.png', 2, 'image/png', PNG, 'doc-03000', 'MTG-12346'), e.token), e.token);
   assert.equal(r.status, 201); c = item(r.dados);
   assert.equal(c.situacao, 'em_analise'); assert.deepEqual(c.envios.map(x => x.numero), [2, 1]); assert.equal(c.parecer, null); assert.equal(c.numero_mtg, 'MTG-12346');
 
@@ -73,7 +73,7 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
   assert.equal(c.situacao, 'aprovado'); assert.equal(c.versao, 4); assert.equal(r.dados.faltam_aprovar, 3);
 
   // Aprovado fica travado (API e banco).
-  r = await env.req(url + '/' + T, 'POST', envio('x.pdf', 4), e.token);
+  r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('x.pdf', 4), e.token), e.token);
   assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_DOCUMENTO_SITUACAO');
   assert.throws(() => env.db.prepare("UPDATE f3_documento_situacao SET versao=versao+1, parecer='x' WHERE inscricao_id=? AND referencia LIKE ?").run(i.id, REF + '~%'), /aprovado é imutável/);
   assert.throws(() => env.db.prepare('UPDATE f3_documento SET nome=? WHERE inscricao_id=?').run('x', i.id), /imutável/);
@@ -96,7 +96,7 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
 
   // Todos os cartões aprovados: completo.
   for (const ref of ['DOC03001', 'DOC03002', 'DOC03003']) {
-    r = await env.req(url + '/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, ref, 'MTG-' + ref), e.token);
+    r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, envio('c.pdf', 0, 'application/pdf', PDF, ref, 'MTG-' + ref), e.token), e.token);
     r = await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: ref, versao: 1, documento_id: item(r.dados, ref).documento_id, parecer: null }, env.coord);
   }
   assert.equal(r.dados.completo, true); assert.equal(r.dados.faltam_aprovar, 0);
@@ -107,7 +107,7 @@ test('Documentos: painel da organização conta por situação; só a organizaç
   const a = await preparada(env, 'dancas_tradicionais', 'adulta', 3100); await a.enviar();
   const b = await preparada(env, 'entrada_saida', 'adulta', 3200); await b.enviar();
   const rascunho = await preparada(env, 'dancas_tradicionais', 'juvenil', 3300);
-  assert.equal((await env.req('/api/fase3/inscricoes/' + a.i.id + '/documentos/' + T, 'POST', envio('c.pdf', 0, 'application/pdf', PDF, 'DOC03100'), a.e.token)).status, 201);
+  assert.equal((await env.req('/api/fase3/inscricoes/' + a.i.id + '/documentos/' + T, 'POST', await comIdentidade(env, a.i.id, envio('c.pdf', 0, 'application/pdf', PDF, 'DOC03100'), a.e.token), a.e.token)).status, 201);
   let r = await env.req('/api/fase3/documentos', 'GET', undefined, env.coord);
   assert.equal(r.status, 200);
   assert.deepEqual(r.dados.contagem, { faltando: 7, em_analise: 1, devolvido: 0, aprovado: 0 });

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { iniciar, dadosValidos, PDF } from './apoio.js';
+import { iniciar, dadosValidos, PDF, comIdentidade } from './apoio.js';
 import * as A from './arquivos-sinteticos.js';
 
 const validar = async (mime, buf) => (await import('../src/arquivo.js')).validarArquivo(mime, buf);
@@ -70,9 +70,9 @@ test('P2-GERAL-10: anexo da inscrição, cartão e anexo da substituição recus
   assert.equal(r.status, 415); assert.equal(r.dados.codigo, 'W9_FASE3_ARQUIVO_INVALIDO');
   i = (await env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
   assert.equal(i.anexos.length, 0);
-  r = await env.req('/api/fase3/inscricoes/' + i.id + '/documentos/cartao_tradicionalista', 'POST', { referencia: i.dados.dancarinos[0].documento, numero_mtg: 'M1', nome: 'c.jpg', mime: 'image/jpeg', conteudo: Buffer.concat([A.JPEG_VALIDO, Buffer.from('<html>')]).toString('base64'), versao: 0 }, e.token);
+  r = await env.req('/api/fase3/inscricoes/' + i.id + '/documentos/cartao_tradicionalista', 'POST', await comIdentidade(env, i.id, { referencia: i.dados.dancarinos[0].documento, numero_mtg: 'M1', nome: 'c.jpg', mime: 'image/jpeg', conteudo: Buffer.concat([A.JPEG_VALIDO, Buffer.from('<html>')]).toString('base64'), versao: 0 }, e.token), e.token);
   assert.equal(r.status, 415); assert.equal(r.dados.codigo, 'W9_FASE3_ARQUIVO_INVALIDO');
-  r = await env.req('/api/fase3/inscricoes/' + i.id + '/documentos/cartao_tradicionalista', 'POST', { referencia: i.dados.dancarinos[0].documento, numero_mtg: 'M1', nome: 'c.jpg', mime: 'image/jpeg', conteudo: A.JPEG_VALIDO.toString('base64'), versao: 0 }, e.token);
+  r = await env.req('/api/fase3/inscricoes/' + i.id + '/documentos/cartao_tradicionalista', 'POST', await comIdentidade(env, i.id, { referencia: i.dados.dancarinos[0].documento, numero_mtg: 'M1', nome: 'c.jpg', mime: 'image/jpeg', conteudo: A.JPEG_VALIDO.toString('base64'), versao: 0 }, e.token), e.token);
   assert.equal(r.status, 201, 'JPEG válido aceito no cartão');
   // Substituição: grupo aprovado, pedido com comprovante falso.
   const a = await env.aprovada('CTG fictício arquivos subst');

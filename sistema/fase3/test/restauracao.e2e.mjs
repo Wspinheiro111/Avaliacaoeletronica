@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { iniciar, PDF, EM_PG } from './apoio.js';
+import { iniciar, PDF, EM_PG, comIdentidade } from './apoio.js';
 import { SEGREDO, pins, configRodeio, novaApresentacao, enviar } from '../../fase2/test/apoio.js';
 
 const FAZER = fileURLToPath(new URL('../deploy/fazer-backup.sh', import.meta.url));
@@ -54,7 +54,7 @@ test('P2-GERAL-12: backup com inventário no mesmo snapshot e restauração ofic
   const { env, a, origem, backup, restaurar } = await cenario(t);
   // Um anexo e um cartão gravados para que a etapa 5 confira sha256 de conteúdo real.
   const id = a.inscricao.id;
-  const r0 = await env.req('/api/fase3/inscricoes/' + id + '/documentos/cartao_tradicionalista', 'POST', { referencia: a.inscricao.dados.dancarinos[0].documento, numero_mtg: 'MTG-9', nome: 'c.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, a.token);
+  const r0 = await env.req('/api/fase3/inscricoes/' + id + '/documentos/cartao_tradicionalista', 'POST', await comIdentidade(env, id, { referencia: a.inscricao.dados.dancarinos[0].documento, numero_mtg: 'MTG-9', nome: 'c.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, a.token), a.token);
   assert.equal(r0.status, 201);
   const b = backup();
   assert.equal(statSync(b.dump).mode & 0o777, 0o600);

@@ -7,6 +7,10 @@
 // chaveIdentidade). Se a lista vigente mudar o nome ou o nascimento de quem tem aquele documento, a tela procura a chave
 // nova: o cartão volta a "faltando" e a aprovação anterior continua guardada, sem valer para a pessoa nova. Na API,
 // `referencia` continua sendo o documento normalizado; `reconferir` avisa que há cartão de dados anteriores.
+// Reauditoria 3, P2-GERAL-08: cada item traz `identidade` (a chave que a tela mostrou). Envio e devolução exigem essa
+// identidade e a conferem na mesma transação: se os dados do dançarino mudaram depois da leitura, a ação dá 409
+// (W9_FASE3_IDENTIDADE_MUDOU) em vez de cair na pessoa nova. Situações antigas guardadas só pelo documento (antes da
+// chave de identidade) não são associadas a ninguém: aparecem como "faltando" com `reconferir`, para novo envio e análise.
 import { digest, id, now } from '../../fase1/src/fase1-db.js';
 import { fail, ensure } from './erros.js';
 import { normalizarDocumento, chaveIdentidade } from './conferencia.js';
@@ -17,6 +21,7 @@ export const TIPOS = {
   cartao_tradicionalista: { nome: 'Cartão tradicionalista', aprova: 'Coordenação', porDancarino: true },
 };
 export const CODIGO_DOC_SITUACAO = 'W9_FASE3_DOCUMENTO_SITUACAO';
+export const CODIGO_IDENTIDADE = 'W9_FASE3_IDENTIDADE_MUDOU';
 const NUMERO_MTG = /^[0-9A-Za-z][0-9A-Za-z./-]{0,29}$/;
 
 const get = (db, sql, ...a) => db.prepare(sql).get(...a);
@@ -30,6 +35,11 @@ const dancarinosDe = (db, r) => dancarinosVigentes(db, r).map(d => ({ referencia
 const exigirDancarino = (db, r, referencia) => {
   const ref = normalizarDocumento(referencia);
   return dancarinosDe(db, r).find(d => d.referencia === ref) ?? fail(404, 'Dançarino não encontrado nesta inscrição');
+};
+// A ação vale só para a identidade que a tela mostrou (P2-GERAL-08, rodada 3).
+const exigirIdentidade = (d, identidade) => {
+  ensure(typeof identidade === 'string' && identidade.length > 0 && identidade.length <= 200, 400, 'Informe a identidade do dançarino mostrada na tela');
+  if (identidade !== d.chave) fail(409, 'Os dados deste dançarino mudaram desde a sua leitura; recarregue e confira', { code: CODIGO_IDENTIDADE, identidade: d.chave });
 };
 const situacaoDe = (db, inscricaoId, tipo, referencia) => get(db, 'SELECT * FROM f3_documento_situacao WHERE inscricao_id=? AND tipo=? AND referencia=?', inscricaoId, tipo, referencia);
 const exigirVersao = (s, versao) => {
@@ -55,12 +65,13 @@ const gravarSituacao = (db, u, r, tipo, ref, s, campos) => {
 const envios = (db, inscricaoId, tipo, ref) => all(db, 'SELECT id,numero,numero_mtg,nome,mime,tamanho,sha256,criado_em FROM f3_documento WHERE inscricao_id=? AND tipo=? AND referencia=? ORDER BY numero DESC', inscricaoId, tipo, ref);
 
 // Há cartão deste documento guardado com OUTRA identidade (dados anteriores do dançarino)?
-const anteriores = (db, inscricaoId, tipo, d) => !!get(db, "SELECT 1 FROM f3_documento_situacao WHERE inscricao_id=? AND tipo=? AND referencia LIKE ? AND referencia<>? LIMIT 1", inscricaoId, tipo, d.referencia + '~%', d.chave);
+// Também conta a situação legada guardada só pelo documento (sem chave de identidade): exige reconferência.
+const anteriores = (db, inscricaoId, tipo, d) => !!get(db, "SELECT 1 FROM f3_documento_situacao WHERE inscricao_id=? AND tipo=? AND (referencia LIKE ? OR referencia=?) AND referencia<>? LIMIT 1", inscricaoId, tipo, d.referencia + '~%', d.referencia, d.chave);
 function itensDe(db, r) {
   return Object.entries(TIPOS).flatMap(([tipo, t]) => dancarinosDe(db, r).map(d => {
     const s = situacaoDe(db, r.id, tipo, d.chave), lista = envios(db, r.id, tipo, d.chave);
     const atual = s ? lista.find(v => v.id === s.documento_id) : null;
-    return { tipo, nome: t.nome, aprova: t.aprova, referencia: d.referencia, dancarino: d.nome, documento: d.documento,
+    return { tipo, nome: t.nome, aprova: t.aprova, referencia: d.referencia, identidade: d.chave, dancarino: d.nome, documento: d.documento,
       numero_mtg: atual?.numero_mtg ?? null, situacao: s?.situacao ?? 'faltando', versao: s?.versao ?? 0, documento_id: s?.documento_id ?? null,
       parecer: s?.parecer ?? null, decidido_em: s?.decidido_em ?? null, reconferir: anteriores(db, r.id, tipo, d),
       decidido_por: s?.decidido_por ? get(db, 'SELECT nome FROM usuario WHERE id=?', s.decidido_por)?.nome ?? null : null, envios: lista };
@@ -82,11 +93,12 @@ export function documentosDaInscricao(db, u, inscricaoId) {
 export function enviarDocumento(db, u, inscricaoId, tipo, b) {
   if (u.perfil !== 'entidade') fail(403, 'Somente a entidade');
   exigirTipo(tipo);
-  ensure(chavesExatas(b, ['referencia', 'numero_mtg', 'nome', 'mime', 'conteudo', 'versao']), 400, 'Informe referencia, numero_mtg, nome, mime, conteudo e versao');
+  ensure(chavesExatas(b, ['referencia', 'identidade', 'numero_mtg', 'nome', 'mime', 'conteudo', 'versao']), 400, 'Informe referencia, identidade, numero_mtg, nome, mime, conteudo e versao');
   ensure(typeof b.numero_mtg === 'string' && NUMERO_MTG.test(b.numero_mtg.trim()), 400, 'Número no MTG: 1 a 30 caracteres (letras, números, ponto, barra ou hífen)');
   ensure(texto(b.nome, 120) && !/[\\/\u0000-\u001f]/.test(b.nome), 400, 'Nome de arquivo inválido');
   const r = inscricaoComDocumentos(db, u, inscricaoId); exigirConfig(db, u.evento_id);
   const d = exigirDancarino(db, r, b.referencia);
+  exigirIdentidade(d, b.identidade);
   const s = situacaoDe(db, r.id, tipo, d.chave);
   exigirVersao(s, b.versao);
   if (s?.situacao === 'aprovado') fail(409, 'Cartão aprovado não pode ser trocado', { code: CODIGO_DOC_SITUACAO });
@@ -102,10 +114,12 @@ export function enviarDocumento(db, u, inscricaoId, tipo, b) {
 // Organização devolve com parecer (o que corrigir).
 export function devolverDocumento(db, u, inscricaoId, tipo, b) {
   coordenacao(u); exigirTipo(tipo);
-  ensure(chavesExatas(b, ['referencia', 'versao', 'parecer']), 400, 'Informe referencia, versao e parecer');
+  ensure(chavesExatas(b, ['referencia', 'identidade', 'versao', 'parecer']), 400, 'Informe referencia, identidade, versao e parecer');
   ensure(texto(b.parecer, 2000, 5), 400, 'Escreva o que a entidade precisa corrigir (5 a 2000 caracteres)');
   const r = inscricaoComDocumentos(db, u, inscricaoId); exigirConfig(db, u.evento_id);
-  const d = exigirDancarino(db, r, b.referencia), s = situacaoDe(db, r.id, tipo, d.chave);
+  const d = exigirDancarino(db, r, b.referencia);
+  exigirIdentidade(d, b.identidade);
+  const s = situacaoDe(db, r.id, tipo, d.chave);
   exigirVersao(s, b.versao);
   if (s?.situacao !== 'em_analise') fail(409, 'Só se devolve documento em análise', { code: CODIGO_DOC_SITUACAO });
   gravarSituacao(db, u, r, tipo, d.chave, s, { situacao: 'devolvido', parecer: b.parecer.trim(), decidido_por: u.id, decidido_em: now() });

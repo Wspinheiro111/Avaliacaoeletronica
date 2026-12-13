@@ -6,7 +6,7 @@
 // remoção e reinclusão, formatação irrelevante e aprovação concorrente à edição.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { iniciar, dadosValidos, dancarino, PDF } from './apoio.js';
+import { iniciar, dadosValidos, dancarino, PDF, comIdentidade } from './apoio.js';
 
 const T = 'cartao_tradicionalista';
 let contas = 0;
@@ -26,7 +26,7 @@ async function cenario(env, { nascimento = MENOR, nome } = {}) {
     assert.equal(r.status, 201, JSON.stringify(r.dados)); i = r.dados;
   }
   const url = '/api/fase3/inscricoes/' + i.id + '/documentos';
-  let r = await env.req(url + '/' + T, 'POST', { referencia: doc, numero_mtg: 'MTG-' + k, nome: 'cartao.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, e.token);
+  let r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, i.id, { referencia: doc, numero_mtg: 'MTG-' + k, nome: 'cartao.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, e.token), e.token);
   assert.equal(r.status, 201, JSON.stringify(r.dados));
   const c = r.dados.itens.find(x => x.referencia === norm);
   r = await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: doc, versao: c.versao, documento_id: c.documento_id, parecer: null }, env.coord);
@@ -157,7 +157,7 @@ test('P2-GERAL-08: aprovação do cartão CONCORRENTE à troca de identidade nun
     const ctx = await cenario(env, { nascimento: ADULTO });
     // Novo cartão do mesmo dançarino em análise (a coordenação devolveu o anterior? não: usamos outro dançarino do grupo).
     const doc2 = (await ler(env, ctx)).dados.dancarinos[1].documento, norm2 = doc2.replace(/[^0-9a-z]/gi, '').toUpperCase();
-    let r = await env.req(ctx.url + '/' + T, 'POST', { referencia: doc2, numero_mtg: 'MTG-X', nome: 'c.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, ctx.e.token);
+    let r = await env.req(ctx.url + '/' + T, 'POST', await comIdentidade(env, ctx.id, { referencia: doc2, numero_mtg: 'MTG-X', nome: 'c.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, ctx.e.token), ctx.e.token);
     const lido = r.dados.itens.find(x => x.referencia === norm2);
     assert.equal(lido.situacao, 'em_analise');
     const aprovar = () => env.req(ctx.url + '/' + T + '/aprovar', 'POST', { referencia: doc2, versao: lido.versao, documento_id: lido.documento_id, parecer: null }, env.coord);

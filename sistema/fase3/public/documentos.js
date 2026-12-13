@@ -82,7 +82,7 @@ function lateral() {
       decide ? h('div', { style: 'display:grid;gap:8px;margin-top:10px' }, txt,
         h('div', { class: 'acoes' },
           h('button', { type: 'button', id: 'aprovar', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/aprovar', 'POST', { referencia: it.referencia, versao: it.versao, documento_id: it.documento_id, parecer: parecer.trim() || null }), 'Documento aprovado.') }, 'Aprovar'),
-          h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/devolver', 'POST', { referencia: it.referencia, versao: it.versao, parecer }), 'Documento devolvido para a entidade.') }, 'Devolver com parecer')))
+          h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + detalhe.inscricao.id + '/documentos/' + it.tipo + '/devolver', 'POST', { referencia: it.referencia, identidade: it.identidade, versao: it.versao, parecer }), 'Documento devolvido para a entidade.') }, 'Devolver com parecer')))
         : null),
     h('div', { class: 'card resumo', id: 'registro' }, h('h2', {}, 'Fica registrado'),
       it.envios.length ? it.envios.map(v => h('div', {}, h('span', {}, 'v' + v.numero + ' · MTG ' + v.numero_mtg + ' · ' + v.nome + ' · ' + dataHora(v.criado_em)),

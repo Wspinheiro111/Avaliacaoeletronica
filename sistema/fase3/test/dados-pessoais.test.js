@@ -4,14 +4,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inventarioDadosPessoais, CATEGORIAS } from '../scripts/inventario-dados-pessoais.mjs';
-import { iniciar, PDF } from './apoio.js';
+import { iniciar, PDF, comIdentidade } from './apoio.js';
 
 test('P2-GERAL-14: inventário de dados pessoais conta o que existe por evento e nunca expõe nome, documento ou arquivo', async t => {
   const env = await iniciar(t); await env.abrir();
   const a = await env.aprovada('CTG fictício inventário');
   await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: a.inscricao.id }, env.coord);
   const d0 = a.inscricao.dados.dancarinos[0];
-  assert.equal((await env.req('/api/fase3/inscricoes/' + a.inscricao.id + '/documentos/cartao_tradicionalista', 'POST', { referencia: d0.documento, numero_mtg: 'MTG-77', nome: 'c.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, a.token)).status, 201);
+  assert.equal((await env.req('/api/fase3/inscricoes/' + a.inscricao.id + '/documentos/cartao_tradicionalista', 'POST', await comIdentidade(env, a.inscricao.id, { referencia: d0.documento, numero_mtg: 'MTG-77', nome: 'c.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, a.token), a.token)).status, 201);
   const inv = inventarioDadosPessoais(env.db);
   const ev = inv.find(x => x.evento_id === 'demo');
   assert.ok(ev, 'evento demo no inventário');

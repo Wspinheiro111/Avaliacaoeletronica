@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { iniciar, configExemplo, dadosValidos, dancarino, PDF, EM_PG } from './apoio.js';
+import { iniciar, configExemplo, dadosValidos, dancarino, PDF, EM_PG, comIdentidade } from './apoio.js';
 
 let contas = 0;
 const T = 'cartao_tradicionalista';
@@ -31,7 +31,7 @@ test('OBS-1 (P2-GERAL-08, corrigido): cartão aprovado e autorização de menor 
   let r = await env.req('/api/fase3/inscricoes/' + id, 'GET', undefined, e.token);
   r = await env.req('/api/fase3/inscricoes/' + id + '/anexos', 'POST', { tipo: 'autorizacao_menor', referencia: 'OBS1-DOC', nome: 'aut.pdf', mime: 'application/pdf', conteudo: PDF, versao: r.dados.versao }, e.token);
   assert.equal(r.status, 201);
-  r = await env.req(url + '/' + T, 'POST', { referencia: 'OBS1-DOC', numero_mtg: 'MTG-1', nome: 'cartao.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, e.token);
+  r = await env.req(url + '/' + T, 'POST', await comIdentidade(env, id, { referencia: 'OBS1-DOC', numero_mtg: 'MTG-1', nome: 'cartao.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, e.token), e.token);
   const c = r.dados.itens.find(x => x.referencia === 'OBS1DOC');
   r = await env.req(url + '/' + T + '/aprovar', 'POST', { referencia: 'OBS1-DOC', versao: c.versao, documento_id: c.documento_id, parecer: null }, env.coord);
   assert.equal(r.status, 200);

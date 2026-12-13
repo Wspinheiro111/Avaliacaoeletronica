@@ -67,6 +67,13 @@ export const dadosValidos = (qtd = 4, base = 1) => ({
   dancarinos: Array.from({ length: qtd }, (_, i) => dancarino(base + i)), musicos: [{ nome: 'Gaiteiro fictício', instrumento: 'gaita' }],
 });
 // Reauditoria P2-GERAL-10: arquivos estruturalmente válidos (o servidor agora confere a estrutura, não só o prefixo).
+// Reauditoria 3, P2-GERAL-08: envio e devolução de cartão exigem a identidade que a tela mostrou. Lê os itens como a
+// tela faz e acrescenta a `identidade` do dançarino ao corpo (ou um valor que não confere, se ele não estiver na lista).
+export async function comIdentidade(env, inscricaoId, corpo, token) {
+  const r = await env.req('/api/fase3/inscricoes/' + inscricaoId + '/documentos', 'GET', undefined, token);
+  const ref = String(corpo.referencia).replace(/[^0-9a-z]/gi, '').toUpperCase();
+  return { ...corpo, identidade: r.dados?.itens?.find(x => x.referencia === ref)?.identidade ?? 'nao-listado' };
+}
 export const PDF = PDF_VALIDO.toString('base64');
 export const PNG = PNG_VALIDO.toString('base64');
 export const JPEG = JPEG_VALIDO.toString('base64');
