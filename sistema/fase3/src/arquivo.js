@@ -10,9 +10,15 @@
 //         bem formadas e referenciadas; no JPEG sequencial (baseline, o das câmeras de celular) TODOS os blocos de todos
 //         os componentes são decodificados (códigos Huffman e coeficientes) com os marcadores de reinício na ordem; no
 //         progressivo, a varredura é conferida byte a byte (sem pixels). EOI no fim e nada depois (só zeros).
-//   PDF   cabeçalho %PDF-1.x/2.0, %%EOF no fim, startxref apontando para a tabela xref ou para um objeto, /Root que
-//         resolve para o catálogo existente e árvore de páginas que chega a uma página (rodada 3); fluxos Flate (inclusive fluxos de objetos) descomprimidos com limite para procurar conteúdo
-//         ativo. Recusa PDF criptografado (não dá para inspecionar) e PDF com JavaScript, ações automáticas, arquivos
+//   PDF   SUBCONJUNTO RESTRITO (rodada 4), sem biblioteca externa (o sistema roda sem rede e só aceita o que consegue
+//         inspecionar): cabeçalho %PDF-1.x/2.0, %%EOF no fim, startxref apontando para uma tabela xref bem formada
+//         (subseções com entradas de 20 bytes e trailer) ou para um fluxo de referência cruzada /Type /XRef cujo tamanho
+//         decodificado bate com /W, /Index e /Size; objeto comum no startxref é recusado. Nomes lidos de um jeito só: os
+//         escapes #xx são decodificados ANTES de qualquer busca de chave (/Filter, /Type, /Root, /Pages, /Kids...).
+//         /Root que resolve para o catálogo existente e árvore de páginas que chega a uma página (rodada 3); fluxos
+//         Flate/ASCII85/ASCIIHex (inclusive fluxos de objetos) decodificados com limite para procurar conteúdo
+//         ativo. Imagem só em JPEG (DCTDecode, validado como JPEG); JPX, CCITT e JBIG2 são recusados (rodada 4: não há
+//         inspeção real desses formatos). Recusa PDF criptografado (não dá para inspecionar) e PDF com JavaScript, ações automáticas, arquivos
 //         embutidos, formulário XFA ou mídia (nomes com escape #xx também). Nada é executado nem renderizado.
 import { inflateSync, constants } from 'node:zlib';
 
@@ -329,6 +335,15 @@ function validarJpeg(b) {
 // ---------------------------------------------------------------- PDF
 // Nomes de conteúdo ativo recusados. /AA = ações automáticas (abrir página, campo); /OpenAction só se apontar para JS.
 const NOMES_ATIVOS = new Set(['JavaScript', 'JS', 'Launch', 'EmbeddedFile', 'EmbeddedFiles', 'RichMedia', 'XFA', 'AA', 'SubmitForm', 'ImportData', 'GoToE', 'Sound', 'Movie']);
+// Leitura UNIFORME dos nomes (rodada 4, P2-GERAL-10): um nome com escapes #xx vira a forma decodificada antes de
+// qualquer busca de chave, para que "/Filt#65r" seja /Filter em todo lugar (antes só nomesDe decodificava). Um nome cuja
+// decodificação daria espaço, delimitador ou byte fora do ASCII visível fica como está: não é nenhuma das chaves
+// procuradas (e strings com "#", como URLs, não são alteradas de forma que mude a estrutura).
+const normalizarNomes = texto => texto.includes('#') ? texto.replace(/\/([^\s\0/[\]<>(){}%]*#[^\s\0/[\]<>(){}%]*)/g, (m, n) => {
+  if (/#(?![0-9A-Fa-f]{2})/.test(n)) return m;
+  const d = n.replace(/#([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  return /^[\x21-\x7e]*$/.test(d) && !/[/[\]<>(){}%]/.test(d) ? '/' + d : m;
+}) : texto;
 const nomesDe = texto => {
   const nomes = new Set();
   for (const m of texto.matchAll(/\/([^\s/[\]<>(){}%]+)/g)) {
@@ -340,11 +355,11 @@ const nomesDe = texto => {
 };
 
 // Filtros (reauditoria 3, P2-GERAL-10). Os filtros de texto FlateDecode, ASCII85Decode e ASCIIHexDecode são DECODIFICADOS
-// (também encadeados, até 4) e o resultado é inspecionado. Filtros de IMAGEM só valem como último da cadeia e nunca em
-// fluxo de objetos ou de xref: o JPEG (DCT) é validado como um JPEG enviado sozinho; JPX, CCITT e JBIG2 só em XObject de
-// imagem (pixels, sem dicionários). Qualquer outro filtro (LZW, RunLength, Crypt...),
-// filtro indireto ou fluxo de objetos com parâmetros de predição é recusado: o que não dá para inspecionar não entra.
-const FILTROS_IMAGEM = new Set(['DCTDecode', 'JPXDecode', 'CCITTFaxDecode', 'JBIG2Decode']);
+// (também encadeados, até 4) e o resultado é inspecionado. O único filtro de IMAGEM aceito é o JPEG (DCTDecode), só como
+// último da cadeia e nunca em fluxo de objetos ou de xref, validado como um JPEG enviado sozinho. Rodada 4: JPX, CCITT e
+// JBIG2 eram aceitos sem inspeção e passaram a ser recusados, como qualquer outro filtro (LZW, RunLength, Crypt...),
+// filtro indireto ou fluxo de objetos com parâmetros de predição: o que não dá para inspecionar não entra.
+const FILTROS_IMAGEM = new Set(['DCTDecode']);
 const FILTROS_TEXTO = new Set(['FlateDecode', 'ASCII85Decode', 'ASCIIHexDecode']);
 function filtrosDoFluxo(dic) {
   const m = /\/Filter\s*(\[[^\]]*\]|\/[^\s/[\]<>(){}%]+|\d+\s+\d+\s+R)/.exec(dic);
@@ -386,7 +401,7 @@ function objetosDoPdf(t, fluxosDeObjetos) {
   const objs = new Map();
   for (const m of t.matchAll(/\b(\d+)\s+(\d+)\s+obj\b/g)) {
     const fim = t.indexOf('endobj', m.index);
-    objs.set(m[1] + ' ' + m[2], t.slice(m.index + m[0].length, fim));
+    objs.set(m[1] + ' ' + m[2], normalizarNomes(t.slice(m.index + m[0].length, fim)));
   }
   for (const { dic, dados } of fluxosDeObjetos) {
     const n = Number(/\/N\s+(\d+)/.exec(dic)?.[1]), first = Number(/\/First\s+(\d+)/.exec(dic)?.[1]);
@@ -396,10 +411,42 @@ function objetosDoPdf(t, fluxosDeObjetos) {
     for (let i = 0; i < n; i++) {
       const ini = first + cab[2 * i + 1], fim = i + 1 < n ? first + cab[2 * i + 3] : dados.length;
       if (ini > fim || fim > dados.length) invalido('fluxo de objetos do PDF inválido');
-      if (!objs.has(cab[2 * i] + ' 0')) objs.set(cab[2 * i] + ' 0', dados.slice(ini, fim));
+      if (!objs.has(cab[2 * i] + ' 0')) objs.set(cab[2 * i] + ' 0', normalizarNomes(dados.slice(ini, fim)));
     }
   }
   return objs;
+}
+// Tabela xref clássica no startxref: "xref", subseções "<início> <quantidade>" com entradas "nnnnnnnnnn ggggg n|f" e
+// "trailer <<". Rodada 4: antes bastava a palavra xref ou um objeto qualquer.
+function conferirTabelaXref(t, off) {
+  const re = /\s*(?:(trailer)\s*<<|(\d+)[ \t]+(\d+)[ \t]*(?:\r\n|\r|\n))/y, ent = /[ \t]*\d{10}[ \t]\d{5}[ \t][fn](?:[ \t]*\r\n|[ \t]*\r|[ \t]*\n|[ \t]+)/y;
+  re.lastIndex = off + 4; let subsecoes = 0, total = 0;
+  for (;;) {
+    const m = re.exec(t);
+    if (!m) invalido('tabela de referência cruzada do PDF malformada');
+    if (m[1]) break;
+    const n = Number(m[3]); if (++subsecoes > 100000 || (total += n) > 10000000) invalido('tabela de referência cruzada do PDF grande demais');
+    ent.lastIndex = re.lastIndex;
+    for (let i = 0; i < n; i++) if (!ent.exec(t)) invalido('tabela de referência cruzada do PDF malformada');
+    re.lastIndex = ent.lastIndex;
+  }
+  if (!subsecoes) invalido('tabela de referência cruzada do PDF vazia');
+}
+// Fluxo de referência cruzada no startxref (PDF 1.5+): /Type /XRef, /Size, /W com três larguras e, decodificado, exatamente
+// (soma de /W [+1 byte do preditor PNG]) bytes por entrada declarada em /Index (ou [0 Size]).
+function conferirFluxoXref(alvo) {
+  if (!alvo || !/\/Type\s*\/XRef\b/.test(alvo.dic)) invalido('referência cruzada do PDF aponta para um objeto que não é a tabela de referência cruzada');
+  const size = Number(/\/Size\s+(\d+)/.exec(alvo.dic)?.[1]), w = /\/W\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s*\]/.exec(alvo.dic);
+  if (!Number.isInteger(size) || !w) invalido('fluxo de referência cruzada do PDF sem /Size ou /W');
+  const largura = Number(w[1]) + Number(w[2]) + Number(w[3]);
+  if (!largura || largura > 32) invalido('fluxo de referência cruzada do PDF com /W inválido');
+  const idx = /\/Index\s*\[([^\]]*)\]/.exec(alvo.dic), nums = idx ? idx[1].trim().split(/\s+/).filter(Boolean).map(Number) : [0, size];
+  if (nums.length % 2 || nums.some(x => !Number.isInteger(x) || x < 0)) invalido('fluxo de referência cruzada do PDF com /Index inválido');
+  let entradas = 0; for (let i = 1; i < nums.length; i += 2) entradas += nums[i];
+  const pred = Number(/\/Predictor\s+(\d+)/.exec(alvo.dic)?.[1] ?? 1);
+  if (pred >= 10 && Number(/\/Columns\s+(\d+)/.exec(alvo.dic)?.[1] ?? 1) !== largura) invalido('fluxo de referência cruzada do PDF com preditor incoerente');
+  if (pred > 1 && pred < 10) invalido('fluxo de referência cruzada do PDF com preditor não aceito');
+  if (alvo.dados.length !== entradas * (largura + (pred >= 10 ? 1 : 0))) invalido('fluxo de referência cruzada do PDF com tamanho incoerente');
 }
 const referencia = (texto, chave) => { const m = new RegExp('/' + chave + '\\s+(\\d+)\\s+(\\d+)\\s+R').exec(texto); return m ? m[1] + ' ' + m[2] : null; };
 
@@ -413,7 +460,11 @@ function validarPdf(b) {
   const off = Number(sx[1]);
   if (!(off > 8 && off < b.length)) invalido('referência cruzada do PDF fora do arquivo');
   const noOff = t.slice(off, off + 64);
-  if (!/^xref\b/.test(noOff) && !/^\d+\s+\d+\s+obj\b/.test(noOff)) invalido('referência cruzada do PDF inválida');
+  // Rodada 4: o alvo do startxref precisa ser a ESTRUTURA de referência cruzada, não um objeto qualquer.
+  const tabelaXref = /^xref\b/.test(noOff);
+  if (tabelaXref) conferirTabelaXref(t, off);
+  else if (!/^\d+\s+\d+\s+obj\b/.test(noOff)) invalido('referência cruzada do PDF inválida');
+  let alvoXref = null;
   const textos = [t], fluxosDeObjetos = [];
   let inflado = 0, objetos = 0;
   // Fluxos: decodifica as cadeias de filtros de texto (limite total) para inspecionar dicionários e fluxos de objetos.
@@ -423,13 +474,14 @@ function validarPdf(b) {
     if (fimObj < 0) invalido('objeto PDF sem fim (endobj)');
     const corpo = t.slice(ini, fimObj), st = /\bstream(\r\n|\n|\r)/.exec(corpo);
     if (!st) continue;
-    const dic = corpo.slice(0, st.index), dIni = ini + st.index + st[0].length;
+    const dic = normalizarNomes(corpo.slice(0, st.index)), dIni = ini + st.index + st[0].length;
     const dFim = t.lastIndexOf('endstream', fimObj);
     if (dFim < dIni) invalido('fluxo PDF sem fim (endstream)');
     const nomes = nomesDe(dic), filtros = filtrosDoFluxo(dic), estrutural = nomes.has('ObjStm') || nomes.has('XRef');
     const imagem = FILTROS_IMAGEM.has(filtros.at(-1));
     if (imagem && (estrutural || (filtros.at(-1) !== 'DCTDecode' && !nomes.has('Image')))) invalido('PDF com compactação de imagem fora de imagem');
     if (nomes.has('ObjStm') && /\/(DecodeParms|DP)\b/.test(dic)) invalido('PDF com fluxo de objetos que não dá para inspecionar');
+    const ehAlvo = !tabelaXref && m.index === off;
     let dados = b.subarray(dIni, dFim);
     for (const f of imagem ? filtros.slice(0, -1) : filtros) {
       if (f === 'ASCII85Decode') dados = ascii85(dados);
@@ -445,11 +497,13 @@ function validarPdf(b) {
       const fimDados = dados.length - (dados.at(-2) === 0x0d && dados.at(-1) === 0x0a ? 2 : /[\r\n]/.test(String.fromCharCode(dados.at(-1) ?? 0)) ? 1 : 0);
       try { validarJpeg(dados.subarray(0, fimDados)); } catch (e) { invalido('imagem JPEG dentro do PDF inválida' + (e instanceof ArquivoInvalido ? ' (' + e.message + ')' : '')); }
     }
+    if (ehAlvo) alvoXref = { dic, dados };
     if (imagem || !filtros.length) { if (nomes.has('ObjStm')) fluxosDeObjetos.push({ dic, dados: dados.toString('latin1') }); continue; }
     inflado += dados.length; textos.push(dados.toString('latin1'));
     if (nomes.has('ObjStm')) fluxosDeObjetos.push({ dic, dados: dados.toString('latin1') });
   }
   if (!objetos) invalido('PDF sem objetos');
+  if (!tabelaXref) conferirFluxoXref(alvoXref);
   const todos = new Set();
   for (const x of textos) for (const n of nomesDe(x)) todos.add(n);
   if (todos.has('Encrypt')) invalido('PDF protegido (criptografado) não é aceito: gere o PDF sem senha');
@@ -458,8 +512,8 @@ function validarPdf(b) {
   // /Root precisa apontar para um objeto que EXISTE e é o catálogo; o catálogo, para uma árvore de páginas que existe e
   // chega a ao menos uma página (reauditoria 3: /Root para objeto inexistente era aceito).
   const objs = objetosDoPdf(t, fluxosDeObjetos);
-  const trailers = [...t.matchAll(/trailer\s*<<([\s\S]*?)>>\s*startxref/g)].map(m => m[1]);
-  const xrefStm = [...t.matchAll(/\b\d+\s+\d+\s+obj\s*<<([\s\S]*?)>>\s*stream/g)].map(m => m[1]).filter(d => /\/Type\s*\/XRef\b/.test(d));
+  const trailers = [...t.matchAll(/trailer\s*<<([\s\S]*?)>>\s*startxref/g)].map(m => normalizarNomes(m[1]));
+  const xrefStm = [...t.matchAll(/\b\d+\s+\d+\s+obj\s*<<([\s\S]*?)>>\s*stream/g)].map(m => normalizarNomes(m[1])).filter(d => /\/Type\s*\/XRef\b/.test(d));
   const raiz = [...trailers, ...xrefStm].map(d => referencia(d, 'Root')).filter(Boolean).at(-1);
   if (!raiz) invalido('PDF sem catálogo (/Root)');
   const catalogo = objs.get(raiz);

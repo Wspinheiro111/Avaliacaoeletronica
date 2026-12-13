@@ -98,3 +98,48 @@ export const pdfComJpeg = jpeg => montarPdf(['<< /Type /Catalog /Pages 2 0 R >>'
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >>',
   fluxo('', Buffer.from('q 24 0 0 16 10 10 cm /Im0 Do Q')),
   fluxo('/Type /XObject /Subtype /Image /Width 24 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', jpeg)]);
+
+// ---------------------------------------------------------------- PDF, rodada 4 (P2-GERAL-10): casos do auditor
+const pagImagem = (dicImg, dados) => montarPdf(['<< /Type /Catalog /Pages 2 0 R >>', paginas[0],
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >>',
+  fluxo('', Buffer.from('q 24 0 0 16 10 10 cm /Im0 Do Q')),
+  fluxo('/Type /XObject /Subtype /Image /Width 24 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 ' + dicImg, dados)]);
+// Imagem JPX (JPEG 2000) com dados inválidos: antes aceita sem inspeção.
+export const pdfComJpxInvalido = () => pagImagem('/Filter /JPXDecode', Buffer.from('isto nao e JPEG 2000'));
+export const pdfComFiltroImagem = f => pagImagem('/Filter /' + f, Buffer.from('dados nao inspecionados'));
+// Fluxo Flate corrompido com a CHAVE /Filter escapada (/Filt#65r): antes o fluxo não era descomprimido.
+export const pdfFlateInvalidoChaveEscapada = (chave = '/Filt#65r', valor = '/FlateDecode') => montarPdf(['<< /Type /Catalog /Pages 2 0 R >>', paginas[0], paginas[1],
+  fluxo(chave + ' ' + valor, Buffer.from('nao e zlib'))]);
+// JavaScript num fluxo de objetos com /Type e /Filter escapados: antes não era descomprimido nem inspecionado.
+export function pdfJsObjStmChavesEscapadas() {
+  const corpo = Buffer.from('6 0 << /S /JavaScript /JS (app.alert(1)) >>');
+  return pdfValido('/OpenAction 6 0 R ', [fluxo('/Typ#65 /ObjStm /N 1 /First 4 /Filt#65r /Fl#61teDecode', deflateSync(corpo))]);
+}
+// startxref apontando para um objeto comum (o catálogo) em vez da tabela xref.
+export function pdfXrefParaObjetoComum() {
+  const t = pdfValido().toString('latin1'), off = t.indexOf('1 0 obj');
+  return Buffer.from(t.replace(/startxref\n\d+\n/, `startxref\n${off}\n`), 'latin1');
+}
+// Tabela xref com entrada malformada.
+export const pdfXrefMalformada = () => Buffer.from(pdfValido().toString('latin1').replace(/0000000000 65535 f \n/, 'xxxxxxxxxx 65535 f \n'), 'latin1');
+// PDF 1.5 com fluxo de referência cruzada (/Type /XRef), com ou sem preditor PNG; "quebrar" desalinha o tamanho.
+export function pdfComXrefStream({ preditor = false, quebrar = false, tipo = '/XRef' } = {}) {
+  const objetos = ['<< /Type /Catalog /Pages 2 0 R >>', ...paginas];
+  const partes = [Buffer.from('%PDF-1.5\n%\xe2\xe3\xcf\xd3\n', 'latin1')], offs = [];
+  let tam = partes[0].length;
+  objetos.forEach((o, i) => {
+    const b = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`), Buffer.isBuffer(o) ? o : Buffer.from(o, 'latin1'), Buffer.from('\nendobj\n')]);
+    offs.push(tam); partes.push(b); tam += b.length;
+  });
+  const n = objetos.length + 2, linhas = [];
+  const linha = (tipoE, campo2, campo3) => { const r = Buffer.alloc(7); r[0] = tipoE; r.writeUInt32BE(campo2, 1); r.writeUInt16BE(campo3, 5); return r; };
+  linhas.push(linha(0, 0, 65535)); for (const o of offs) linhas.push(linha(1, o, 0)); linhas.push(linha(1, tam, 0));
+  let cru = preditor ? Buffer.concat(linhas.map(l => Buffer.concat([Buffer.from([0]), l]))) : Buffer.concat(linhas);
+  if (quebrar) cru = cru.subarray(0, cru.length - 3);
+  const dados = deflateSync(cru);
+  const dic = `/Type ${tipo} /Size ${n} /W [1 4 2] /Root 1 0 R /Filter /FlateDecode` + (preditor ? ' /DecodeParms << /Columns 7 /Predictor 12 >>' : '');
+  partes.push(Buffer.from(`${n - 1} 0 obj\n`), fluxo(dic, dados), Buffer.from(`\nendobj\nstartxref\n${tam}\n%%EOF\n`));
+  return Buffer.concat(partes);
+}
+// Nomes com escapes que não formam chaves (decodificariam para espaço) e string com "#": continuam aceitos.
+export const pdfNomesEstranhosValidos = () => pdfValido('/A#20B 1 /PieceInfo << /W9 << /Private (http://exemplo.invalid/#frag) >> >> ');
