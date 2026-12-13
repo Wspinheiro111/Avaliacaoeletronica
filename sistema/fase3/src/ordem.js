@@ -66,13 +66,16 @@ export function conferirSegundo(db, u, s, agora) {
   if ((get(db, 'SELECT quantidade FROM tentativa_login WHERE chave=?', chave)?.quantidade ?? 0) >= MAX_SEGUNDO) return { ok: false, status: 429 };
   db.prepare('INSERT INTO tentativa_login VALUES(?,?,1) ON CONFLICT(chave) DO UPDATE SET quantidade=tentativa_login.quantidade+1').run(chave, agora);
   const s2 = get(db, 'SELECT id, nome, hash, perfil FROM usuario WHERE evento_id=? AND login=?', u.evento_id, login);
-  if (!s2 || s2.perfil !== 'coordenador' || s2.id === u.id || !passwordMatches(s.pin, s2.hash)) return { ok: false, status: 403 };
+  if (!s2 || s2.perfil !== 'coordenador' || s2.id === u.id || !passwordMatches(s.pin, s2.hash)) return { ok: false, status: 422 };
   db.prepare('DELETE FROM tentativa_login WHERE chave=?').run(chave);
   return { ok: true, id: s2.id, hash: s2.hash };
 }
+// P3-GERAL-17: a recusa da SEGUNDA credencial é regra de negócio (422), não perda de autorização da sessão de quem
+// pediu: o cliente comum das telas (fase 2, não alterado) trata 401/403 como sessão perdida e faria o primeiro
+// coordenador entrar de novo no meio da cerimônia. 401/403 continuam reservados à sessão do próprio usuário.
 export const recusaSegundo = c => c.status === 429
   ? fail(429, 'Muitas tentativas do segundo responsável; aguarde 10 minutos', { code: CODIGO_SEGUNDO })
-  : fail(403, 'Segundo responsável não confere (precisa ser outro coordenador deste evento, com o PIN correto)', { code: CODIGO_SEGUNDO });
+  : fail(422, 'Segundo responsável não confere (precisa ser outro coordenador deste evento, com o PIN correto)', { code: CODIGO_SEGUNDO });
 // Passo 2, DENTRO da transação da ação: a conta conferida ainda existe, é coordenador do evento, é outra pessoa e o PIN
 // não mudou entre os dois passos. Devolve o que vai para a ata.
 function exigirSegundo(db, u, segundo) {

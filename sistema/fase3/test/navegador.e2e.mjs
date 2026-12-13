@@ -170,6 +170,31 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.ctx.close(); await tel.ctx.close(); await ent.ctx.close();
 });
 
+test('P3-GERAL-17 (tela 19): PIN errado do segundo responsável não derruba a sessão do primeiro; nova tentativa vale', { timeout: 120000 }, async t => {
+  const { base, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  for (const [nome, rt] of [['CTG Sessão Um fictício', '3ª RT'], ['CTG Sessão Dois fictício', '4ª RT']]) await aprovada(nome, rt);
+  const org = await pagina(base, '/fase3/ordem', 'coord', PIN_COORD);
+  await org.p.waitForSelector('#abrir-ordem');
+  await org.p.fill('#inicio', '2027-01-08T19:00'); await org.p.click('#abrir');
+  await org.p.waitForSelector('#cerimonia');
+  await org.p.click('#sortear'); await org.p.waitForSelector('tr[data-posicao="1"]');
+  const sessaoAntes = await org.p.evaluate(() => Object.keys(sessionStorage).map(k => sessionStorage.getItem(k)).join('|'));
+  await org.p.fill('#motivo-desfazer', 'Teste de PIN errado (P3-17)');
+  await org.p.fill('#segundo-login', SEGUNDO.login); await org.p.fill('#segundo-pin', '000000');
+  await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
+  assert.match(await org.p.textContent('#mensagem'), /Segundo responsável não confere/);
+  assert.equal(await org.p.locator('#login').isVisible().catch(() => false), false, 'não pediu login de novo');
+  assert.equal(await org.p.locator('#cerimonia').count(), 1, 'a cerimônia continua na tela');
+  assert.equal(await org.p.locator('tr[data-posicao="1"]').count(), 1, 'nada foi desfeito');
+  assert.equal(await org.p.evaluate(() => Object.keys(sessionStorage).map(k => sessionStorage.getItem(k)).join('|')), sessaoAntes, 'sessão do primeiro coordenador preservada');
+  // Nova tentativa, dentro do limite, com o PIN certo.
+  await org.p.fill('#motivo-desfazer', 'Teste de PIN errado (P3-17)'); await org.p.fill('#segundo-pin', SEGUNDO.pin);
+  await org.p.click('#desfazer'); await org.p.waitForFunction(() => !document.querySelector('tr[data-posicao="1"]'));
+  assert.match(await org.p.textContent('#mensagem'), /desfeito/);
+  assert.deepEqual(org.erros, []);
+});
+
 test('Tela 23: entidade envia o cartão tradicionalista de um dançarino, organização devolve com parecer, entidade reenvia, organização aprova', { timeout: 120000 }, async t => {
   const { base, abrir, aprovada } = await iniciar(t);
   await abrir();

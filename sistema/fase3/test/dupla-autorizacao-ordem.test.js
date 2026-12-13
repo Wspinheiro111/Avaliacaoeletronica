@@ -28,9 +28,9 @@ test('P2-GERAL-09: desfazer, trocar e reiniciar sem segundo responsável, consig
     const motivo = { motivo: 'Justificativa fictícia de teste', ...extra };
     let r = await post(o, sub, motivo); assert.equal(r.status, 400, sub + ' sem segundo'); assert.equal(r.dados.codigo, CODIGO);
     r = await post(o, sub, { ...motivo, segundo: { login: 'coord', pin: PIN_COORD } }); assert.equal(r.status, 400, sub + ' consigo mesmo'); assert.equal(r.dados.codigo, CODIGO);
-    r = await post(o, sub, { ...motivo, segundo: { login: SEGUNDO.login, pin: '000000' } }); assert.equal(r.status, 403, sub + ' PIN errado'); assert.equal(r.dados.codigo, CODIGO);
-    r = await post(o, sub, { ...motivo, segundo: { login: ents[0].conta, pin: '000000' } }); assert.equal(r.status, 403, sub + ' conta que não é coordenador');
-    r = await post(o, sub, { ...motivo, segundo: { login: 'nao-existe', pin: '000000' } }); assert.equal(r.status, 403, sub + ' login inexistente');
+    r = await post(o, sub, { ...motivo, segundo: { login: SEGUNDO.login, pin: '000000' } }); assert.equal(r.status, 422, sub + ' PIN errado'); assert.equal(r.dados.codigo, CODIGO);
+    r = await post(o, sub, { ...motivo, segundo: { login: ents[0].conta, pin: '000000' } }); assert.equal(r.status, 422, sub + ' conta que não é coordenador');
+    r = await post(o, sub, { ...motivo, segundo: { login: 'nao-existe', pin: '000000' } }); assert.equal(r.status, 422, sub + ' login inexistente');
   }
   const d = (await env.req('/api/fase3/ordens/' + o.id, 'GET', undefined, env.coord)).dados;
   assert.equal(d.versao, antes, 'nenhuma recusa mexeu na ordem');
@@ -44,7 +44,7 @@ test('P2-GERAL-09: o PIN do segundo responsável tem limite de 5 tentativas em 1
   const { env, post, ok, o: o0 } = await preparar(t);
   let o = await ok(o0, 'sortear');
   const errado = { motivo: 'Justificativa fictícia', segundo: { login: SEGUNDO.login, pin: '999990' } };
-  for (let i = 0; i < 5; i++) assert.equal((await post(o, 'desfazer', errado)).status, 403, 'tentativa ' + (i + 1));
+  for (let i = 0; i < 5; i++) assert.equal((await post(o, 'desfazer', errado)).status, 422, 'tentativa ' + (i + 1));
   const bloqueado = await post(o, 'desfazer', { motivo: 'Justificativa fictícia', segundo: SEGUNDO });
   assert.equal(bloqueado.status, 429, 'a sexta tentativa, mesmo com o PIN certo, espera 10 minutos');
   assert.equal(bloqueado.dados.codigo, CODIGO);
