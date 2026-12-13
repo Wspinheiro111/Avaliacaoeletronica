@@ -1,10 +1,10 @@
 // Reauditoria P2-GERAL-09 (parte que não depende de decisão do Will): contador de tentativas visível e todas as rodadas
 // (reinícios, desfeitos e trocas, com motivo, quem e quando) dentro do retrato publicado, coberto pelo resumo SHA-256.
-// Autorização independente (segunda pessoa) e limite de tentativas dependem de decisão do Will: NÃO implementados.
+// Rodada 3 (decisão do Will): desfazer, trocar e reiniciar com segundo responsável; ver dupla-autorizacao-ordem.test.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { digest } from '../../fase1/src/fase1-db.js';
-import { iniciar } from './apoio.js';
+import { iniciar, SEGUNDO } from './apoio.js';
 
 test('P2-GERAL-09: contador de tentativas na ordem e no telão; todas as rodadas no retrato publicado e no hash', async t => {
   const env = await iniciar(t); await env.abrir();
@@ -12,11 +12,11 @@ test('P2-GERAL-09: contador de tentativas na ordem e no telão; todas as rodadas
   const api = (o, sub, corpo = {}) => env.req('/api/fase3/ordens/' + o.id + '/' + sub, 'POST', { versao: o.versao, ...corpo }, env.coord).then(r => { assert.equal(r.status, 200, sub + ': ' + JSON.stringify(r.dados)); return r.dados; });
   let o = (await env.req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio', inicio: '2027-02-20T08:00-03:00', tempoMin: 25, trocaMin: 5 }, env.coord)).dados;
   assert.deepEqual(o.tentativas, { rodada: 1, reinicios: 0, desfeitos: 0, trocas: 0 });
-  o = await api(o, 'sortear'); o = await api(o, 'reiniciar', { motivo: 'Representante chegou atrasado (teste)' });
-  o = await api(o, 'sortear'); o = await api(o, 'reiniciar', { motivo: 'Falha de energia no telão (teste)' });
-  o = await api(o, 'sortear'); o = await api(o, 'desfazer', { motivo: 'Clique duplo (teste)' });
+  o = await api(o, 'sortear'); o = await api(o, 'reiniciar', { segundo: SEGUNDO, motivo: 'Representante chegou atrasado (teste)' });
+  o = await api(o, 'sortear'); o = await api(o, 'reiniciar', { segundo: SEGUNDO, motivo: 'Falha de energia no telão (teste)' });
+  o = await api(o, 'sortear'); o = await api(o, 'desfazer', { segundo: SEGUNDO, motivo: 'Clique duplo (teste)' });
   o = await api(o, 'sortear'); o = await api(o, 'sortear'); o = await api(o, 'sortear');
-  o = await api(o, 'trocar', { a: 1, b: 2, motivo: 'Pedido combinado antes (teste)' });
+  o = await api(o, 'trocar', { segundo: SEGUNDO, a: 1, b: 2, motivo: 'Pedido combinado antes (teste)' });
   assert.deepEqual(o.tentativas, { rodada: 3, reinicios: 2, desfeitos: 1, trocas: 1 });
   // Telão (público no evento) também mostra a contagem.
   const tel = (await env.req('/api/fase3/telao/ordens', 'GET', undefined, env.coord)).dados.find(x => x.id === o.id);

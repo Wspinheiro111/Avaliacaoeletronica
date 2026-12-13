@@ -28,7 +28,9 @@ function desenhar(o) {
       : r.acao === 'importar' ? 'Texto importado (SHA-256 ' + d.sha256Texto.slice(0, 16) + '…), ' + d.ordem.length + ' grupos'
       : r.acao === 'publicar' ? 'Resumo SHA-256 da ordem publicada: ' + d.hash
       : r.acao === 'ajustar' ? 'Início ' + d.inicio + ', ' + d.tempoMin + ' + ' + d.trocaMin + ' min, ' + d.presentes.length + ' presentes' : JSON.stringify(d);
-    return h('tr', {}, h('td', {}, dataHora(r.em)), h('td', {}, ACAO[r.acao] ?? r.acao), h('td', {}, txt), h('td', {}, r.usuario));
+    // P2-GERAL-09: desfazer, troca e reinício levam o segundo responsável (outro coordenador) na ata.
+    const comSegundo = d.segundo ? txt + '. Segundo responsável: ' + d.segundo.nome : txt;
+    return h('tr', {}, h('td', {}, dataHora(r.em)), h('td', {}, ACAO[r.acao] ?? r.acao), h('td', {}, comSegundo), h('td', {}, r.usuario));
   };
   limpar($('#conteudo'), h('div', { class: 'card', id: 'ata' },
     h('h2', {}, 'Ata da ordem de apresentação' + (o.situacao === 'aberta' ? ' (PARCIAL, ordem ainda aberta)' : '')),

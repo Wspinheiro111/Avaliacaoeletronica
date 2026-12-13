@@ -14,7 +14,7 @@ import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocum
 import { configSubstituicao, salvarConfigSubstituicao, substituicoesDaInscricao, painelSubstituicoes, pedirSubstituicao, cancelarSubstituicao,
   pedirAjuste, aprovarSubstituicao, baixarAnexoSubstituicao } from './substituicao.js';
 import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, confirmarCracha, registrarDivergencia, decidirDivergencia, liberarGrupo, chaveCrachas } from './portaria.js';
-import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
+import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens, ACOES_DUPLA, conferirSegundo, recusaSegundo } from './ordem.js';
 
 const ESTATICOS = {
   '/fase3/inscricao': ['inscricao.html', 'text/html; charset=utf-8'],
@@ -144,7 +144,14 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, seg
         const [, idOrd, sub] = ord, acoes = { '/sortear': sortearProximo, '/desfazer': desfazerUltimo, '/trocar': trocarPosicoes, '/reiniciar': reiniciarOrdem, '/importar': importarOrdem, '/publicar': publicarOrdem };
         if (m === 'GET' && !sub) return enviar(res, 200, leitura(() => detalheOrdem(db, u, idOrd))), true;
         if (m === 'PUT' && !sub) { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => ajustarOrdem(db, x, idOrd, b))), true; }
-        if (m === 'POST' && sub) { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => acoes[sub](db, x, idOrd, b ?? {}))), true; }
+        if (m === 'POST' && sub) {
+          const b = (await corpo(req)) ?? {};
+          // P2-GERAL-09: desfazer, trocar e reiniciar conferem o segundo responsável numa transação própria (a tentativa
+          // fica contada mesmo se o PIN errar) e só então executam a ação, que reconfere a conta dentro da sua transação.
+          let segundo = null;
+          if (ACOES_DUPLA.has(sub.slice(1))) { segundo = await escrever(req, u, x => conferirSegundo(db, x, b.segundo, agora)); if (!segundo.ok) recusaSegundo(segundo); }
+          return enviar(res, 200, await escrever(req, u, x => acoes[sub](db, x, idOrd, b, segundo))), true;
+        }
       }
       if (m === 'GET' && path === '/api/fase3/config') return enviar(res, 200, leitura(() => lerConfig(db, u))), true;
       if (m === 'PUT' && path === '/api/fase3/config') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => salvarConfig(db, x, b?.config, b?.versao))), true; }

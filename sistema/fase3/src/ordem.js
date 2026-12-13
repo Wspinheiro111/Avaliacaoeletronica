@@ -5,8 +5,13 @@
 //    são combinados antes e a coordenação ajusta com "trocar posições" (motivo na ata).
 //  - ENART (modo 'importada'): o MTG sorteia; a coordenação cola ou digita a ordem oficial e o resto segue igual.
 // Publicar trava a ordem (gatilhos no banco), grava o retrato com hash e revela a semente. A entidade vê a própria posição.
+// Reauditoria P2-GERAL-09 (rodada 3, decisão do Will em 13/12): desfazer, trocar e reiniciar exigem DUPLA AUTORIZAÇÃO:
+// o coordenador logado e um SEGUNDO coordenador do mesmo evento (login e PIN conferidos no servidor), com justificativa.
+// Sem limite fixo de reinícios. Sortear e publicar seguem com o coordenador logado; ordem publicada continua travada;
+// a importação da ordem do MTG não muda. O retrato publicado leva a sequência completa da cerimônia (todos os sorteios,
+// inclusive os descartados, com candidatos e índice), então a cerimônia inteira pode ser refeita a partir da semente.
 import { randomBytes } from 'node:crypto';
-import { id, now, digest } from '../../fase1/src/fase1-db.js';
+import { id, now, digest, passwordMatches } from '../../fase1/src/fase1-db.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { coordenacao, configVigente } from './inscricao.js';
@@ -27,11 +32,54 @@ function tentativas(db, ordemId) {
   const reinicios = n('reiniciar');
   return { rodada: 1 + reinicios, reinicios, desfeitos: n('desfazer'), trocas: n('trocar') };
 }
-// Todas as rodadas para o retrato publicado: cada reinício, desfazer e troca, com quando, quem e o motivo.
+// Todas as rodadas para o retrato publicado: cada reinício, desfazer e troca, com quando, quem, o segundo responsável e o motivo.
 function rodadas(db, ordemId) {
   return all(db, "SELECT acao, detalhe, em, usuario_id FROM f3_ordem_registro WHERE ordem_id=? AND acao IN ('reiniciar','desfazer','trocar') ORDER BY rowid", ordemId)
-    .map(r => { const d = JSON.parse(r.detalhe); return { acao: r.acao, em: r.em, usuario_id: r.usuario_id, motivo: d.motivo ?? null,
+    .map(r => { const d = JSON.parse(r.detalhe); return { acao: r.acao, em: r.em, usuario_id: r.usuario_id, segundo_usuario_id: d.segundo?.usuario_id ?? null, motivo: d.motivo ?? null,
       ...(r.acao === 'reiniciar' ? { sementeAnterior: d.sementeAnterior ?? null } : r.acao === 'desfazer' ? { posicao: d.posicao, inscricao_id: d.inscricao_id } : { a: d.a, b: d.b }) }; });
+}
+
+// Sequência completa da cerimônia para o retrato publicado: cada sorteio (n, posição, candidatos, índice, regra, alerta),
+// desfazer, troca e reinício, na ordem em que aconteceram. Sorteio que não ficou na ordem final sai com vigente=false.
+function cerimoniaCompleta(db, ordemId, finais) {
+  const ficou = new Set(finais.map(p => p.sorteio_n).filter(n => n !== null && n !== undefined).map(Number));
+  return all(db, "SELECT acao, detalhe, em, usuario_id FROM f3_ordem_registro WHERE ordem_id=? AND acao IN ('sortear','desfazer','trocar','reiniciar') ORDER BY rowid", ordemId)
+    .map(r => { const d = JSON.parse(r.detalhe); return { acao: r.acao, em: r.em, usuario_id: r.usuario_id, ...d, ...(r.acao === 'sortear' ? { vigente: ficou.has(Number(d.n)) } : {}) }; });
+}
+
+// ---------------------------------------------------------------- dupla autorização (P2-GERAL-09)
+export const ACOES_DUPLA = new Set(['desfazer', 'trocar', 'reiniciar']);
+export const CODIGO_SEGUNDO = 'W9_FASE3_SEGUNDO_RESPONSAVEL';
+const MAX_SEGUNDO = 5, JANELA_SEGUNDO_MS = 600000;
+const chaveSegundo = (eventoId, login) => 'f3-segundo:' + digest(JSON.stringify([eventoId, login]));
+// Passo 1, em transação PRÓPRIA (confirmada mesmo quando o PIN não confere): limita a 5 tentativas por login a cada
+// 10 minutos na mesma tabela de tentativas da fase 1 (chave própria, prefixo f3-segundo:), confere perfil e PIN.
+// Devolve { ok, status } sem lançar, para que a contagem de tentativas fique gravada.
+export function conferirSegundo(db, u, s, agora) {
+  coordenacao(u);
+  if (!(s && typeof s === 'object' && typeof s.login === 'string' && typeof s.pin === 'string' && s.login.trim() && s.pin && s.login.length <= 100 && s.pin.length <= 100))
+    fail(400, 'Desfazer, trocar e reiniciar exigem um segundo responsável: informe o login e o PIN de outro coordenador', { code: CODIGO_SEGUNDO });
+  const login = s.login.trim();
+  if (login === u.login) fail(400, 'O segundo responsável precisa ser outro coordenador, não você', { code: CODIGO_SEGUNDO });
+  const chave = chaveSegundo(u.evento_id, login);
+  db.prepare('DELETE FROM tentativa_login WHERE chave=? AND desde<=?').run(chave, agora - JANELA_SEGUNDO_MS);
+  if ((get(db, 'SELECT quantidade FROM tentativa_login WHERE chave=?', chave)?.quantidade ?? 0) >= MAX_SEGUNDO) return { ok: false, status: 429 };
+  db.prepare('INSERT INTO tentativa_login VALUES(?,?,1) ON CONFLICT(chave) DO UPDATE SET quantidade=tentativa_login.quantidade+1').run(chave, agora);
+  const s2 = get(db, 'SELECT id, nome, hash, perfil FROM usuario WHERE evento_id=? AND login=?', u.evento_id, login);
+  if (!s2 || s2.perfil !== 'coordenador' || s2.id === u.id || !passwordMatches(s.pin, s2.hash)) return { ok: false, status: 403 };
+  db.prepare('DELETE FROM tentativa_login WHERE chave=?').run(chave);
+  return { ok: true, id: s2.id, hash: s2.hash };
+}
+export const recusaSegundo = c => c.status === 429
+  ? fail(429, 'Muitas tentativas do segundo responsável; aguarde 10 minutos', { code: CODIGO_SEGUNDO })
+  : fail(403, 'Segundo responsável não confere (precisa ser outro coordenador deste evento, com o PIN correto)', { code: CODIGO_SEGUNDO });
+// Passo 2, DENTRO da transação da ação: a conta conferida ainda existe, é coordenador do evento, é outra pessoa e o PIN
+// não mudou entre os dois passos. Devolve o que vai para a ata.
+function exigirSegundo(db, u, segundo) {
+  if (!segundo?.ok || !segundo.id) fail(400, 'Desfazer, trocar e reiniciar exigem um segundo responsável', { code: CODIGO_SEGUNDO });
+  const s2 = get(db, 'SELECT id, nome, hash, perfil FROM usuario WHERE id=? AND evento_id=?', segundo.id, u.evento_id);
+  if (!(s2 && s2.perfil === 'coordenador' && s2.id !== u.id && s2.hash === segundo.hash)) fail(409, 'O segundo responsável mudou durante a conferência; tente de novo', { code: CODIGO_SEGUNDO });
+  return { usuario_id: s2.id, nome: s2.nome };
 }
 
 function registrar(db, u, ordemId, acao, detalhe = {}) {
@@ -178,23 +226,25 @@ export function sortearProximo(db, u, ordemId, b) {
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
-export function desfazerUltimo(db, u, ordemId, b) {
+export function desfazerUltimo(db, u, ordemId, b, segundo) {
   coordenacao(u);
   const o = linhaOrdem(db, u, ordemId); exigirVersao(o, b?.versao); exigirAberta(o);
   ensure(o.modo === 'sorteio', 409, 'Ordem importada: importe de novo para corrigir');
   ensure(motivoValido(b.motivo), 400, 'Informe o motivo de desfazer (3 a 500 caracteres)');
+  const s2 = exigirSegundo(db, u, segundo);
   const ultimo = posicoes(db, o.id).at(-1); ensure(ultimo, 409, 'Nada a desfazer');
   db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=? AND posicao=?').run(o.id, ultimo.posicao);
   avancar(db, o);
-  registrar(db, u, o.id, 'desfazer', { posicao: ultimo.posicao, inscricao_id: ultimo.inscricao_id, motivo: b.motivo.trim() });
+  registrar(db, u, o.id, 'desfazer', { posicao: ultimo.posicao, inscricao_id: ultimo.inscricao_id, sorteio_n: ultimo.sorteio_n, motivo: b.motivo.trim(), segundo: s2 });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
 // Troca duas posições já colocadas, por decisão da coordenação (o que não coube nas regras), com motivo na ata.
-export function trocarPosicoes(db, u, ordemId, b) {
+export function trocarPosicoes(db, u, ordemId, b, segundo) {
   coordenacao(u);
   const o = linhaOrdem(db, u, ordemId); exigirVersao(o, b?.versao); exigirAberta(o);
   ensure(motivoValido(b.motivo), 400, 'Informe o motivo da troca (3 a 500 caracteres)');
+  const s2 = exigirSegundo(db, u, segundo);
   const lista = posicoes(db, o.id), pa = lista.find(p => p.posicao === b.a), pb = lista.find(p => p.posicao === b.b);
   ensure(pa && pb && b.a !== b.b, 400, 'Escolha duas posições já colocadas');
   const nota = (x, outra) => (x.regra === '—' ? '' : x.regra + '; ') + 'trocada com o nº ' + outra + ' pela coordenação';
@@ -203,22 +253,23 @@ export function trocarPosicoes(db, u, ordemId, b) {
   ins.run(o.id, b.a, pb.inscricao_id, pb.origem, pb.sorteio_n, nota(pb, b.b).slice(0, 500));
   ins.run(o.id, b.b, pa.inscricao_id, pa.origem, pa.sorteio_n, nota(pa, b.a).slice(0, 500));
   avancar(db, o);
-  registrar(db, u, o.id, 'trocar', { a: b.a, b: b.b, motivo: b.motivo.trim() });
+  registrar(db, u, o.id, 'trocar', { a: b.a, b: b.b, motivo: b.motivo.trim(), segundo: s2 });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
 // Recomeça: apaga as posições, relê as aprovadas e, no sorteio, troca a semente (a antiga é revelada na ata).
-export function reiniciarOrdem(db, u, ordemId, b) {
+export function reiniciarOrdem(db, u, ordemId, b, segundo) {
   coordenacao(u);
   const o = linhaOrdem(db, u, ordemId); exigirVersao(o, b?.versao); exigirAberta(o);
   ensure(motivoValido(b.motivo), 400, 'Informe o motivo de reiniciar (3 a 500 caracteres)');
+  const s2 = exigirSegundo(db, u, segundo);
   const part = aprovadas(db, o.evento_id, o.modalidade, o.categoria);
   ensure(part.length >= 1, 409, 'Nenhuma inscrição aprovada nesta modalidade e categoria');
   const ids = part.map(p => p.inscricao_id);
   db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=?').run(o.id);
   const semente = o.modo === 'sorteio' ? novaSemente() : null;
   avancar(db, o, { participantes: JSON.stringify(ids), semente, compromisso: semente ? sha256(semente) : null });
-  registrar(db, u, o.id, 'reiniciar', { motivo: b.motivo.trim(), sementeAnterior: o.semente, compromisso: semente ? sha256(semente) : null, participantes: ids });
+  registrar(db, u, o.id, 'reiniciar', { motivo: b.motivo.trim(), sementeAnterior: o.semente, compromisso: semente ? sha256(semente) : null, participantes: ids, segundo: s2 });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
@@ -249,7 +300,7 @@ export function publicarOrdem(db, u, ordemId, b) {
   const retrato = { ordem_id: o.id, evento_id: o.evento_id, modalidade: o.modalidade, categoria: o.categoria, modo: o.modo, semente: o.semente, compromisso: o.compromisso,
     inicio: o.inicio, tempoMin: o.tempo_min, trocaMin: o.troca_min, regras: JSON.parse(o.regras), presentes: JSON.parse(o.presentes),
     posicoes: atual.posicoes.map(p => ({ posicao: p.posicao, inscricao_id: p.inscricao_id, entidade: p.entidade, horario: p.horario.iso, origem: p.origem, regra: p.regra })),
-    tentativas: tentativas(db, o.id), rodadas: rodadas(db, o.id) };
+    tentativas: tentativas(db, o.id), rodadas: rodadas(db, o.id), cerimonia: cerimoniaCompleta(db, o.id, posicoes(db, o.id)) };
   const payload = JSON.stringify(retrato), hash = digest(payload), em = now();
   registrar(db, u, o.id, 'publicar', { hash, semente: o.semente });
   avancar(db, o, { situacao: 'publicada', publicado_em: em, publicado_por: u.id, publicado: payload, hash_publicado: hash });

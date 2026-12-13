@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { iniciar, configExemplo, PIN_COORD } from './apoio.js';
+import { iniciar, configExemplo, PIN_COORD, SEGUNDO } from './apoio.js';
 import { PDF_VALIDO, PNG_VALIDO } from './arquivos-sinteticos.js';
 
 const exigir = createRequire(import.meta.url);
@@ -129,13 +129,21 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
   assert.equal(await org.p.locator('tr[data-posicao="2"]').count(), 1, 'sem motivo não desfaz');
   await org.p.fill('#motivo-desfazer', 'Teste de desfazer pela tela');
+  // P2-GERAL-09: sem o segundo responsável não desfaz; com outro coordenador (login e PIN) desfaz, e o PIN some da tela.
+  await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
+  assert.match(await org.p.textContent('#mensagem'), /segundo responsável/);
+  assert.equal(await org.p.locator('tr[data-posicao="2"]').count(), 1, 'sem segundo responsável não desfaz');
+  await org.p.fill('#motivo-desfazer', 'Teste de desfazer pela tela');
+  await org.p.fill('#segundo-login', SEGUNDO.login); await org.p.fill('#segundo-pin', SEGUNDO.pin);
   await org.p.click('#desfazer'); await org.p.waitForFunction(() => !document.querySelector('tr[data-posicao="2"]'));
+  assert.equal(await org.p.inputValue('#segundo-pin'), '', 'PIN apagado depois do uso');
+  assert.equal(await org.p.inputValue('#segundo-login'), SEGUNDO.login);
   for (let k = 2; k <= 3; k++) { await org.p.click('#sortear'); await org.p.waitForSelector(`tr[data-posicao="${k}"]`); }
   assert.deepEqual(await org.p.locator('#posicoes tr[data-posicao] td:last-child').allTextContents(), ['19:00', '19:30', '20:00']);
   // Combinado antes do sorteio (ex.: o grupo Três dança primeiro): a coordenação troca posições, com motivo na ata.
   const posTres = Number(await org.p.locator('#posicoes tr[data-posicao]', { hasText: 'CTG Tela Três fictício' }).getAttribute('data-posicao'));
   if (posTres !== 1) {
-    await org.p.fill('#troca-a', '1'); await org.p.fill('#troca-b', String(posTres)); await org.p.fill('#motivo-troca', 'Combinado antes: menores (teste)');
+    await org.p.fill('#troca-a', '1'); await org.p.fill('#troca-b', String(posTres)); await org.p.fill('#motivo-troca', 'Combinado antes: menores (teste)'); await org.p.fill('#segundo-pin', SEGUNDO.pin);
     await org.p.click('#trocar-btn'); await org.p.waitForSelector('#mensagem.sucesso');
   }
   assert.match(await org.p.textContent('tr[data-posicao="1"]'), /CTG Tela Três fictício/);
@@ -152,6 +160,7 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.p.waitForSelector('#ata-registro');
   const txtAta = await org.p.textContent('#ata');
   assert.match(txtAta, /Teste de desfazer pela tela/); assert.match(txtAta, /Resumo SHA-256 da ordem publicada/);
+  assert.match(txtAta, /Segundo responsável: Segunda coordenadora fictícia/, 'P2-GERAL-09: segundo responsável na ata');
   assert.match(txtAta, /Tentativas.*Rodada 1 · 0 reinícios · 1 sorteio desfeito/, 'P2-GERAL-09: contador na ata'); if (posTres !== 1) assert.match(txtAta, /Combinado antes: menores \(teste\)/);
 
   const ent = await pagina(base, '/fase3/inscricao', g[2].conta, g[2].pin);

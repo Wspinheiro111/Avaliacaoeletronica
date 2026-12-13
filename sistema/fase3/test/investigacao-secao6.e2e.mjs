@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { iniciar, configExemplo, dadosValidos, dancarino, PDF, EM_PG, comIdentidade } from './apoio.js';
+import { iniciar, configExemplo, dadosValidos, dancarino, PDF, EM_PG, comIdentidade, SEGUNDO } from './apoio.js';
 
 let contas = 0;
 const T = 'cartao_tradicionalista';
@@ -61,12 +61,12 @@ test('OBS-2: sorteio reiniciado ou desfeito repetidamente: cada vez fica na ata 
   const compromissos = [o.compromisso], primeiros = [];
   for (let k = 0; k < 5; k++) {
     o = (await env.req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, env.coord)).dados; primeiros.push(o.posicoes[0].entidade);
-    o = (await env.req('/api/fase3/ordens/' + o.id + '/reiniciar', 'POST', { versao: o.versao, motivo: 'reinício ' + (k + 1) + ' (investigação)' }, env.coord)).dados; compromissos.push(o.compromisso);
+    o = (await env.req('/api/fase3/ordens/' + o.id + '/reiniciar', 'POST', { versao: o.versao, segundo: SEGUNDO, motivo: 'reinício ' + (k + 1) + ' (investigação)' }, env.coord)).dados; compromissos.push(o.compromisso);
   }
   const desfeitos = [];
   o = (await env.req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, env.coord)).dados; desfeitos.push(o.posicoes[0].entidade);
   for (let k = 0; k < 3; k++) {
-    o = (await env.req('/api/fase3/ordens/' + o.id + '/desfazer', 'POST', { versao: o.versao, motivo: 'desfazer ' + (k + 1) + ' (investigação)' }, env.coord)).dados;
+    o = (await env.req('/api/fase3/ordens/' + o.id + '/desfazer', 'POST', { versao: o.versao, segundo: SEGUNDO, motivo: 'desfazer ' + (k + 1) + ' (investigação)' }, env.coord)).dados;
     o = (await env.req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, env.coord)).dados; desfeitos.push(o.posicoes[0].entidade);
   }
   const reg = o.registro.map(x => x.acao);

@@ -4,6 +4,8 @@ import { rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { passwordHash } from '../../fase1/src/fase1-db.js';
 import { criarBanco, SEGREDO, pins } from '../../fase2/test/apoio.js';
 import { criarAppFase3 } from '../src/servidor.js';
 import { instalarFase3, TABELAS } from '../src/esquema.js';
@@ -43,6 +45,8 @@ async function abrirBanco(t) {
 }
 
 export const PIN_COORD = pins[2];
+// P2-GERAL-09: desfazer, trocar e reiniciar exigem um segundo coordenador (dados fictícios, só nos testes).
+export const SEGUNDO = { login: 'coord2', pin: '864209' };
 export const AGORA_INICIAL = Date.parse('2026-12-10T12:00:00-03:00');
 
 // Configuração de exemplo: valores fictícios, como no protótipo da tela 17.
@@ -100,6 +104,9 @@ export async function iniciar(t) {
     return r.dados.token;
   };
   const coord = await login('coord', PIN_COORD);
+  const evento = db.prepare("SELECT evento_id FROM usuario WHERE login='coord'").all()[0].evento_id;
+  db.prepare('INSERT INTO usuario(id,evento_id,nome,login,hash,perfil,quesito) VALUES(?,?,?,?,?,?,NULL)')
+    .run('coord2-' + randomBytes(4).toString('hex'), evento, 'Segunda coordenadora fictícia', SEGUNDO.login, passwordHash(SEGUNDO.pin), 'coordenador');
   // Abre inscrições e cria uma entidade; devolve o token da entidade.
   const abrir = async (config = configExemplo()) => { const r = await req('/api/fase3/config', 'PUT', { versao: 0, config }, coord); if (r.status !== 200) throw Error(JSON.stringify(r.dados)); return r.dados; };
   const novaEntidade = async (nome = 'CTG fictício ' + (++seq), conta = 'ctg' + seq + 'x', regiao = '7ª RT') => {
