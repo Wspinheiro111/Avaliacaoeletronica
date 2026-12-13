@@ -192,12 +192,31 @@ function avaliar(db, r, config, { revelarConflitos }) {
   return { dados, anexos: anexos.map(({ chave, ...a }) => a), conferencia: c, taxa: calcularTaxa(config?.taxas, dados) };
 }
 
+// Auditoria geral P3-GERAL-13: a conferência gravada NO MOMENTO da aprovação (itens e estados, sem revelar onde estão os
+// conflitos) fica no histórico append-only. Para inscrição aprovada a API devolve as duas, separadas:
+// `conferencia_aprovacao` (histórica, a que valeu para aprovar) e `conferencia` (pelas regras e dados vigentes hoje).
+// Divergência entre elas é só informativa: a aprovação não é reaberta nem desfeita (política documentada).
+const resumoConferencia = c => ({ itens: c.itens.map(({ id, rotulo, estado, detalhe }) => ({ id, rotulo, estado, detalhe: detalhe ?? null })),
+  bloqueios: c.bloqueios, pendencias: c.pendencias, podeAprovar: c.podeAprovar });
+function conferenciaDaAprovacao(db, r, atual) {
+  const h = get(db, "SELECT detalhe,em FROM f3_historico WHERE inscricao_id=? AND acao='aprovada' ORDER BY rowid DESC LIMIT 1", r.id);
+  if (!h) return {};
+  const d = JSON.parse(h.detalhe), registrada = !!d.conferencia;
+  const estados = c => Object.fromEntries(c.itens.map(x => [x.id, x.estado]));
+  const antes = registrada ? estados(d.conferencia) : null, agora = estados(atual);
+  const mudaram = registrada ? [...new Set([...Object.keys(antes), ...Object.keys(agora)])].filter(k => antes[k] !== agora[k]) : null;
+  return { conferencia_aprovacao: { em: h.em, config_versao: d.config_versao ?? null, data_referencia_idade: d.data_referencia_idade ?? null, registrada,
+    itens: registrada ? d.conferencia.itens : null, podeAprovar: registrada ? d.conferencia.podeAprovar : null },
+    conferencia_mudou_desde_aprovacao: mudaram };
+}
+
 function apresentar(db, r, config, perfil) {
   const e = get(db, 'SELECT nome,cidade,regiao,estado FROM f3_entidade WHERE id=?', r.entidade_id);
   const { dados, anexos, conferencia, taxa } = avaliar(db, r, config, { revelarConflitos: perfil === 'coordenador' });
   return { id: r.id, entidade: { id: r.entidade_id, ...e }, modalidade: r.modalidade, modalidadeNome: MODALIDADES[r.modalidade]?.nome ?? r.modalidade, categoria: r.categoria,
     situacao: r.situacao, pagamento: r.pagamento, versao: r.versao, mensagem: r.mensagem, criado_em: r.criado_em, atualizado_em: r.atualizado_em,
-    enviado_em: r.enviado_em, aprovado_em: r.aprovado_em, dados, anexos, conferencia, taxa };
+    enviado_em: r.enviado_em, aprovado_em: r.aprovado_em, dados, anexos, conferencia, taxa,
+    ...(r.situacao === 'aprovada' ? conferenciaDaAprovacao(db, r, conferencia) : {}) };
 }
 
 export function portal(db, u, agora = Date.now()) {
@@ -363,7 +382,10 @@ export function aprovar(db, u, inscricaoId, b) {
   if (!conferencia.podeAprovar) fail(422, 'Há itens pendentes na conferência: devolva para ajuste ou aguarde', { code: 'W9_FASE3_CONFERENCIA', conferencia });
   const t = now();
   db.prepare("UPDATE f3_inscricao SET situacao='aprovada', mensagem=NULL, versao=versao+1, aprovado_em=?, atualizado_em=? WHERE id=?").run(t, t, r.id);
-  historico(db, u, r.id, 'aprovada', { hash: digest(r.dados), config_versao: configVigente(db, u.evento_id).versao });
+  // A conferência que valeu para aprovar fica gravada (sem o "onde" dos conflitos, que só a organização vê ao vivo).
+  const registrada = avaliar(db, r, config, { revelarConflitos: false }).conferencia;
+  historico(db, u, r.id, 'aprovada', { hash: digest(r.dados), config_versao: configVigente(db, u.evento_id).versao,
+    data_referencia_idade: config?.dataReferenciaIdade ?? null, conferencia: resumoConferencia(registrada) });
   return detalhe(db, u, r.id);
 }
 

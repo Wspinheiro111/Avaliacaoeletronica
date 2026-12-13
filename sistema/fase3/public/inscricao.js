@@ -1,6 +1,6 @@
 // Tela 17 — portal da entidade: inscrição do grupo em 6 etapas, com conferência automática do regulamento.
 // A conferência mostrada é a do servidor (última versão salva). Edições locais ficam marcadas até salvar.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, lerArquivo, baixar, etiquetaDocumento,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, conferenciasDaAprovacao, lerArquivo, baixar, etiquetaDocumento,
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
@@ -330,7 +330,7 @@ function passoConferir(i) {
   const pode = editavel(i) && i.conferencia.podeEnviar && !form.sujo && !ocupado;
   return h('div', { class: 'card' }, h('h2', {}, '6 · Conferir e enviar'),
     i.situacao === 'pendencia' && i.mensagem ? h('div', { class: 'aviso', id: 'mensagem-org' }, h('b', {}, 'Mensagem da organização: '), i.mensagem) : null,
-    listaConferencia(i.conferencia),
+    ...conferenciasDaAprovacao(i),
     h('div', { class: 'acoes', style: 'margin-top:12px' },
       editavel(i) ? h('button', { type: 'button', id: 'enviar', disabled: !pode, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }), 'Inscrição enviada para a organização.') },
         i.situacao === 'pendencia' ? 'Reenviar para análise' : 'Enviar inscrição') : h('span', { class: 'muted' }, i.situacao === 'aprovada' ? 'Inscrição aprovada.' : i.situacao === 'em_analise' ? 'Em análise pela organização.' : 'Prazo encerrado.')),

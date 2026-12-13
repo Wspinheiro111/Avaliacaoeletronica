@@ -1,6 +1,6 @@
 // Tela 18 — gestão das inscrições pela organização: números, lista, análise com devolução e aprovação, baixa de pagamento,
 // prazos, contas das entidades e configuração das inscrições (prazos, taxas e regras por modalidade).
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, baixar,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, conferenciasDaAprovacao, baixar,
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 let painel = null, cfg = null, entidades = [], sel = null, detalhe = null, historico = [], mensagem = null, ocupado = false, geracao = 0, pinNovo = null, formCfg = null, aba = 'inscricoes';
@@ -82,7 +82,7 @@ function analise() {
       h('div', { class: 'linha muted' }, i.modalidadeNome + ' · ' + (ROTULO_CATEGORIA[i.categoria] ?? i.categoria) + ' · ', etiqueta(i.situacao), ' · enviada ' + dataHora(i.enviado_em)),
       h('div', { class: 'resumo', style: 'margin-top:8px' }, ...[['Cidade / região / estado', `${i.entidade.cidade} · ${i.entidade.regiao} · ${i.entidade.estado}`], ['Patrão', i.dados.patrao.nome || '—'], ['Instrutor', i.dados.instrutor.nome || '—'],
         ['Taxa', reais(i.taxa.total)], ['Pagamento', ROTULO_PAGAMENTO[i.pagamento]]].map(([k, v]) => h('div', {}, h('span', {}, k), h('b', {}, v)))),
-      h('h2', { style: 'margin-top:12px' }, 'Conferência'), listaConferencia(i.conferencia)),
+      h('h2', { style: 'margin-top:12px' }, 'Conferência'), ...conferenciasDaAprovacao(i)),
     h('div', { class: 'card' }, h('h2', {}, 'Mensagem à entidade'), texto,
       h('div', { class: 'acoes', style: 'margin-top:10px' },
         h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: !emAnalise || ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/devolver', 'POST', { mensagem: texto.value, versao: i.versao }), 'Inscrição devolvida para ajuste.') }, 'Devolver para ajuste'),

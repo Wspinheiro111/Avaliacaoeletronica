@@ -81,6 +81,8 @@ test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, p
   assert.match(await org.p.textContent('#inscricoes'), /aprovado/);
   assert.match(await org.p.textContent('#numeros'), /R\$\s380,00/);
   assert.match(await org.p.textContent('#historico'), /aprovada/);
+  // P3-GERAL-13: conferência da aprovação (histórica) e a vigente aparecem separadas na tela da organização.
+  assert.match(await org.p.textContent('#conf-aprovacao'), /Na aprovação/); assert.match(await org.p.textContent('#conf-vigente'), /vigentes hoje/);
 
   await ent.p.reload();
   assert.match(await ent.p.textContent('[data-inscricao]'), /aprovado/);
