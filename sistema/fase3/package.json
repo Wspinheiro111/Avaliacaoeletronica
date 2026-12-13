@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:navegador": "node --test test/navegador.e2e.mjs",
+    "test:postgres": "W9_FASE3_PG=1 node --test --test-concurrency=1 \"test/*.test.js\" test/postgres.e2e.mjs",
     "start": "node src/servidor.js",
     "start:demo": "node scripts/demo-local.mjs"
   },

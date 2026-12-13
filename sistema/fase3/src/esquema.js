@@ -2,10 +2,11 @@
 // etapa 3C: documentos do grupo; etapa 3D: substituição de dançarino e portaria).
 // Nenhuma tabela, gatilho ou coluna da fase 1 ou da fase 2 é alterada: a fase 3 só LÊ evento, usuario e sessao
 // e só INSERE contas de perfil 'entidade' (perfil já previsto no CHECK de usuario da fase 1).
-// SQLite somente. Levar estas tabelas para o PostgreSQL (schema próprio, manifesto, permissões) depende de alinhamento:
-// em PostgreSQL a montagem é recusada com W9_FASE3_PG_PENDENTE, sem tocar no banco.
-import { fail } from './erros.js';
+// SQLite: DDL abaixo, aplicado em instalarFase3. PostgreSQL: schema próprio w9_fase3 (sql/fase3-postgres.sql), aplicado
+// pelo proprietário; o runtime só executa DML e instalarFase3 MEDE o schema contra o manifesto e devolve o banco adaptado.
+import { verificarSchemaFase3, adaptadorPg } from './esquema-pg.js';
 
+// Mantido por compatibilidade: já não é emitido (tabelas da fase 3 no PostgreSQL, alinhado com o Will em 13/12).
 export const CODIGO_PG_PENDENTE = 'W9_FASE3_PG_PENDENTE';
 export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico', 'f3_ordem', 'f3_ordem_posicao', 'f3_ordem_registro', 'f3_documento', 'f3_documento_situacao',
   'f3_substituicao', 'f3_substituicao_anexo', 'f3_substituicao_config', 'f3_cracha', 'f3_portaria_leitura', 'f3_portaria_divergencia', 'f3_portaria_liberacao'];
@@ -359,10 +360,28 @@ CREATE TRIGGER IF NOT EXISTS f3_liberacao_sem_update BEFORE UPDATE ON f3_portari
 CREATE TRIGGER IF NOT EXISTS f3_liberacao_sem_delete BEFORE DELETE ON f3_portaria_liberacao BEGIN SELECT RAISE(ABORT,'liberação é imutável'); END;
 `;
 
+const RAIZ = Symbol('w9.fase3.raiz');
+
+// Devolve o banco que a fase 3 deve usar: o próprio SQLite (tabelas criadas aqui) ou, em PostgreSQL, o banco da fase 1
+// envolto no adaptador (depois de medir o schema w9_fase3 contra o manifesto). Idempotente.
 export function instalarFase3(db) {
-  if (db?.backend === 'postgresql') {
-    fail(500, 'Fase 3 (etapas 3A a 3D) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
-  }
-  db.exec(DDL);
-  return db;
+  if (db?.backend !== 'postgresql') { db.exec(DDL); return db; }
+  if (db[RAIZ]) return db;
+  verificarSchemaFase3(db);
+  const pg = adaptadorPg(TABELAS);
+  return new Proxy(db, {
+    get(alvo, prop) {
+      if (prop === RAIZ) return alvo;
+      if (prop === 'prepare') return sql => pg.preparar(alvo, sql);
+      const v = alvo[prop];
+      return typeof v === 'function' ? v.bind(alvo) : v;
+    },
+  });
+}
+
+// Conta de login da entidade (perfil 'entidade' da fase 1). No PostgreSQL o papel de runtime não tem INSERT em
+// w9_avaliacao.usuario: a conta é criada pela função w9_fase3.f3_criar_conta_entidade (só perfil 'entidade').
+export function criarContaEntidade(db, { id, eventoId, nome, login, hash }) {
+  if (db.backend === 'postgresql') db.prepare('SELECT f3_criar_conta_entidade(?,?,?,?,?) AS ok').get(id, eventoId, nome, login, hash);
+  else db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)').run(id, eventoId, nome, login, hash, 'entidade', null);
 }

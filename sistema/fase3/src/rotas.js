@@ -170,8 +170,9 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
 
 // Acopla a fase 3 a um servidor criado por createApp() da fase 1 (com ou sem a fase 2 montada antes).
 export function montarFase3(app, opcoes) {
-  instalarFase3(opcoes.db);
-  const f3 = criarManipuladorFase3(opcoes);
+  // Em PostgreSQL, instalarFase3 mede o schema w9_fase3 e devolve o banco adaptado (tabelas qualificadas, arquivos em base64).
+  const db = instalarFase3(opcoes.db);
+  const f3 = criarManipuladorFase3({ ...opcoes, db });
   const originais = app.listeners('request');
   app.removeAllListeners('request');
   app.on('request', (req, res) => {

@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { instalarFase3, CODIGO_PG_PENDENTE } from '../src/esquema.js';
+import { instalarFase3 } from '../src/esquema.js';
 import { iniciar } from './apoio.js';
 
-test('PostgreSQL: a fase 3 recusa o banco sem tocar nele (schema da fase 3 depende de alinhamento)', () => {
-  let tocado = false;
-  const falso = { backend: 'postgresql', exec: () => { tocado = true; }, prepare: () => { tocado = true; } };
-  assert.throws(() => instalarFase3(falso), e => e.code === CODIGO_PG_PENDENTE);
-  assert.equal(tocado, false);
+test('PostgreSQL sem o schema w9_fase3: a fase 3 recusa o banco e não escreve nada', () => {
+  const lidas = []; let escrito = false;
+  const falso = { backend: 'postgresql', exec: () => { escrito = true; },
+    prepare: sql => { lidas.push(sql); return { get: () => (/server_version_num/.test(sql) ? { v: '160004' } : { n: 0 }), all: () => [], run: () => { escrito = true; } }; } };
+  assert.throws(() => instalarFase3(falso), e => e.code === 'W9_FASE3_SCHEMA_AUSENTE');
+  assert.equal(escrito, false);
+  assert.ok(lidas.every(s => /^\s*SELECT\b/i.test(s)), 'só leitura');
 });
 
 test('Servidor da fase 3: rotas das fases 1 e 2 continuam respondendo; páginas da fase 3 com cabeçalhos de segurança', async t => {
@@ -35,6 +37,8 @@ const PERMITIDOS = new Map([
   ['../../fase2/src/rodeio.js', ['MODALIDADES']],
   ['../../fase2/src/contexto.js', ['usuarioDaSessao']],
   ['../../fase2/src/servidor-integrado.js', ['criarAppIntegrado']],
+  // Tabelas da fase 3 no PostgreSQL (13/12): mesmas consultas de medição do schema que a fase 2 usa (só leitura do catálogo).
+  ['../../fase2/src/esquema-pg.js', ['CONSULTAS']],
 ]);
 // Única exceção fora de src: o gerador de QR já empacotado na fase 1 (licença Apache, só leitura), usado nos crachás da portaria (3D).
 const VENDOR_PERMITIDO = { 'portaria.js': ["import QRCode from '../../fase1/vendor/qr/index.js';", "import niveisQR from '../../fase1/vendor/qr/QRErrorCorrectLevel.js';"] };
@@ -45,9 +49,10 @@ test('Isolamento: o código da fase 3 só importa contratos públicos listados d
     for (const linha of VENDOR_PERMITIDO[f] ?? []) { assert.ok(fonte.includes(linha), f + ' deveria importar ' + linha); fonte = fonte.replace(linha, ''); }
     for (const [, nomes, origem] of fonte.matchAll(/import\s*\{([^}]*)\}\s*from\s*'(\.\.\/\.\.\/fase[12]\/[^']+)'/g)) {
       assert.ok(PERMITIDOS.has(origem), f + ' importa ' + origem);
-      for (const n of nomes.split(',').map(x => x.trim()).filter(Boolean)) assert.ok(PERMITIDOS.get(origem).includes(n), f + ' importa ' + n + ' de ' + origem);
+      for (const n of nomes.split(',').map(x => x.trim().split(/\s+as\s+/)[0]).filter(Boolean)) assert.ok(PERMITIDOS.get(origem).includes(n), f + ' importa ' + n + ' de ' + origem);
     }
     assert.doesNotMatch(fonte, /from\s*'\.\.\/\.\.\/fase[12]\/(?!src\/)/, f + ' importa fora de src');
+    assert.doesNotMatch(fonte, /import\s*\*/, f + ' usa import *');
   }
   const pub = new URL('../public/', import.meta.url);
   for (const f of readdirSync(pub).filter(x => x.endsWith('.js'))) assert.doesNotMatch(readFileSync(new URL(f, pub), 'utf8'), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, f);

@@ -1,8 +1,45 @@
 // Ambiente sintético da fase 3. Reaproveita o banco de teste da fase 2 (fase 1 semeada com dados fictícios)
 // e monta fase 1 + fase 2 + fase 3 como o ponto de entrada src/servidor.js. Nada real.
-import { rmSync } from 'node:fs';
+import { rmSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { criarBanco, SEGREDO, pins } from '../../fase2/test/apoio.js';
 import { criarAppFase3 } from '../src/servidor.js';
+import { instalarFase3, TABELAS } from '../src/esquema.js';
+import { adaptadorPg } from '../src/esquema-pg.js';
+
+// W9_FASE3_PG=1 (com W9_PG_TEST_DISPOSABLE=1 e PG* de um banco w9_test_*): os MESMOS testes rodam sobre o runtime
+// PostgreSQL da fase 1 com o schema w9_fase3 (npm run test:postgres). Cada teste ganha um banco recém-importado.
+export const EM_PG = process.env.W9_FASE3_PG === '1';
+
+// Acesso direto ao banco nos testes de gatilho: no PostgreSQL roda como PROPRIETÁRIO via psql (as regras valem até para ele)
+// e devolve a mensagem do gatilho; o runtime, que só recebe o código do erro, é exercitado pelas rotas.
+function bancoProprietario(runtime) {
+  const { qualificar } = adaptadorPg(TABELAS);
+  const lit = v => v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : "'" + String(v).replaceAll("'", "''") + "'";
+  const executar = (sql, params, linhas) => {
+    let i = 0; const corpo = qualificar(sql).replace(/\?/g, () => lit(params[i++]));
+    const comando = 'SET search_path = w9_avaliacao, pg_catalog; ' + (linhas ? `SELECT coalesce(jsonb_agg(x), '[]') FROM (${corpo}) x` : corpo);
+    try {
+      const out = execFileSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', comando], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      return linhas ? JSON.parse(out) : { changes: null };
+    } catch (e) { throw Object.assign(new Error(String(e.stderr || e.message)), { code: 'PG' }); }
+  };
+  return new Proxy(runtime, { get(alvo, prop) {
+    if (prop === 'prepare') return sql => ({ run: (...a) => executar(sql, a, false), get: (...a) => executar(sql, a, true)[0], all: (...a) => executar(sql, a, true) });
+    const v = alvo[prop]; return typeof v === 'function' ? v.bind(alvo) : v;
+  } });
+}
+
+async function abrirBanco(t) {
+  if (!EM_PG) return criarBanco(t, { fecharAoFinal: false });
+  const { prepararPostgres } = await import('../scripts/fixture-postgres-fase3.mjs');
+  const { openPostgres } = await import('../../fase1/src/postgres-db.js');
+  const amb = prepararPostgres();
+  const dir = mkdtempSync(join(tmpdir(), 'w9-f3pg-'));
+  try { return { db: openPostgres(amb.dsn), dir, amb }; } catch (e) { amb.limpar(); throw e; }
+}
 
 export const PIN_COORD = pins[2];
 export const AGORA_INICIAL = Date.parse('2026-12-10T12:00:00-03:00');
@@ -32,11 +69,15 @@ export const PDF = Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n
 export const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
 
 export async function iniciar(t) {
-  const { db, dir } = criarBanco(t, { fecharAoFinal: false });
+  const { db: bruto, dir, amb } = await abrirBanco(t);
   const relogio = { agora: AGORA_INICIAL };
-  const { app } = criarAppFase3({ db, secret: SEGREDO, intervaloMs: 40, relogio: () => relogio.agora });
+  const { app } = criarAppFase3({ db: bruto, secret: SEGREDO, intervaloMs: 40, relogio: () => relogio.agora });
   await new Promise(r => app.listen(0, '127.0.0.1', r));
-  t.after(async () => { await new Promise(r => app.close(r)); if (db.isOpen !== false) db.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    await new Promise(r => app.close(r));
+    try { if (bruto.isOpen !== false) bruto.close(); } finally { rmSync(dir, { recursive: true, force: true }); amb?.limpar(); }
+  });
+  const db = EM_PG ? bancoProprietario(instalarFase3(bruto)) : bruto;
   const base = 'http://127.0.0.1:' + app.address().port;
   const req = async (caminho, metodo = 'GET', corpo, token) => {
     const r = await fetch(base + caminho, { method: metodo, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo !== undefined ? { body: JSON.stringify(corpo) } : {}) });
