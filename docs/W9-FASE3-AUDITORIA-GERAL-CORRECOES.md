@@ -1,4 +1,4 @@
-# W9 — Correção dos achados da auditoria geral (GPT, main `c20ce95`)
+# W9 — Correção dos achados da auditoria geral (GPT, main `c20ce95`) e da reauditoria (`7e0f170`)
 
 Base auditada: `c20ce95672e5846927e45e62c2402b3815ec72c4` (parecer independente GPT de 13/12/2026: 8,2/10, reprovado para evento real).
 Escopo: os 7 achados obrigatórios da seção 12 e a investigação das observações da seção 6. Sem mudança de arquitetura,
@@ -35,7 +35,7 @@ As asserções descrevem o comportamento OBSERVADO hoje; não entram em `npm tes
 
 | Ponto | Evidência | Classificação proposta |
 |---|---|---|
-| OBS-1 documento aprovado antes de alteração cadastral | Cartão aprovado e autorização de menor ficam válidos depois que a inscrição devolvida troca nome e nascimento mantendo o documento (cartão segue "aprovado" mostrando o nome novo). A mudança fica no histórico (`dados_salvos` com hash). | **Defeito confirmado, novo** (sugestão P2): aprovação de documento e autorização deveria ficar presa aos dados da pessoa (hash de nome+nascimento+documento) e voltar para análise se mudarem. Não corrigido aqui: fora dos 7 obrigatórios; aguarda decisão. |
+| OBS-1 documento aprovado antes de alteração cadastral | Em `7e0f170`: cartão aprovado e autorização de menor ficavam válidos depois de trocar nome e nascimento mantendo o documento. | **Defeito confirmado**; virou P2-GERAL-08 na reauditoria e foi corrigido (ver rodada 2). O teste OBS-1 agora descreve o comportamento corrigido. |
 | OBS-2 sorteio reiniciado repetidamente | 5 reinícios e 3 "desfazer + sortear" sem limite; cada um fica na ata com motivo e a semente anterior revelada; o 1º lugar muda entre tentativas; a entidade não vê a ata antes da publicação. | Limitação de governança conhecida: a rastreabilidade existe, a prevenção não. Sugestões: mostrar no telão e no retrato publicado o número de reinícios/desfeitos; exigir segunda pessoa para reiniciar. |
 | OBS-3 upload | `%PDF-` seguido de HTML/script é aceito como PDF. Download sempre como anexo, `nosniff`, CSP `default-src 'self'`; formato declarado diferente do conteúdo é recusado (415). | Controle suficiente para demonstração; validação estrutural do PDF/imagem fica como melhoria antes de documentos reais. |
 | OBS-4 crachás sequenciais | Números 1..n, QR `W9-CRACHA:0001` sem assinatura; número digitado do grupo é aceito e a tela mostra nome e função para conferência visual; número de outro grupo e inexistente são recusados. | Limitação conhecida: identificador, não prova. Melhoria possível: código com MAC no QR. |
@@ -49,7 +49,41 @@ fase 2 105/105 com a reextração D5 dos 4 PDFs originais; fase 3 SQLite 36 + 1 
 fase 3 PostgreSQL 16 45/45; fase 2 PostgreSQL 16 12/12; fase 1 `validar-postgres.mjs` aprovado; Chromium fase 3 6/6 e
 fase 2 (ver log); motor `495d0ee8…a8505` conferido por `MOTOR.sha256`, raiz e fase 1 idênticos.
 
+## Rodada 2 — reauditoria de `7e0f170` (9,1/10; P2-GERAL-08 a P2-GERAL-14)
+
+Mesmo procedimento: testes novos escritos e rodados contra o código de `7e0f170` antes da correção
+(`logs/regressao-em-7e0f170.log`: 15 de 18 falham pelo motivo do relatório; os 3 que passam são guardas: troca de
+documento, mudança só de formatação e inscrição não aprovada). Uma correção por commit. Sem mudança de schema, sem
+remover gatilhos, sem tocar fases 1 e 2, workflow, PR #20, motor, fórmulas, assinatura ou regulamento.
+
+| Achado | Correção (commit) | Regressão |
+|---|---|---|
+| P2-GERAL-08 identidade do dançarino | `5dd93b7`. `chaveIdentidade` = documento normalizado + `~` + sha256 de (documento, nome canônico, nascimento). Situação do cartão, envios e autorização de menor passam a ser guardados por essa chave; mudou nome, nascimento ou documento, a aprovação anterior continua guardada (imutável) mas não vale para a pessoa nova: cartão volta a "faltando" com `reconferir`, autorização aparece como "dados anteriores, não vale". Histórico ganha `identidade_alterada` (campos, chave anterior e nova). | `identidade-dancarino.test.js` (9: só nome, só nascimento, troca de documento, menor→outro menor, adulto→menor, remoção e reinclusão, formatação, concorrência, unidade) |
+| P2-GERAL-09 governança do sorteio (parte técnica) | `4146a56`. Contador visível (rodada, reinícios, sorteios desfeitos, trocas) na tela, no telão e na ata; o retrato publicado, coberto pelo SHA-256, passa a conter todas as rodadas com motivo, quem, quando e a semente anterior. Motivo já era obrigatório. | `tentativas-ordem.test.js`; Chromium tela 19 (contador na ata) |
+| P2-GERAL-10 validação estrutural | `06dbdac`. `src/arquivo.js`: PNG (CRC de todos os chunks, IHDR, inflate até o tamanho exato, filtros, IEND final), JPEG (marcadores, DHT/DQT, decodificação Huffman completa no baseline, RST, EOI), PDF (cabeçalho, `%%EOF`, `startxref`, streams Flate com orçamento, sem criptografia nem ações ativas, catálogo e página). Limites de pixels e de descompressão. 415 `W9_FASE3_ARQUIVO_INVALIDO` em anexo, cartão e substituição. | `arquivo.test.js` (5); corpus de 93 arquivos reais gerados por Pillow, ImageMagick, reportlab e pypdf, 0 erros (`logs/p2-10-corpus-arquivos-reais.log`) |
+| P3-GERAL-11 QR do crachá | `a77ac2a`. QR = `W9-CRACHA:<nº>.<HMAC 128 bits>` com chave derivada do segredo do servidor (sem segredo o servidor não sobe). Etiqueta errada: 409. Leitura passa a "identificar" (mostra nome e função) e só grava com a confirmação "confere" do operador; "não confere" abre a divergência. Origem (QR ou digitado) registrada e contada. | `portaria.test.js` (P3-GERAL-11); Chromium tela 21 |
+| P2-GERAL-12 recuperação em PG16 | `b1d7d6f`. `deploy/fazer-backup.sh` (dump + inventário no mesmo snapshot + sha256) e `deploy/restaurar-backup.sh` (7 etapas fail-closed em banco novo: arquivo, papéis, permissões das três fases inclusive de banco, inventário e gatilhos, sha256 dos arquivos, runtime real com manifestos, HMAC e HTTP, relatório; volta à operação manual). | `restauracao.e2e.mjs` em PG16 (positivo + dump truncado, dump adulterado, banco existente, inventário divergente, chave errada, gatilho desabilitado) |
+| P3-GERAL-13 conferência histórica | `f172ae5`. A aprovação grava a conferência (sem o "onde" dos conflitos), a versão da configuração e a data de referência. A API devolve `conferencia_aprovacao` e `conferencia` (vigente) separadas, com a lista do que mudou; a tela mostra as duas. | `conferencia-aprovacao.test.js` (3); Chromium telas 17 e 18 |
+| P2-GERAL-14 dados pessoais (parte técnica) | `b833dba`. Inventário somente leitura por evento (`scripts/inventario-dados-pessoais.mjs`) e `docs/W9-FASE3-DADOS-PESSOAIS.md` (acesso por perfil, preservação dos resultados x documentos pessoais, decisões). Nada é apagado; gatilhos intactos. | `dados-pessoais.test.js` |
+
+Escolhas feitas sem decisão de negócio (conservadoras, revisáveis):
+- P2-08: remover e reincluir a MESMA pessoa (mesmo documento, nome e nascimento) reaproveita a aprovação anterior;
+  qualquer dado diferente exige nova análise. Aprovações antigas não são apagadas nem alteradas.
+- P2-08, política da autorização de menor: vale para a identidade e para o evento (data de referência da configuração).
+  Se a data de referência ou a regra mudar depois da aprovação, a conferência vigente mostra a diferença, mas a
+  aprovação não é reaberta sozinha.
+- P3-11: crachá impresso antes desta versão (QR sem etiqueta) continua legível como "digitado" e exige a mesma
+  confirmação do operador; vale reimprimir os crachás.
+
+Decisões pendentes do Will:
+1. P2-09: exigir segunda pessoa (perfil ou senha distinta) para reiniciar e desfazer? Limite de tentativas? Não se
+   aplica à ordem importada do MTG.
+2. P2-14: retenção, base legal, descarte ou anonimização, quem autoriza, backups e acesso a downloads (lista completa em
+   `docs/W9-FASE3-DADOS-PESSOAIS.md`).
+3. Proposta de job da fase 3 no CI (`docs/W9-FASE3-PROPOSTA-CI.md`): o workflow protegido não foi alterado.
+4. Continuam da rodada 1: reabertura formal de grupo liberado e inclusão depois da ordem publicada (hoje bloqueadas).
+
 ## O que continua fora
 PR #20 (perfil de portaria) altera o mesmo `importar-fase3.sh`; ao integrar os dois, manter a conferência de permissões
-deste PR. Fase 3 segue fora do CI obrigatório (workflow protegido, depende de autorização). README da fase 3 e comentário
-de `servidor.js` ainda dizem que o PostgreSQL é recusado (texto desatualizado já registrado, não alterado aqui).
+deste PR. Fase 3 segue fora do CI obrigatório (workflow protegido; job proposto em `docs/W9-FASE3-PROPOSTA-CI.md`). README da fase 3 e comentário
+de `servidor.js` foram corrigidos na rodada 2 (não dizem mais que o PostgreSQL é recusado).
