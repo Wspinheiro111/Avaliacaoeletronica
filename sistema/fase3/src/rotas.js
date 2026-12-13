@@ -1,4 +1,4 @@
-// Rotas HTTP da fase 3 (etapa 3A), montadas sobre o servidor da fase 1 (e da fase 2) sem editar nenhum deles.
+// Rotas HTTP da fase 3 (etapas 3A e 3B), montadas sobre o servidor da fase 1 (e da fase 2) sem editar nenhum deles.
 // Mesma origem, mesmas sessões (/api/login da fase 1), mesmos cabeçalhos de segurança.
 // Só trata /fase3/* (páginas) e /api/fase3/*; todo o resto segue para os manipuladores anteriores, intactos.
 import { readFileSync } from 'node:fs';
@@ -10,12 +10,19 @@ import {
   lerConfig, salvarConfig, listarEntidades, criarEntidade, reemitirPinEntidade, portal, criarInscricao, salvarDados, enviarInscricao,
   anexar, removerAnexo, baixarAnexo, detalhe, devolver, aprovar, definirPagamento, gestao, historicoInscricao, inscricoesAprovadas, TAMANHO_MAX_ANEXO,
 } from './inscricao.js';
+import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
 
 const ESTATICOS = {
   '/fase3/inscricao': ['inscricao.html', 'text/html; charset=utf-8'],
   '/fase3/inscricao.js': ['inscricao.js', 'text/javascript; charset=utf-8'],
   '/fase3/inscricoes': ['gestao.html', 'text/html; charset=utf-8'],
   '/fase3/gestao.js': ['gestao.js', 'text/javascript; charset=utf-8'],
+  '/fase3/ordem': ['ordem.html', 'text/html; charset=utf-8'],
+  '/fase3/ordem.js': ['ordem.js', 'text/javascript; charset=utf-8'],
+  '/fase3/ata': ['ata.html', 'text/html; charset=utf-8'],
+  '/fase3/ata.js': ['ata.js', 'text/javascript; charset=utf-8'],
+  '/fase3/telao-ordem': ['telao-ordem.html', 'text/html; charset=utf-8'],
+  '/fase3/telao-ordem.js': ['telao-ordem.js', 'text/javascript; charset=utf-8'],
   '/fase3/fase3.js': ['fase3.js', 'text/javascript; charset=utf-8'],
   '/fase3/fase3.css': ['fase3.css', 'text/css; charset=utf-8'],
 };
@@ -55,7 +62,18 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       const anx = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/anexos\/([^/]+)$/);
       const dl = path.match(/^\/api\/fase3\/anexos\/([^/]+)$/);
       const pin = path.match(/^\/api\/fase3\/entidades\/([^/]+)\/pin$/);
+      const ord = path.match(/^\/api\/fase3\/ordens\/([^/]+)(\/sortear|\/desfazer|\/trocar|\/reiniciar|\/importar|\/publicar)?$/);
       const agora = relogio();
+      if (m === 'GET' && path === '/api/fase3/ordens') return enviar(res, 200, leitura(() => listarOrdens(db, u))), true;
+      if (m === 'POST' && path === '/api/fase3/ordens') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => abrirOrdem(db, x, b))), true; }
+      if (m === 'GET' && path === '/api/fase3/minha-ordem') return enviar(res, 200, leitura(() => minhaOrdem(db, u))), true;
+      if (m === 'GET' && path === '/api/fase3/telao/ordens') return enviar(res, 200, leitura(() => telaoOrdens(db, u))), true;
+      if (ord) {
+        const [, idOrd, sub] = ord, acoes = { '/sortear': sortearProximo, '/desfazer': desfazerUltimo, '/trocar': trocarPosicoes, '/reiniciar': reiniciarOrdem, '/importar': importarOrdem, '/publicar': publicarOrdem };
+        if (m === 'GET' && !sub) return enviar(res, 200, leitura(() => detalheOrdem(db, u, idOrd))), true;
+        if (m === 'PUT' && !sub) { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => ajustarOrdem(db, x, idOrd, b))), true; }
+        if (m === 'POST' && sub) { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => acoes[sub](db, x, idOrd, b ?? {}))), true; }
+      }
       if (m === 'GET' && path === '/api/fase3/config') return enviar(res, 200, leitura(() => lerConfig(db, u))), true;
       if (m === 'PUT' && path === '/api/fase3/config') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfig(db, x, b?.config, b?.versao))), true; }
       if (m === 'GET' && path === '/api/fase3/entidades') return enviar(res, 200, leitura(() => listarEntidades(db, u))), true;
@@ -87,7 +105,7 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       if (res.headersSent) { res.end(); return true; }
       const status = Number.isInteger(e.status) ? e.status : 500;
       if (status === 500) console.error('fase3:', e);
-      enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}), ...(e.conferencia ? { conferencia: e.conferencia } : {}), ...(Number.isInteger(e.versao) ? { versao: e.versao } : {}) });
+      enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}), ...(e.conferencia ? { conferencia: e.conferencia } : {}), ...(Array.isArray(e.detalhes) ? { detalhes: e.detalhes } : {}), ...(Number.isInteger(e.versao) ? { versao: e.versao } : {}) });
       return true;
     }
   }

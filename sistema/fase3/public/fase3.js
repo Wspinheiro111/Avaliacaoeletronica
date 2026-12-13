@@ -1,6 +1,6 @@
 // Utilitários das telas da fase 3. Reaproveita a base das telas da fase 2 (login pela fase 1, sessão, perda de sessão,
 // montagem de nós só com texto) e acrescenta formatação de dinheiro, datas e leitura de arquivos.
-export { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao } from '/fase2/comum.js';
+export { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, repetir } from '/fase2/comum.js';
 import { h, sessao } from '/fase2/comum.js';
 
 export const reais = centavos => (Number(centavos ?? 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

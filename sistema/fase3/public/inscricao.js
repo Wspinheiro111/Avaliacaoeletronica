@@ -4,7 +4,7 @@ import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataH
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
-let dados = null, sel = null, passo = 3, form = null, mensagem = null, ocupado = false, geracao = 0;
+let dados = null, ordens = [], sel = null, passo = 3, form = null, mensagem = null, ocupado = false, geracao = 0;
 
 $('#sair').addEventListener('click', sair);
 document.addEventListener('w9-sessao-perdida', () => { dados = null; form = null; mensagem = null; geracao++; });
@@ -13,9 +13,9 @@ exigirLogin(['entidade'], s => { $('#usuario').textContent = 'Entidade: ' + s.no
 async function carregar() {
   const minha = ++geracao;
   try {
-    const d = await api('fase3/portal');
+    const [d, o] = await Promise.all([api('fase3/portal'), api('fase3/minha-ordem')]);
     if (minha !== geracao) return;
-    dados = d; $('#conexao').textContent = '● sincronizado';
+    dados = d; ordens = o; $('#conexao').textContent = '● sincronizado';
     $('#prazo').textContent = d.config ? '🗓 até ' + dataCurta(d.config.prazos.inscricao) : 'inscrições fechadas';
     if (!sel || !d.inscricoes.some(i => i.id === sel)) sel = d.inscricoes[0]?.id ?? null;
     desenhar();
@@ -69,11 +69,23 @@ function desenhar() {
       onclick: () => { if (form?.sujo && !confirm('Há alterações não salvas. Descartar?')) return; sel = x.id; form = null; desenhar(); } },
       x.modalidadeNome + ' · ' + (ROTULO_CATEGORIA[x.categoria] ?? x.categoria) + ' ', etiqueta(x.situacao))), novaInscricao()));
   const msg = mensagem ? h('div', { class: mensagem.tipo, id: 'mensagem' }, mensagem.texto) : null;
-  if (!i) return limpar(main, topo, msg, h('div', { class: 'card muted' }, dados.prazoAberto ? 'Escolha a modalidade e a categoria e crie a inscrição.' : 'Prazo de inscrição encerrado.'));
+  const ordem = cartaoOrdem();
+  if (!i) return limpar(main, topo, msg, ordem, h('div', { class: 'card muted' }, dados.prazoAberto ? 'Escolha a modalidade e a categoria e crie a inscrição.' : 'Prazo de inscrição encerrado.'));
   const passos = h('div', { class: 'passos' }, PASSOS.map((p, k) => h('button', { type: 'button', class: 'passo ' + (k + 1 === passo ? 'atual' : k + 1 < passo ? 'feito' : ''), 'data-passo': k + 1,
     onclick: () => { passo = k + 1; desenhar(); } }, (k + 1) + ' · ' + p)));
   const corpo = [passoEntidade, passoModalidade, passoGrupo, passoDocumentos, passoPagamento, passoConferir][passo - 1](i);
-  limpar(main, topo, msg, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, passos, corpo), lateral(i)));
+  limpar(main, topo, msg, ordem, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, passos, corpo), lateral(i)));
+}
+
+// Etapa 3B: posição e horário previstos de cada inscrição aprovada, depois que a organização publica a ordem.
+const SITUACAO_ORDEM = { aguardando: 'aguardando o sorteio', em_sorteio: 'sorteio em andamento', aguardando_mtg: 'aguardando a ordem oficial do MTG' };
+function cartaoOrdem() {
+  if (!ordens.length) return null;
+  return h('div', { class: 'card', id: 'minha-ordem' }, h('h2', {}, 'Ordem de apresentação'),
+    ordens.map(o => h('div', { class: 'ordem-entidade', 'data-ordem': o.inscricao_id }, h('span', {}, o.modalidadeNome + ' · ' + (ROTULO_CATEGORIA[o.categoria] ?? o.categoria)),
+      o.situacao === 'publicada' && o.posicao
+        ? h('span', {}, h('b', { class: 'pos' }, o.posicao + 'º'), ' de ' + o.total + ' · previsto ' + o.horario.data.split('-').reverse().slice(0, 2).join('/') + ' às ' + o.horario.hhmm)
+        : h('span', { class: 'muted' }, SITUACAO_ORDEM[o.situacao] ?? o.situacao))));
 }
 
 const marcar = () => { if (!form.sujo) { form.sujo = true; const s = $('#salvar'); if (s) s.textContent = 'Salvar rascunho (alterado)'; } };

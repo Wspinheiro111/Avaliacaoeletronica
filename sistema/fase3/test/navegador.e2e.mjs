@@ -106,3 +106,53 @@ test('Tela 17: outra conta não abre a tela da entidade e a sessão revogada lim
   assert.equal(await ent.p.locator('[data-inscricao]').count(), 0, 'dados da inscrição saem da tela');
   await avaliador.ctx.close(); await ent.ctx.close();
 });
+
+test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade vê a posição; ata e telão', { timeout: 120000 }, async t => {
+  const { base, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  const g = [];
+  for (const [nome, rt] of [['CTG Tela Um fictício', '3ª RT'], ['CTG Tela Dois fictício', '3ª RT'], ['CTG Tela Três fictício', '9ª RT']]) g.push(await aprovada(nome, rt));
+
+  const org = await pagina(base, '/fase3/ordem', 'coord', PIN_COORD);
+  await org.p.waitForSelector('#abrir-ordem');
+  await org.p.fill('#inicio', '2027-01-08T19:00');
+  await org.p.click('#abrir');
+  await org.p.waitForSelector('#cerimonia');
+  assert.match(await org.p.textContent('#cerimonia'), /Sorteando a posição 1 de 3/);
+  assert.match(await org.p.textContent('#semente'), /^[0-9a-f]{4}-[0-9a-f]{4}$/);
+  await org.p.click('#sortear'); await org.p.waitForSelector('tr[data-posicao="1"]');
+  assert.match(await org.p.textContent('#aovivo'), /ao vivo/);
+  await org.p.click('#sortear'); await org.p.waitForSelector('tr[data-posicao="2"]');
+  await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
+  assert.equal(await org.p.locator('tr[data-posicao="2"]').count(), 1, 'sem motivo não desfaz');
+  await org.p.fill('#motivo-desfazer', 'Teste de desfazer pela tela');
+  await org.p.click('#desfazer'); await org.p.waitForFunction(() => !document.querySelector('tr[data-posicao="2"]'));
+  for (let k = 2; k <= 3; k++) { await org.p.click('#sortear'); await org.p.waitForSelector(`tr[data-posicao="${k}"]`); }
+  assert.deepEqual(await org.p.locator('#posicoes tr[data-posicao] td:last-child').allTextContents(), ['19:00', '19:30', '20:00']);
+  // Combinado antes do sorteio (ex.: o grupo Três dança primeiro): a coordenação troca posições, com motivo na ata.
+  const posTres = Number(await org.p.locator('#posicoes tr[data-posicao]', { hasText: 'CTG Tela Três fictício' }).getAttribute('data-posicao'));
+  if (posTres !== 1) {
+    await org.p.fill('#troca-a', '1'); await org.p.fill('#troca-b', String(posTres)); await org.p.fill('#motivo-troca', 'Combinado antes: menores (teste)');
+    await org.p.click('#trocar-btn'); await org.p.waitForSelector('#mensagem.sucesso');
+  }
+  assert.match(await org.p.textContent('tr[data-posicao="1"]'), /CTG Tela Três fictício/);
+
+  // Telão (a própria organização pode abrir): vê as posições, sem semente.
+  const tel = await pagina(base, '/fase3/telao-ordem', 'coord', PIN_COORD);
+  await tel.p.waitForSelector('.telao-pos');
+  assert.equal(await tel.p.locator('.telao-pos').count(), 3);
+
+  await org.p.click('#publicar'); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.match(await org.p.textContent('#titulo-ordem + span'), /Publicada/);
+  assert.match(await org.p.textContent('#semente'), /^[0-9a-f]{32}$/, 'semente revelada');
+  await org.p.click('#link-ata'); // mesma aba: a sessão fica no sessionStorage da aba
+  await org.p.waitForSelector('#ata-registro');
+  const txtAta = await org.p.textContent('#ata');
+  assert.match(txtAta, /Teste de desfazer pela tela/); assert.match(txtAta, /Resumo SHA-256 da ordem publicada/); if (posTres !== 1) assert.match(txtAta, /Combinado antes: menores \(teste\)/);
+
+  const ent = await pagina(base, '/fase3/inscricao', g[2].conta, g[2].pin);
+  await ent.p.waitForSelector('#minha-ordem');
+  assert.match(await ent.p.textContent('#minha-ordem'), /1º de 3 · previsto 08\/01 às 19:00/);
+  assert.deepEqual([...org.erros, ...tel.erros, ...ent.erros], []);
+  await org.ctx.close(); await tel.ctx.close(); await ent.ctx.close();
+});

@@ -51,10 +51,22 @@ export async function iniciar(t) {
   const coord = await login('coord', PIN_COORD);
   // Abre inscrições e cria uma entidade; devolve o token da entidade.
   const abrir = async (config = configExemplo()) => { const r = await req('/api/fase3/config', 'PUT', { versao: 0, config }, coord); if (r.status !== 200) throw Error(JSON.stringify(r.dados)); return r.dados; };
-  const novaEntidade = async (nome = 'CTG fictício ' + (++seq), conta = 'ctg' + seq + 'x') => {
-    const r = await req('/api/fase3/entidades', 'POST', { nome, cidade: 'Cidade fictícia', regiao: '7ª RT', estado: 'RS', login: conta }, coord);
+  const novaEntidade = async (nome = 'CTG fictício ' + (++seq), conta = 'ctg' + seq + 'x', regiao = '7ª RT') => {
+    const r = await req('/api/fase3/entidades', 'POST', { nome, cidade: 'Cidade fictícia', regiao, estado: 'RS', login: conta }, coord);
     if (r.status !== 201) throw Error(JSON.stringify(r.dados));
-    return { ...r.dados, token: await login(conta, r.dados.pin) };
+    return { ...r.dados, conta, token: await login(conta, r.dados.pin) };
   };
-  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade };
+  // Etapa 3B: entidade nova com inscrição APROVADA (dados válidos, pagamento confirmado). Documentos únicos por entidade.
+  let docBase = 1000;
+  const aprovada = async (nome, regiao = '7ª RT', modalidade = 'dancas_tradicionais', categoria = 'adulta') => {
+    const conta = 'apr' + (++seq) + 'x', e = await novaEntidade(nome, conta, regiao);
+    let r = await req('/api/fase3/inscricoes', 'POST', { modalidade, categoria }, e.token); let i = r.dados;
+    r = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(4, docBase), versao: i.versao }, e.token); i = r.dados; docBase += 10;
+    r = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token); i = r.dados;
+    r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); i = r.dados;
+    r = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
+    if (r.status !== 200) throw Error('aprovar: ' + JSON.stringify(r.dados));
+    return { ...e, inscricao: r.dados };
+  };
+  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade, aprovada };
 }

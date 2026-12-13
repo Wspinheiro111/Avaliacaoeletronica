@@ -1,4 +1,4 @@
-// Tabelas aditivas da fase 3 (etapa 3A: inscrição das entidades e gestão das inscrições).
+// Tabelas aditivas da fase 3 (etapa 3A: inscrição das entidades e gestão das inscrições; etapa 3B: ordem de apresentação).
 // Nenhuma tabela, gatilho ou coluna da fase 1 ou da fase 2 é alterada: a fase 3 só LÊ evento, usuario e sessao
 // e só INSERE contas de perfil 'entidade' (perfil já previsto no CHECK de usuario da fase 1).
 // SQLite somente. Levar estas tabelas para o PostgreSQL (schema próprio, manifesto, permissões) depende de alinhamento:
@@ -6,7 +6,7 @@
 import { fail } from './erros.js';
 
 export const CODIGO_PG_PENDENTE = 'W9_FASE3_PG_PENDENTE';
-export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico'];
+export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico', 'f3_ordem', 'f3_ordem_posicao', 'f3_ordem_registro'];
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS f3_config_inscricao(
@@ -105,11 +105,83 @@ CREATE TRIGGER IF NOT EXISTS f3_historico_sem_delete BEFORE DELETE ON f3_histori
 CREATE INDEX IF NOT EXISTS f3_inscricao_evento ON f3_inscricao(evento_id, situacao);
 CREATE INDEX IF NOT EXISTS f3_anexo_inscricao ON f3_anexo(inscricao_id);
 CREATE INDEX IF NOT EXISTS f3_historico_inscricao ON f3_historico(inscricao_id);
+
+-- Etapa 3B: ordem de apresentação (tela 19). Uma ordem por modalidade e categoria do evento.
+-- modo 'sorteio' (rodeios: o sistema sorteia com semente comprometida) ou 'importada' (ENART: ordem oficial do MTG).
+-- Publicada, a ordem e as posições ficam travadas. O registro da cerimônia só aceita inclusão.
+CREATE TABLE IF NOT EXISTS f3_ordem(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  modalidade TEXT NOT NULL,
+  categoria TEXT NOT NULL,
+  modo TEXT NOT NULL CHECK(modo IN ('sorteio','importada')),
+  situacao TEXT NOT NULL CHECK(situacao IN ('aberta','publicada')),
+  semente TEXT,
+  compromisso TEXT,
+  participantes TEXT NOT NULL,
+  regras TEXT NOT NULL,
+  inicio TEXT NOT NULL,
+  tempo_min INTEGER NOT NULL CHECK(tempo_min BETWEEN 1 AND 180),
+  troca_min INTEGER NOT NULL CHECK(troca_min BETWEEN 0 AND 120),
+  presentes TEXT NOT NULL,
+  versao INTEGER NOT NULL CHECK(versao >= 1),
+  criado_em TEXT NOT NULL,
+  criado_por TEXT NOT NULL,
+  publicado_em TEXT,
+  publicado_por TEXT,
+  publicado TEXT,
+  hash_publicado TEXT,
+  UNIQUE(evento_id, modalidade, categoria),
+  CHECK((modo='sorteio' AND semente IS NOT NULL AND compromisso IS NOT NULL) OR (modo='importada' AND semente IS NULL AND compromisso IS NULL)),
+  CHECK(situacao='aberta' OR (publicado_em IS NOT NULL AND publicado IS NOT NULL AND hash_publicado IS NOT NULL)),
+  FOREIGN KEY(evento_id, criado_por) REFERENCES usuario(evento_id, id)
+);
+CREATE TRIGGER IF NOT EXISTS f3_ordem_sem_delete BEFORE DELETE ON f3_ordem BEGIN SELECT RAISE(ABORT,'ordem não é apagada'); END;
+CREATE TRIGGER IF NOT EXISTS f3_ordem_publicada BEFORE UPDATE ON f3_ordem WHEN OLD.situacao='publicada'
+  BEGIN SELECT RAISE(ABORT,'ordem publicada é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_ordem_versao BEFORE UPDATE ON f3_ordem WHEN NEW.versao <> OLD.versao + 1
+  BEGIN SELECT RAISE(ABORT,'versão da ordem deve avançar de 1 em 1'); END;
+CREATE TRIGGER IF NOT EXISTS f3_ordem_identidade BEFORE UPDATE OF id, evento_id, modalidade, categoria, criado_em, criado_por ON f3_ordem
+  BEGIN SELECT RAISE(ABORT,'identidade da ordem é imutável'); END;
+
+CREATE TABLE IF NOT EXISTS f3_ordem_posicao(
+  ordem_id TEXT NOT NULL REFERENCES f3_ordem(id),
+  posicao INTEGER NOT NULL CHECK(posicao >= 1),
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  origem TEXT NOT NULL CHECK(origem IN ('sorteio','importada')),
+  sorteio_n INTEGER,
+  regra TEXT NOT NULL,
+  alerta INTEGER NOT NULL DEFAULT 0 CHECK(alerta IN (0,1)),
+  PRIMARY KEY(ordem_id, posicao),
+  UNIQUE(ordem_id, inscricao_id)
+);
+CREATE TRIGGER IF NOT EXISTS f3_posicao_ins BEFORE INSERT ON f3_ordem_posicao
+  WHEN (SELECT situacao FROM f3_ordem WHERE id=NEW.ordem_id) IS NOT 'aberta'
+  BEGIN SELECT RAISE(ABORT,'ordem publicada é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_posicao_upd BEFORE UPDATE ON f3_ordem_posicao
+  WHEN (SELECT situacao FROM f3_ordem WHERE id=OLD.ordem_id) IS NOT 'aberta'
+  BEGIN SELECT RAISE(ABORT,'ordem publicada é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_posicao_del BEFORE DELETE ON f3_ordem_posicao
+  WHEN (SELECT situacao FROM f3_ordem WHERE id=OLD.ordem_id) IS NOT 'aberta'
+  BEGIN SELECT RAISE(ABORT,'ordem publicada é imutável'); END;
+
+CREATE TABLE IF NOT EXISTS f3_ordem_registro(
+  ordem_id TEXT NOT NULL REFERENCES f3_ordem(id),
+  evento_id TEXT NOT NULL,
+  usuario_id TEXT NOT NULL,
+  acao TEXT NOT NULL,
+  detalhe TEXT NOT NULL,
+  em TEXT NOT NULL,
+  FOREIGN KEY(evento_id, usuario_id) REFERENCES usuario(evento_id, id)
+);
+CREATE TRIGGER IF NOT EXISTS f3_ordem_registro_sem_update BEFORE UPDATE ON f3_ordem_registro BEGIN SELECT RAISE(ABORT,'registro só aceita inclusão'); END;
+CREATE TRIGGER IF NOT EXISTS f3_ordem_registro_sem_delete BEFORE DELETE ON f3_ordem_registro BEGIN SELECT RAISE(ABORT,'registro só aceita inclusão'); END;
+CREATE INDEX IF NOT EXISTS f3_ordem_registro_ordem ON f3_ordem_registro(ordem_id);
 `;
 
 export function instalarFase3(db) {
   if (db?.backend === 'postgresql') {
-    fail(500, 'Fase 3 (etapa 3A) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
+    fail(500, 'Fase 3 (etapas 3A e 3B) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
   }
   db.exec(DDL);
   return db;
