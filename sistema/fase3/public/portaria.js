@@ -82,7 +82,7 @@ function conferencia() {
     h('table', { id: 'crachas' }, h('tr', {}, ['Crachá', 'Nome', 'Função', 'Situação'].map(t => h('th', {}, t))),
       g.crachas.map(c => h('tr', { 'data-cracha': c.numero },
         h('td', {}, h('b', {}, String(c.numero).padStart(4, '0'))), h('td', {}, c.nome), h('td', {}, c.funcaoNome),
-        h('td', {}, c.conferido_em ? h('span', { class: 'tag t-ok', 'data-situacao': 'conferido' }, c.origem === 'digitado' ? 'conferido · digitado' : 'conferido') : h('span', { class: 'tag t-conferir', 'data-situacao': 'aguardando' }, 'aguardando')))),
+        h('td', {}, c.conferido_em ? h('span', { class: 'tag t-ok', 'data-situacao': 'conferido', 'data-origem': c.origem }, c.origem === 'digitado' ? 'conferido · digitado' : c.origem === 'legado_nao_identificado' ? 'conferido · origem não registrada' : 'conferido') : h('span', { class: 'tag t-conferir', 'data-situacao': 'aguardando' }, 'aguardando')))),
       g.inativos.map(c => h('tr', { 'data-cracha': c.numero, class: 'linha-erro' },
         h('td', {}, h('b', {}, String(c.numero).padStart(4, '0'))), h('td', {}, c.nome, h('div', { class: 'muted' }, c.motivo_inativacao ?? '')), h('td', {}, '—'),
         h('td', {}, h('span', { class: 'tag t-urgente', 'data-situacao': 'nao_consta' }, 'não consta na lista'))))));
@@ -102,6 +102,7 @@ function lateral() {
     h('div', { class: 'card resumo', id: 'contagem' }, h('h2', {}, 'Conferência do grupo'),
       h('div', {}, h('span', {}, 'Crachás conferidos'), h('b', { id: 'conferidos' }, g.conferidos + ' / ' + g.total)),
       g.digitados ? h('div', {}, h('span', {}, 'Por número digitado'), h('b', { id: 'digitados' }, String(g.digitados))) : null,
+      g.origem_nao_identificada ? h('div', {}, h('span', {}, 'Origem da leitura não registrada (anterior ao QR autenticado)'), h('b', { id: 'origem-nao-identificada' }, String(g.origem_nao_identificada))) : null,
       h('div', {}, h('span', {}, 'Divergências abertas'), h('b', {}, String(abertas.length))),
       h('div', {}, h('span', {}, 'Substituições aprovadas'), h('b', {}, String(g.substituicoes)))),
     ...g.divergencias.map(d => h('div', { class: 'card', 'data-divergencia': d.id, style: d.situacao === 'aberta' ? 'border:2px solid #c8562b' : '' },

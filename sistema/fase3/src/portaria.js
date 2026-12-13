@@ -102,8 +102,11 @@ const crachasAtivos = (db, r) => all(db, `SELECT c.numero,c.nome,c.funcao,c.pess
   .map(c => ({ ...c, codigo: codigoCracha(c.numero), funcaoNome: FUNCOES[c.funcao] }));
 
 // Como cada crachá foi conferido ('qr' ou 'digitado'), pelo histórico (a tabela de leituras é só inclusão e não muda).
+// Reauditoria 3, P3-GERAL-15: leitura anterior ao registro da origem (sem `origem` no histórico) NÃO é apresentada como
+// QR autenticado: vira 'legado_nao_identificado'.
+export const ORIGEM_LEGADA = 'legado_nao_identificado';
 const origensDasLeituras = (db, r) => new Map(all(db, "SELECT detalhe FROM f3_historico WHERE inscricao_id=? AND acao='portaria_conferido'", r.id)
-  .map(h => JSON.parse(h.detalhe)).map(d => [d.codigo, d.origem ?? 'qr']));
+  .map(h => JSON.parse(h.detalhe)).map(d => [d.codigo, d.origem === 'qr' || d.origem === 'digitado' ? d.origem : ORIGEM_LEGADA]));
 
 export function portariaDoGrupo(db, u, inscricaoId) {
   coordenacao(u);
@@ -120,7 +123,7 @@ export function portariaDoGrupo(db, u, inscricaoId) {
   const substituicoes = get(db, "SELECT COUNT(*) n FROM f3_substituicao WHERE inscricao_id=? AND situacao='aprovada'", r.id).n;
   return { inscricao: { id: r.id, entidade: e?.nome ?? null, cidade: e?.cidade ?? null, regiao: e?.regiao ?? null, modalidade: r.modalidade, categoria: r.categoria },
     crachas, inativos, divergencias, substituicoes, total: crachas.length, conferidos: crachas.filter(c => c.conferido_em).length,
-    digitados: crachas.filter(c => c.origem === 'digitado').length,
+    digitados: crachas.filter(c => c.origem === 'digitado').length, origem_nao_identificada: crachas.filter(c => c.origem === ORIGEM_LEGADA).length,
     abertas: divergencias.filter(d => d.situacao === 'aberta').length,
     liberacao: lib ? { em: lib.em, por: nomeDe(lib.usuario_id), observacao: lib.observacao, resumo: JSON.parse(lib.resumo) } : null };
 }
