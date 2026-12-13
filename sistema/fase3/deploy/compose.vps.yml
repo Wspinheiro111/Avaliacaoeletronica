@@ -1,6 +1,6 @@
 # Sistema integrado (fases 1, 2 e 3) em https://avaliacao.w9sistemas.com.br, VPS Hostinger atrás do Traefik.
 # Mesmo projeto Docker e mesmos volumes da demonstração das fases 1 e 2 (sistema/fase2/deploy/compose.vps.yml), mais:
-#   * importar-fase3: backup do banco (pg_dump, volume `dados`) e schema w9_fase3, só se ainda não existir;
+#   * importar-fase3: backup do banco (pg_dump, volume `dados`) e schema w9_fase3 se ainda não existir; confere/completa as permissões;
 #   * app: ponto de entrada da fase 3 (fase3/src/servidor.js = servidor integrado das fases 1 e 2 + rotas da fase 3);
 #   * verificar: verificação da fase 2 sem mudanças + rotas da fase 3.
 # Reversão: voltar este projeto ao compose da fase 2 com o W9_REF anterior (o schema w9_fase3 fica, sem uso, ou sai com
