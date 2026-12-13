@@ -34,7 +34,8 @@ async function ambiente(t) {
   psql(banco, '-v', 'runtime_role=w9_runtime', '-f', join(RAIZ, 'sistema/fase1/sql/permissoes-runtime.sql'));
   psql(banco, '-v', 'runtime_role=w9_runtime', '-f', join(RAIZ, 'sistema/fase2/sql/fase2-permissoes-runtime.sql'));
   const dados = mkdtempSync(join(tmpdir(), 'w9-dados-'));
-  writeFileSync(join(dados, 'importado'), 'teste\n'); writeFileSync(join(dados, 'admin.pw'), 'nao-usada-trust\n');
+  writeFileSync(join(dados, 'importado'), 'teste\n'); // Senha do administrador: a do ambiente quando houver (CI com senha); localmente, com trust, não é usada.
+  writeFileSync(join(dados, 'admin.pw'), (process.env.PGPASSWORD || 'nao-usada-trust') + '\n');
   t.after(() => {
     rmSync(dados, { recursive: true, force: true });
     psql('postgres', '-c', `DROP DATABASE IF EXISTS ${banco} WITH (FORCE)`);

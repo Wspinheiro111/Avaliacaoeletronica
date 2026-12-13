@@ -20,7 +20,8 @@ export const EM_PG = process.env.W9_FASE3_PG === '1';
 // e devolve a mensagem do gatilho; o runtime, que só recebe o código do erro, é exercitado pelas rotas.
 function bancoProprietario(runtime) {
   const { qualificar } = adaptadorPg(TABELAS);
-  const lit = v => v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : "'" + String(v).replaceAll("'", "''") + "'";
+  // Arquivo (Buffer) vai em base64, como no adaptador do runtime (coluna conteudo é TEXT base64 no PostgreSQL).
+  const lit = v => v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : v instanceof Uint8Array ? "'" + Buffer.from(v).toString('base64') + "'" : "'" + String(v).replaceAll("'", "''") + "'";
   const executar = (sql, params, linhas) => {
     let i = 0; const corpo = qualificar(sql).replace(/\?/g, () => lit(params[i++]));
     const comando = 'SET search_path = w9_avaliacao, pg_catalog; ' + (linhas ? `SELECT coalesce(jsonb_agg(x), '[]') FROM (${corpo}) x` : corpo);
