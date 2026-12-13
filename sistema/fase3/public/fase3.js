@@ -50,7 +50,7 @@ export function conferenciasDaAprovacao(i) {
   return [
     h('h3', { id: 'conf-aprovacao' }, 'Na aprovação (' + new Date(a.em).toLocaleString('pt-BR') + (a.config_versao ? ', configuração v' + a.config_versao : '') + ')'),
     a.registrada ? listaConferencia({ itens: a.itens }) : h('div', { class: 'muted' }, 'Aprovada antes de a conferência ser gravada na aprovação: só a data e a versão da configuração ficaram registradas.'),
-    h('h3', { id: 'conf-vigente' }, 'Pelas regras e dados vigentes hoje'),
+    h('h3', { id: 'conf-vigente' }, i.conferencia.base_conferencia === 'composicao_vigente' ? 'Pelas regras vigentes hoje, com a composição atual do grupo (substituições aprovadas)' : 'Pelas regras e dados vigentes hoje'),
     mudou?.length ? h('div', { class: 'aviso', id: 'conf-mudou' }, 'Mudou desde a aprovação: ' + i.conferencia.itens.filter(x => mudou.includes(x.id)).map(x => x.rotulo).concat(mudou.filter(k => !i.conferencia.itens.some(x => x.id === k))).join('; ') + '. A aprovação continua valendo; a organização decide se algo precisa ser revisto.') : null,
     listaConferencia(i.conferencia)];
 }

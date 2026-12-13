@@ -7,7 +7,7 @@ import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { conferir, calcularTaxa, normalizarDocumento, dataValida, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
-import { dancarinosVigentes } from './vigente.js';
+import { dancarinosVigentes, dadosVigentes } from './vigente.js';
 import { criarContaEntidade } from './esquema.js';
 import { validarArquivo, CODIGO_ARQUIVO_INVALIDO } from './arquivo.js';
 
@@ -179,12 +179,21 @@ export function mapaConflitos(db, r) {
 // Reauditoria P2-GERAL-08: a autorização de menor guarda a chave de IDENTIDADE do dançarino (chaveIdentidade). Na tela,
 // `referencia` mostra só o documento e `identidade_atual` diz se o anexo é da pessoa que está hoje na lista; anexo de dados
 // anteriores continua guardado (imutável) mas não vale na conferência.
+// Reauditoria 3, P3-GERAL-16: na inscrição APROVADA a conferência "vigente" usa a COMPOSIÇÃO ATUAL do grupo (lista da
+// inscrição com as substituições aprovadas aplicadas, dadosVigentes) e as autorizações de menor dos substitutos (anexadas
+// ao pedido de substituição aprovado). A conferência da inscrição original é a gravada na aprovação
+// (conferencia_aprovacao). `base_conferencia` diz qual composição foi usada. `dados` continua sendo a inscrição original.
+const autorizacoesDosSubstitutos = (db, r) => all(db, `SELECT s.entra FROM f3_substituicao s WHERE s.inscricao_id=? AND s.situacao='aprovada'
+  AND EXISTS(SELECT 1 FROM f3_substituicao_anexo x WHERE x.substituicao_id=s.id AND x.tipo='autorizacao_menor')`, r.id).map(s => chaveIdentidade(JSON.parse(s.entra)));
 function avaliar(db, r, config, { revelarConflitos }) {
-  const dados = JSON.parse(r.dados), chaves = new Set(dados.dancarinos.map(chaveIdentidade).filter(Boolean));
+  const dados = JSON.parse(r.dados), composicaoVigente = r.situacao === 'aprovada';
+  const conferidos = composicaoVigente ? dadosVigentes(db, r) : dados, chaves = new Set(conferidos.dancarinos.map(chaveIdentidade).filter(Boolean));
   const anexos = anexosAtivos(db, r.id).map(a => a.tipo === 'autorizacao_menor' ? { ...a, chave: a.referencia, referencia: documentoDaChave(a.referencia), identidade_atual: chaves.has(a.referencia) } : a);
   const regra = config?.modalidades.find(m => m.id === r.modalidade && m.categorias.includes(r.categoria));
   const autorizacoes = new Set(anexos.filter(a => a.tipo === 'autorizacao_menor').map(a => a.chave));
-  const c = conferir(dados, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, revelarConflitos });
+  if (composicaoVigente) for (const k of autorizacoesDosSubstitutos(db, r)) autorizacoes.add(k);
+  const c = conferir(conferidos, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, revelarConflitos });
+  c.base_conferencia = composicaoVigente ? 'composicao_vigente' : 'inscricao';
   if (!regra) {
     c.itens.unshift({ id: 'modalidade', rotulo: 'Modalidade e categoria abertas pela organização', estado: 'bloqueio', detalhe: 'Fora da configuração vigente' });
     c.bloqueios++; c.podeEnviar = false; c.podeAprovar = false;
