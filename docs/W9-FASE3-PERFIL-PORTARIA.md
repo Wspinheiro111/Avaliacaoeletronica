@@ -23,7 +23,7 @@ arquivo com "assinatura" no nome, `test/assinatura-individual.test.js`, entra po
 final esperada do schema (`user_version,8)` → `user_version,9)`); qualquer outra linha alterada reprova.
 
 ## Fase 3 — tela 21 com o perfil novo
-- A conta `portaria` opera a tela 21: painel, grupo, ler crachá, registrar divergência, **decidir divergência** (impedir ou
+- A conta `portaria` opera a tela 21: painel, grupo, ler e confirmar crachá, registrar divergência, **decidir divergência** (impedir ou
   liberar com justificativa) e liberar o grupo. A organização (`coordenador`) continua podendo fazer tudo isso.
 - Só a organização: emitir crachás, imprimir crachás, criar conta de portaria e gerar novo PIN.
 - Contas: `GET/POST /api/fase3/portaria/contas` (`nome`, `login`) e `POST /api/fase3/portaria/contas/:id/pin`. O PIN volta uma
@@ -59,3 +59,16 @@ Reverter na VPS: `fase3-postgres-v2-reverter.sql`, apagar contas de portaria (co
 3. `f3_criar_conta_portaria`: SECURITY DEFINER, sem EXECUTE para PUBLIC nem papéis da Data API.
 4. Escopo do perfil: a portaria decide divergências (escolha feita aqui; dá para restringir à organização se o Will preferir).
 5. Exceção fechada do teste de isolamento para `assinatura-individual.test.js`.
+
+## Adaptação à main depois da auditoria geral (13/12/2026)
+O PR #21 (auditoria geral, aprovado pelo GPT na rodada 4) entrou na main (`0b05da9`) e mudou a tela 21. Com o OK do Will,
+a main foi mesclada neste PR (merge `d508d44`, sem reescrever o histórico) e os 9 conflitos foram resolvidos assim:
+- **Ler + confirmar** (P3-GERAL-11 da main): ler o crachá só identifica a pessoa; a entrada vale quando o operador confirma
+  pessoa e documento (`POST .../confirmar` com `identidade: "confere"`). A conta `portaria` faz as duas coisas, como a
+  organização. QR com etiqueta HMAC e origem (`qr`, `digitado`, `legado_nao_identificado`) valem igual para os dois perfis.
+- `operaPortaria` (portaria ou coordenador) protege painel, grupo, ler, confirmar, divergência, decidir e liberar; emitir e
+  imprimir crachás, contas e PIN seguem só com a organização.
+- `deploy/importar-fase3.sh`: estrutura recuperável da main (P2-GERAL-04: backup antes de qualquer mudança, cada etapa só
+  se faltar, permissões conferidas antes de gravar os marcadores) com as etapas deste PR (fase 1 v9 e `w9_fase3` v2).
+  `sql/fase3-permissoes-conferir.sql` passou a conferir também `EXECUTE` em `f3_criar_conta_portaria`.
+- Testes do perfil (`test/portaria-perfil.test.js` e o Chromium da tela 21 com a conta de portaria) usam o fluxo ler + confirmar.
