@@ -20,8 +20,8 @@ Outros perfis (avaliador, revisor, telão) recebem 403 nas rotas de inscrição,
 o telão vê só a ordem (nome da entidade, cidade, região, horário). Downloads saem como anexo, com `nosniff` e CSP.
 
 ## Feito nesta rodada (técnico)
-- `scripts/inventario-dados-pessoais.mjs`: inventário por evento, SOMENTE LEITURA e só contagens (inscrições por
-  situação, pessoas nas listas, autorizações vigentes, anexos marcados como removidos mas guardados, linhas, período e
+- `scripts/inventario-dados-pessoais.mjs`: inventário por evento, só contagens (inscrições por
+  situação, pessoas nas listas, autorizações, anexos marcados como removidos mas guardados, linhas, período e
   bytes por tabela). Nunca imprime nome, documento, nascimento ou arquivo. Teste: `test/dados-pessoais.test.js`.
 - Backups (P2-GERAL-12) contêm todos esses dados: `fazer-backup.sh` grava pasta 0700 e arquivos 0600; a restauração
   só ocorre em banco novo e não imprime dados.
@@ -36,6 +36,37 @@ resultados. Como as tabelas têm exclusão bloqueada por gatilho (exigência da 
 procedimento próprio, administrativo e registrado (por exemplo, função de banco executada só pelo proprietário que
 substitui o conteúdo por um marcador e grava quem, quando e por quê), sem desligar os gatilhos para os demais
 caminhos. Esse procedimento NÃO foi implementado: depende das decisões abaixo.
+
+## Rodada 3 (reauditoria de `c7de1cc`): técnico feito
+- O inventário é de fato SOMENTE LEITURA. A CLI não usa mais `openConfiguredDb` nem `instalarFase3` no SQLite (que
+  criavam um arquivo de 450 KB num caminho inexistente): exige que o arquivo exista, abre em `readOnly`, confere tabelas e
+  colunas e recusa schema incompleto sem alterar o arquivo (nem `-wal`/`-shm`). No PostgreSQL o runtime abre com os
+  manifestos conferidos, o schema `w9_fase3` é só verificado e a leitura roda numa transação de leitura; banco
+  inexistente ou sem os schemas é recusado.
+- Autorizações de menor separadas: **guardadas** (todas), **vigentes** (presas à identidade de quem está hoje na lista
+  vigente, já com substituições aprovadas), **obsoletas** (não removidas, mas de identidade que saiu da lista: dados
+  mudaram, substituição ou referência legada) e **removidas** (marcadas pela entidade, arquivo guardado); as anexadas a
+  pedidos de substituição aparecem à parte.
+- Testes: `test/dados-pessoais.test.js` (SQLite e PG16).
+
+## Proposta de política (rodada 3): retenção, acesso, downloads, descarte e backups
+Diretrizes do auditor, com a sugestão de prazos dada ao Will em 13/12/2026. **Nada disto está ativo** e nenhum dado foi
+apagado: os prazos são sugestão, dependem da confirmação do Will, e a base legal (LGPD) precisa ser validada por
+advogado. Nenhum gatilho foi alterado.
+
+| Categoria | Diretriz | Sugestão (a confirmar) |
+|---|---|---|
+| Resultados (fichas assinadas, classificações, manifestos, ordem publicada, ata, históricos) | preservados | guardar sem prazo: são o registro oficial e não dependem dos arquivos pessoais |
+| Documentos pessoais (cartões, comprovantes, listas com nascimento e documento) | limitados à finalidade | guardar até o fim do evento mais o prazo de recurso (sugestão: 90 dias); depois, descarte autorizado |
+| Dados e autorizações de menores | acesso restrito | só a coordenação abre (nem portaria, nem outros perfis); mesmo prazo, descarte prioritário |
+| Downloads de documento pessoal | registrados | gravar quem baixou, quando e para quê (finalidade escolhida numa lista curta); hoje a leitura não grava nada |
+| Descarte | autorizado e auditado | procedimento administrativo do proprietário do banco, com autorização do responsável, que troca o conteúdo por um marcador e grava quem, quando, por quê e o sha256 do que saiu; nunca desligando os gatilhos para os demais caminhos |
+| Backups | com expiração | manter os dos últimos 30 dias e um por evento encerrado; backups com dados pessoais seguem o mesmo prazo de descarte (expiram junto) |
+| Base legal | validada juridicamente | finalidade e base legal declaradas à entidade e aos responsáveis, revistas por advogado antes de ativar |
+
+Implementação prevista depois da confirmação (cada item com teste, em PR próprio): registro de download (tabela
+append-only `f3_download` e rota que exige finalidade), restrição dos documentos de menores à coordenação, função de
+descarte do proprietário com registro, e rotina de expiração de backups em `deploy/`.
 
 ## Decisões pendentes do Will (nada disso foi escolhido por conta própria)
 1. Prazo de retenção de cada categoria: listas de dançarinos, autorizações de menor, comprovantes, cartões, crachás e
