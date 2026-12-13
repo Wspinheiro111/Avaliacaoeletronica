@@ -70,6 +70,7 @@ export function proximaPosicao({ semente, ordemId, n, participantes, colocados, 
 }
 
 // ---------------------------------------------------------------- ordem oficial importada (ENART)
+const exato = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
 const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 // Texto colado da planilha ou digitado: uma linha por grupo, "posição; entidade" ou só "entidade" na ordem.
@@ -77,14 +78,21 @@ const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
 export function lerOrdemImportada(texto, participantes) {
   if (typeof texto !== 'string' || texto.length > 20000) return { erros: ['Cole a ordem oficial (até 20.000 caracteres)'] };
   const linhas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const porNome = new Map(participantes.map(p => [normalizar(p.entidade), p]));
+  // Auditoria geral P3-GERAL-07: nomes que só ficam iguais depois de normalizados ("CTG São José" e "CTG Sao Jose") não são
+  // resolvidos em silêncio. O nome exato (espaços internos unificados) desambigua; a forma normalizada só vale quando é única.
+  const agrupar = chave => { const m = new Map(); for (const p of participantes) { const k = chave(p.entidade); m.set(k, [...(m.get(k) ?? []), p]); } return m; };
+  const porExato = agrupar(exato), porNome = agrupar(normalizar);
+  const descrever = ps => ps.map(p => p.entidade + (p.cidade ? ' (' + p.cidade + ')' : '')).join(' e ');
   const erros = [], itens = [];
   linhas.forEach((l, i) => {
     const m = /^(\d{1,4})\s*(?:[;\t,.)º°-]|\s)\s*(.+)$/.exec(l);
     const posicao = m ? Number(m[1]) : null, nome = (m ? m[2] : l).split(/[;\t]/)[0].trim();
-    const p = porNome.get(normalizar(nome));
-    if (!p) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" não é entidade aprovada nesta modalidade e categoria');
-    else itens.push({ posicao, inscricao_id: p.inscricao_id, linha: i + 1 });
+    const exatos = porExato.get(exato(nome)) ?? [], semelhantes = porNome.get(normalizar(nome)) ?? [];
+    const candidatos = exatos.length ? exatos : semelhantes;
+    if (!candidatos.length) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" não é entidade aprovada nesta modalidade e categoria');
+    else if (candidatos.length > 1) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" é ambíguo: corresponde a ' + descrever(candidatos)
+      + (exatos.length > 1 ? '; os cadastros têm o mesmo nome: corrija o cadastro de uma delas' : '; escreva o nome exatamente como cadastrado'));
+    else itens.push({ posicao, inscricao_id: candidatos[0].inscricao_id, linha: i + 1 });
   });
   const comNumero = itens.filter(x => x.posicao !== null).length;
   if (comNumero && comNumero !== itens.length) erros.push('Numere todas as linhas ou nenhuma');
