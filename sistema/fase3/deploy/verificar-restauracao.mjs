@@ -1,6 +1,8 @@
 // Etapa 6 de deploy/restaurar-backup.sh (auditoria geral P2-GERAL-12): sobe o runtime REAL no banco restaurado, como o
 // papel de runtime, e confere o que só o runtime confere. Não grava nada no banco (a transação de escrita é desfeita).
-// Entradas (ambiente): W9_RUNTIME_URL (DSN do papel de runtime; o banco é trocado), W9_RESTAURAR_BANCO, W9_SIGNING_KEY.
+// Entradas (ambiente): W9_RUNTIME_URL (DSN do papel de runtime; o banco é trocado), W9_RESTAURAR_BANCO, W9_SIGNING_KEY,
+// W9_RESTAURAR_PROVA e W9_RESTAURAR_INICIO (reauditoria 4: marca gravada pelo administrador no banco restaurado e início
+// do postmaster da instância dele; a conexão do runtime precisa ler as duas, senão está noutro banco ou instância).
 // Saída: uma linha por verificação; contagens, nunca dados pessoais, senhas ou a chave. Código 0 só com tudo OK.
 import { openPostgres } from '../../fase1/src/postgres-db.js';
 import { auditarPostgres } from '../../fase1/src/auditar-registros.js';
@@ -8,9 +10,9 @@ import { verificarSchemaFase2 } from '../../fase2/src/esquema-pg.js';
 import { instalarFase3 } from '../src/esquema.js';
 import { criarAppFase3 } from '../src/servidor.js';
 
-const { W9_RUNTIME_URL, W9_RESTAURAR_BANCO, W9_SIGNING_KEY } = process.env;
-if (!W9_RUNTIME_URL || !/^[a-z_][a-z0-9_]{0,62}$/.test(W9_RESTAURAR_BANCO ?? '') || !W9_SIGNING_KEY) {
-  console.error('Defina W9_RUNTIME_URL, W9_RESTAURAR_BANCO e W9_SIGNING_KEY'); process.exit(2);
+const { W9_RUNTIME_URL, W9_RESTAURAR_BANCO, W9_SIGNING_KEY, W9_RESTAURAR_PROVA, W9_RESTAURAR_INICIO } = process.env;
+if (!W9_RUNTIME_URL || !/^[a-z_][a-z0-9_]{0,62}$/.test(W9_RESTAURAR_BANCO ?? '') || !W9_SIGNING_KEY || !/^w9-restauracao:[0-9a-f]{32}$/.test(W9_RESTAURAR_PROVA ?? '') || !W9_RESTAURAR_INICIO) {
+  console.error('Defina W9_RUNTIME_URL, W9_RESTAURAR_BANCO, W9_SIGNING_KEY, W9_RESTAURAR_PROVA e W9_RESTAURAR_INICIO (use deploy/restaurar-backup.sh)'); process.exit(2);
 }
 const url = new URL(W9_RUNTIME_URL); url.pathname = '/' + W9_RESTAURAR_BANCO;
 let ok = 0, total = 0;
@@ -19,6 +21,10 @@ let db, app;
 try {
   try { db = openPostgres(url.href); checa('runtime abre o banco: manifesto da fase 1 e acesso do papel conferidos', true); }
   catch (e) { checa('runtime abre o banco: manifesto da fase 1 e acesso do papel conferidos', false, e.code ?? e.message); throw e; }
+  const alvo = db.prepare("SELECT current_database() AS banco, shobj_description(oid, 'pg_database') AS prova, pg_postmaster_start_time()::text AS inicio FROM pg_database WHERE datname = current_database()").get();
+  if (!checa('runtime conectado ao banco restaurado nesta instância (marca do administrador e início do postmaster)',
+    alvo?.banco === W9_RESTAURAR_BANCO && alvo?.prova === W9_RESTAURAR_PROVA && alvo?.inicio === W9_RESTAURAR_INICIO,
+    alvo?.prova === W9_RESTAURAR_PROVA ? '' : 'a DSN do runtime aponta para outro banco ou outra instância')) throw Object.assign(new Error('instância ou banco diferente'), { code: 'W9_RESTAURACAO_OUTRA_INSTANCIA' });
   try { verificarSchemaFase2(db); checa('manifesto da fase 2 (w9_fase2)', true); } catch (e) { checa('manifesto da fase 2 (w9_fase2)', false, e.code ?? e.message); }
   let f3 = null;
   try { f3 = instalarFase3(db); checa('manifesto da fase 3 (w9_fase3)', true); } catch (e) { checa('manifesto da fase 3 (w9_fase3)', false, e.code ?? e.message); }

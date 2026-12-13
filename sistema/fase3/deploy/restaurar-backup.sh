@@ -52,17 +52,35 @@ case "$ARQ" in *.dump) ;; *) falha 1 'o arquivo de backup precisa terminar em .d
 SOMA="${ARQ%.dump}.sha256"; INV="${ARQ%.dump}.inventario"
 DUMPN="$(basename "$ARQ")"; INVN="$(basename "$INV")"
 if [ -f "$SOMA" ]; then
-  # Manifesto completo: exatamente duas linhas "<64 hex>  <nome>", uma para o dump e outra para o inventário.
-  LINHAS="$(grep -c . "$SOMA" || true)"
-  grep -Eq "^[0-9a-f]{64}  $DUMPN\$" "$SOMA" || falha 1 "manifesto $(basename "$SOMA") não lista o dump $DUMPN"
-  grep -Eq "^[0-9a-f]{64}  $INVN\$" "$SOMA" || { [ "$MODO" = emergencial ] && pendente "manifesto não lista o inventário $INVN"; } || falha 1 "manifesto $(basename "$SOMA") incompleto: não lista o inventário $INVN"
-  [ "$LINHAS" -le 2 ] || falha 1 "manifesto $(basename "$SOMA") com entradas a mais ($LINHAS linhas)"
-  (cd "$(dirname "$ARQ")" && grep "  $DUMPN\$" "$(basename "$SOMA")" | sha256sum -c --quiet -) || falha 1 'sha256 do dump não confere com o manifesto (arquivo corrompido ou trocado)'
-  if grep -Eq "  $INVN\$" "$SOMA"; then
-    [ -f "$INV" ] || falha 1 "inventário $INVN listado no manifesto não existe"
-    (cd "$(dirname "$ARQ")" && grep "  $INVN\$" "$(basename "$SOMA")" | sha256sum -c --quiet -) || falha 1 'sha256 do inventário não confere com o manifesto (arquivo corrompido ou trocado)'
+  # Reauditoria 4 (P2-GERAL-12): o manifesto é lido por um analisador, nunca por expressão regular com os nomes.
+  # Cada linha precisa ser exatamente "<64 hex minúsculos><2 espaços><nome>"; o nome é comparado LITERALMENTE com o
+  # do dump e o do inventário pedidos. Linha inválida, nome desconhecido (entrada extra) ou repetido: recusa. O sha256
+  # é calculado direto dos arquivos pedidos e comparado com o do manifesto (o sha256sum -c não escolhe o arquivo).
+  W9_SOMA="$SOMA" W9_DUMPN="$DUMPN" W9_INVN="$INVN" node -e '
+    const { readFileSync } = require("node:fs"); const e = process.env, vistos = new Map();
+    const texto = readFileSync(e.W9_SOMA, "latin1"), linhas = texto.split("\n");
+    if (linhas.at(-1) === "") linhas.pop();
+    for (const [k, l] of linhas.entries()) {
+      const h = l.slice(0, 64), sep = l.slice(64, 66), nome = l.slice(66);
+      if (!/^[0-9a-f]{64}$/.test(h) || sep !== "  " || !nome) { console.log("erro linha " + (k + 1) + " fora do formato <sha256><2 espaços><nome>"); process.exit(0); }
+      if (nome !== e.W9_DUMPN && nome !== e.W9_INVN) { console.log("erro entrada extra na linha " + (k + 1) + " (nome que não é o dump nem o inventário pedidos)"); process.exit(0); }
+      if (vistos.has(nome)) { console.log("erro nome repetido na linha " + (k + 1)); process.exit(0); }
+      vistos.set(nome, h);
+    }
+    console.log("dump " + (vistos.get(e.W9_DUMPN) ?? "-")); console.log("inv " + (vistos.get(e.W9_INVN) ?? "-"));
+  ' > "$TMP/manifesto" || falha 1 "manifesto $(basename "$SOMA") ilegível"
+  grep -q '^erro ' "$TMP/manifesto" && falha 1 "manifesto $(basename "$SOMA") recusado: $(sed -n 's/^erro //p' "$TMP/manifesto")"
+  HDUMP="$(sed -n 's/^dump //p' "$TMP/manifesto")"; HINV="$(sed -n 's/^inv //p' "$TMP/manifesto")"
+  [ "$HDUMP" != - ] || falha 1 "manifesto $(basename "$SOMA") não lista o dump $DUMPN"
+  if [ "$HINV" = - ]; then
+    [ "$MODO" = emergencial ] && pendente "manifesto não lista o inventário $INVN" || falha 1 "manifesto $(basename "$SOMA") incompleto: não lista o inventário $INVN"
   fi
-  echo '  manifesto sha256 conferido.'
+  [ "$(sha256sum < "$ARQ" | cut -c1-64)" = "$HDUMP" ] || falha 1 'sha256 do dump não confere com o manifesto (arquivo corrompido ou trocado)'
+  if [ "$HINV" != - ]; then
+    [ -f "$INV" ] || falha 1 "inventário $INVN listado no manifesto não existe"
+    [ "$(sha256sum < "$INV" | cut -c1-64)" = "$HINV" ] || falha 1 'sha256 do inventário não confere com o manifesto (arquivo corrompido ou trocado)'
+  fi
+  echo '  manifesto sha256 conferido (nomes exatos, hash calculado dos arquivos pedidos).'
 elif [ "$MODO" = emergencial ]; then
   pendente "sem manifesto $(basename "$SOMA"): integridade só pelo índice do pg_restore"
 else
@@ -139,7 +157,16 @@ TOT="$(N -At -c "SELECT (SELECT count(*) FROM w9_fase3.f3_anexo) + (SELECT count
 echo "  $TOT arquivo(s) conferido(s), nenhum divergente."
 
 etapa 6 'Subindo o runtime real no banco restaurado (manifestos, assinaturas, HTTP)'
-if ! W9_RESTAURAR_BANCO="$NOVO" node "$AQUI/verificar-restauracao.mjs" > "$TMP/verificacao" 2>&1; then cat "$TMP/verificacao"; falha 6 'verificação do runtime falhou'; fi
+# Reauditoria 4 (P2-GERAL-12): prova de que a DSN do runtime chega ao MESMO banco que o administrador acabou de restaurar,
+# na MESMA instância: uma marca aleatória gravada como comentário do banco novo e o início do postmaster desta instância
+# precisam ser lidos pela conexão do runtime. Banco de mesmo nome noutra instância não tem a marca: recusa.
+PROVA="w9-restauracao:$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+A -c "COMMENT ON DATABASE \"$NOVO\" IS '$PROVA'"
+INICIO="$(A -At -c 'SELECT pg_postmaster_start_time()::text')"
+if ! W9_RESTAURAR_BANCO="$NOVO" W9_RESTAURAR_PROVA="$PROVA" W9_RESTAURAR_INICIO="$INICIO" node "$AQUI/verificar-restauracao.mjs" > "$TMP/verificacao" 2>&1; then
+  A -c "COMMENT ON DATABASE \"$NOVO\" IS NULL" || true; cat "$TMP/verificacao"; falha 6 'verificação do runtime falhou'
+fi
+A -c "COMMENT ON DATABASE \"$NOVO\" IS NULL"
 cat "$TMP/verificacao"
 CHAVE='comprovada (ao menos um registro assinado conferido)'
 grep -q 'chave NÃO comprovada' "$TMP/verificacao" && CHAVE='NÃO comprovada: nenhum registro assinado para conferir'

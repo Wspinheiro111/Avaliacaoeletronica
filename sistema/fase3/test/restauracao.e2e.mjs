@@ -4,10 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, truncateSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, truncateSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { iniciar, PDF, EM_PG, comIdentidade } from './apoio.js';
 import { SEGREDO, pins, configRodeio, novaApresentacao, enviar } from '../../fase2/test/apoio.js';
@@ -42,11 +42,11 @@ async function cenario(t, { assinadas = true } = {}) {
     const base = readdirSync(pasta).find(f => f.endsWith('.dump')).slice(0, -5);
     return { dump: join(pasta, base + '.dump'), inv: join(pasta, base + '.inventario'), soma: join(pasta, base + '.sha256') };
   };
-  const restaurar = (dump, { banco, chave = SEGREDO, emergencial = false, papel = env.amb.papel.user } = {}) => {
+  const restaurar = (dump, { banco, chave = SEGREDO, emergencial = false, papel = env.amb.papel.user, url = env.amb.dsn, pgenv = {} } = {}) => {
     // Só os bancos criados aqui são removidos no fim; um nome passado pelo teste (ex.: o de origem) nunca é removido.
     if (!banco) { banco = 'w9_test_rest' + randomBytes(3).toString('hex'); bancos.push(banco); }
-    const r = spawnSync(RESTAURAR, [...(emergencial ? ['--emergencial'] : []), dump, banco], { encoding: 'utf8', env: { ...process.env,
-      W9_RUNTIME_ROLE: papel, W9_RUNTIME_URL: env.amb.dsn, W9_SIGNING_KEY: chave } });
+    const r = spawnSync(RESTAURAR, [...(emergencial ? ['--emergencial'] : []), dump, banco], { encoding: 'utf8', env: { ...process.env, ...pgenv,
+      W9_RUNTIME_ROLE: papel, W9_RUNTIME_URL: String(url), W9_SIGNING_KEY: chave } });
     return { ...r, banco, saida: r.stdout + r.stderr };
   };
   // Cópia de um backup noutra pasta (mesmo nome-base), com o dump, o inventário e o manifesto escolhidos pelo teste.
@@ -61,7 +61,7 @@ async function cenario(t, { assinadas = true } = {}) {
     else if (manifesto === 'completo') execFileSync('sh', ['-c', `cd "${pasta}" && sha256sum ${inv ? `"${nome}.dump" "${nome}.inventario"` : `"${nome}.dump"`} > "${nome}.sha256"`]);
     return d;
   };
-  return { env, a, dir, origem, backup, restaurar, copia };
+  return { env, a, dir, origem, backup, restaurar, copia, bancos };
 }
 
 test('P2-GERAL-12: backup com inventário no mesmo snapshot e restauração oficial em banco novo, conferida até o runtime', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
@@ -167,4 +167,94 @@ test('P2-GERAL-12 (rodada 3): banco sem nenhum registro assinado: restauração 
   assert.equal(r.status, 0, r.saida);
   assert.match(r.stdout, /enviadas=0 /); assert.match(r.stdout, /AVISO chave NÃO comprovada/);
   assert.match(r.stdout, /Chave de assinatura: NÃO comprovada: nenhum registro assinado/); assert.doesNotMatch(r.stdout, /CHAVE comprovada/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reauditoria 4 (P2-GERAL-12): manifesto lido literalmente e prova de que o runtime fala com o banco restaurado.
+const sha = f => createHash('sha256').update(readFileSync(f)).digest('hex');
+
+test('P2-GERAL-12 (rodada 4): manifesto com nome parecido (metacaractere), duplicado, entrada extra, hashes trocados ou linha malformada é recusado', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
+  const { env, dir, backup, restaurar } = await cenario(t);
+  const b = backup();
+  await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: (await env.aprovada('CTG fictício nome parecido')).inscricao.id }, env.coord);
+  const p2 = join(dir, 'outro'); execFileSync('mkdir', [p2]); const outro = backup(p2);
+  const nome = b.dump.split('/').pop().slice(0, -5);
+  let n = 0;
+  // Monta uma pasta com o dump e o inventário PEDIDOS (de outro backup, coerentes entre si) e arquivos extras.
+  const pasta = (manifesto, extras = {}) => {
+    const p = join(dir, 'r4-' + ++n); execFileSync('mkdir', [p]);
+    writeFileSync(join(p, nome + '.dump'), readFileSync(outro.dump)); writeFileSync(join(p, nome + '.inventario'), readFileSync(outro.inv));
+    for (const [f, origem] of Object.entries(extras)) writeFileSync(join(p, f), readFileSync(origem));
+    writeFileSync(join(p, nome + '.sha256'), manifesto); return join(p, nome + '.dump');
+  };
+  const [hd, hi, od, oi] = [sha(b.dump), sha(b.inv), sha(outro.dump), sha(outro.inv)];
+  const casos = [
+    // O caso do auditor: "." do nome vira curinga numa expressão regular; os arquivos "parecidos" têm o conteúdo do
+    // backup original, mas o dump pedido é outro. O nome é comparado literalmente: entrada extra.
+    ['nome parecido com metacaractere', pasta(`${hd}  ${nome}Xdump\n${hi}  ${nome}Xinventario\n`, { [nome + 'Xdump']: b.dump, [nome + 'Xinventario']: b.inv }), /FALHA na etapa 1: manifesto .* recusado: entrada extra na linha 1/],
+    ['nome com prefixo a mais', pasta(`${od}  ./${nome}.dump\n${oi}  ${nome}.inventario\n`), /recusado: entrada extra na linha 1/],
+    ['dump duplicado', pasta(`${od}  ${nome}.dump\n${od}  ${nome}.dump\n${oi}  ${nome}.inventario\n`), /recusado: nome repetido na linha 2/],
+    ['entrada extra além das duas', pasta(`${od}  ${nome}.dump\n${oi}  ${nome}.inventario\n${hd}  outro.dump\n`), /recusado: entrada extra na linha 3/],
+    ['hashes trocados entre dump e inventário', pasta(`${oi}  ${nome}.dump\n${od}  ${nome}.inventario\n`), /FALHA na etapa 1: sha256 do dump não confere/],
+    ['hash do backup original para o dump pedido', pasta(`${hd}  ${nome}.dump\n${oi}  ${nome}.inventario\n`), /FALHA na etapa 1: sha256 do dump não confere/],
+    ['linha com um espaço só', pasta(`${od} ${nome}.dump\n${oi}  ${nome}.inventario\n`), /recusado: linha 1 fora do formato/],
+    ['linha com CR (CRLF)', pasta(`${od}  ${nome}.dump\r\n${oi}  ${nome}.inventario\r\n`), /recusado: entrada extra na linha 1/],
+    ['hash em maiúsculas', pasta(`${od.toUpperCase()}  ${nome}.dump\n${oi}  ${nome}.inventario\n`), /recusado: linha 1 fora do formato/],
+    ['linha em branco', pasta(`${od}  ${nome}.dump\n\n${oi}  ${nome}.inventario\n`), /recusado: linha 2 fora do formato/],
+  ];
+  for (const [caso, dump, re] of casos) {
+    const r = restaurar(dump);
+    assert.equal(r.status, 1, caso + ': ' + r.saida); assert.match(r.saida, re, caso); assert.doesNotMatch(r.saida, /manifesto sha256 conferido/, caso);
+    assert.equal(existe(r.banco), false, caso + ': nenhum banco criado');
+  }
+  // Controle: o mesmo par pedido com o manifesto exato é aceito (nada acima foi recusado por outro motivo).
+  const r = restaurar(pasta(`${od}  ${nome}.dump\n${oi}  ${nome}.inventario\n`));
+  assert.equal(r.status, 0, r.saida); assert.match(r.stdout, /manifesto sha256 conferido \(nomes exatos/);
+  // Emergencial continua aceitando manifesto sem o inventário (pendência), mas nunca um manifesto malformado.
+  const e1 = restaurar(pasta(`${od}  ${nome}.dump\n`), { emergencial: true });
+  assert.equal(e1.status, 10, e1.saida); assert.match(e1.stdout, /manifesto não lista o inventário/);
+  const e2 = restaurar(pasta(`${hd}  ${nome}Xdump\n`, { [nome + 'Xdump']: b.dump }), { emergencial: true });
+  assert.equal(e2.status, 1, e2.saida); assert.match(e2.saida, /recusado: entrada extra/);
+});
+
+// Segunda instância PostgreSQL 16 descartável (initdb próprio, outra porta), para provar que a DSN do runtime não pode
+// apontar para um banco de MESMO NOME noutra instância.
+function segundaInstancia(t) {
+  const bin = [process.env.W9_PG_BIN, '/usr/lib/postgresql/16/bin'].find(d => d && existsSync(join(d, 'initdb')));
+  if (!bin) return { motivo: 'initdb do PostgreSQL 16 indisponível (defina W9_PG_BIN)' };
+  const raiz = process.getuid?.() === 0;
+  const como = (cmd, args) => execFileSync(raiz ? 'runuser' : join(bin, cmd), raiz ? ['-u', 'postgres', '--', join(bin, cmd), ...args] : args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const dir = mkdtempSync(join(tmpdir(), 'w9-inst2-')); if (raiz) execFileSync('chown', ['postgres', dir]);
+  const data = join(dir, 'data'), porta = String(41000 + Math.floor(Math.random() * 8000)), su = process.env.PGUSER || 'postgres';
+  como('initdb', ['-D', data, '-U', su, '--auth=trust', '-E', 'UTF8', '--locale=C']);
+  como('pg_ctl', ['-D', data, '-l', join(dir, 'log'), '-w', '-o', `-p ${porta} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${dir}`, 'start']);
+  t.after(() => { try { como('pg_ctl', ['-D', data, '-m', 'immediate', '-w', 'stop']); } catch { /* já parada */ } rmSync(dir, { recursive: true, force: true }); });
+  // Os mesmos papéis da instância de teste (sem senhas; a segunda instância usa trust só em 127.0.0.1).
+  const papeis = execFileSync('pg_dumpall', ['-r', '--no-role-passwords'], { encoding: 'utf8' });
+  spawnSync('psql', ['-X', '-q', '-h', '127.0.0.1', '-p', porta, '-U', su, '-d', 'postgres'], { input: papeis, encoding: 'utf8' });
+  return { porta, pgenv: { PGHOST: '127.0.0.1', PGPORT: porta, PGUSER: su, PGPASSWORD: '' } };
+}
+
+test('P2-GERAL-12 (rodada 4): DSN do runtime noutra instância, com banco de mesmo nome e mesmo conteúdo, é recusada na etapa 6', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
+  const { env, backup, restaurar, bancos } = await cenario(t);
+  const inst = segundaInstancia(t);
+  if (inst.motivo) { t.skip(inst.motivo); return; }
+  const b = backup();
+  const banco = 'w9_test_rest' + randomBytes(3).toString('hex');
+  const url2 = new URL(env.amb.dsn); url2.hostname = '127.0.0.1'; url2.port = inst.porta;
+  // Cópia legítima e completa do mesmo backup na segunda instância, pelo próprio script (prova de que ela é "boa").
+  const r2 = restaurar(b.dump, { banco, url: url2, pgenv: inst.pgenv });
+  assert.equal(r2.status, 0, 'cópia na segunda instância: ' + r2.saida);
+  // Recuperação na instância de teste com o mesmo nome de banco, mas a DSN de runtime apontando para a segunda.
+  bancos.push(banco);
+  const r = restaurar(b.dump, { banco, url: url2 });
+  t.diagnostic(r.saida.trim());
+  assert.equal(r.status, 1, r.saida);
+  assert.match(r.saida, /FALHA +runtime conectado ao banco restaurado nesta instância/); assert.match(r.saida, /outro banco ou outra instância/);
+  assert.match(r.saida, /FALHA na etapa 6/); assert.doesNotMatch(r.saida, /RESTAURAÇÃO CONFERIDA/);
+  // A marca usada na prova não fica no banco restaurado.
+  assert.equal(psql('postgres', `SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname='${banco}'`), '');
+  // Controle: na mesma instância, a prova passa.
+  const ok = restaurar(b.dump);
+  assert.equal(ok.status, 0, ok.saida); assert.match(ok.stdout, /OK +runtime conectado ao banco restaurado nesta instância/);
 });

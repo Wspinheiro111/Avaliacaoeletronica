@@ -24,7 +24,11 @@ exige decisão registrada do responsável. `W9_RUNTIME_ROLE` precisa ser o usuá
 
 Conectado como proprietário dos schemas (PGHOST/PGUSER/PGPASSWORD do administrador). Etapas, cada uma fail-closed:
 
-1. arquivo: manifesto sha256 completo e inventário (certificada), índice do `pg_restore`, schemas `w9_avaliacao`, `w9_fase2` e `w9_fase3`;
+1. arquivo: manifesto sha256 completo e inventário (certificada), índice do `pg_restore`, schemas `w9_avaliacao`, `w9_fase2` e `w9_fase3`.
+   O manifesto é lido linha a linha, sem expressão regular sobre os nomes: cada linha precisa ser exatamente
+   `<64 hex minúsculos><2 espaços><nome>`, e o nome é comparado literalmente com o do dump e o do inventário pedidos.
+   Linha malformada (um espaço, CR, maiúsculas, linha em branco), nome repetido ou qualquer outro nome (entrada extra)
+   recusam em **ambos** os modos; o sha256 é calculado direto dos arquivos pedidos e comparado com o do manifesto;
 2. papéis donos dos objetos e o de runtime existem (o de runtime sem privilégio administrativo e igual ao usuário da DSN
    de runtime); restauração em banco
    novo numa transação única (falhou, o banco novo é removido);
@@ -32,7 +36,10 @@ Conectado como proprietário dos schemas (PGHOST/PGUSER/PGPASSWORD do administra
    REVOKE TEMPORARY de PUBLIC), e conferidas;
 4. inventário idêntico ao do backup e nenhum gatilho desabilitado;
 5. sha256 recalculado de cada anexo, documento e anexo de substituição;
-6. runtime real como o papel de runtime: manifestos das fases 1, 2 e 3, auditoria HMAC de fichas, classificações e
+6. prova de destino: o administrador grava uma marca aleatória como comentário do banco novo e lê o início do
+   postmaster da instância; a conexão do runtime (`W9_RUNTIME_URL`) precisa ler a mesma marca, o mesmo nome de banco e o
+   mesmo início, senão a etapa falha ("a DSN do runtime aponta para outro banco ou outra instância"; um banco de mesmo
+   nome e mesmo conteúdo noutra instância é recusado). A marca é apagada no fim. Depois, runtime real como o papel de runtime: manifestos das fases 1, 2 e 3, auditoria HMAC de fichas, classificações e
    manifestos com a chave do evento ("chave comprovada" só com ao menos um registro assinado conferido; sem nenhum, o
    relatório diz que a chave NÃO foi comprovada), escritor único, páginas e API (`deploy/verificar-restauracao.mjs`);
 7. relatório. **Voltar à operação é manual**: apontar `W9_DATABASE_URL` para o banco novo, reiniciar e conferir com
@@ -40,5 +47,7 @@ Conectado como proprietário dos schemas (PGHOST/PGUSER/PGPASSWORD do administra
 
 Teste automatizado ponta a ponta (positivo, emergencial e recusas: dump truncado ou adulterado, sem manifesto, sem
 inventário, manifesto incompleto, arquivos trocados entre backups, papel diferente da DSN, banco existente, inventário
-divergente, chave errada, gatilho desabilitado, banco sem registros assinados): `W9_FASE3_PG=1 node --test test/restauracao.e2e.mjs`, incluído em
+divergente, chave errada, gatilho desabilitado, banco sem registros assinados; rodada 4: nome parecido com
+metacaractere, prefixo, duplicado, entrada extra, hashes trocados, linha malformada, CRLF, e DSN de runtime numa segunda
+instância PostgreSQL 16 descartável com banco de mesmo nome): `W9_FASE3_PG=1 node --test test/restauracao.e2e.mjs`, incluído em
 `npm run test:postgres`.
