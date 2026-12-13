@@ -109,5 +109,5 @@ export async function iniciar(t) {
     if (r.status !== 200) throw Error('aprovar: ' + JSON.stringify(r.dados));
     return { ...e, inscricao: r.dados };
   };
-  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade, aprovada };
+  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade, aprovada, amb };
 }
