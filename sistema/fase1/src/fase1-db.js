@@ -22,7 +22,7 @@ export function openDb(path) {
   const existing=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='escala'").get();
   if(existing&&!existing.sql.includes("'interpretacao'")){db.close();throw Error('Banco de demonstração v1: use novo W9_DB; dados antigos preservados');}
   const version=db.prepare('PRAGMA user_version').get().user_version;
-  if(version>8){db.close();throw Error('Banco de versão mais recente; atualização recusada');}
+  if(version>9){db.close();throw Error('Banco de versão mais recente; atualização recusada');}
   db.exec('PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
   try {transaction(db,()=>db.exec(`
     CREATE TABLE IF NOT EXISTS org(id TEXT PRIMARY KEY, nome TEXT NOT NULL, estado TEXT NOT NULL);
@@ -50,8 +50,30 @@ export function openDb(path) {
     CREATE TRIGGER IF NOT EXISTS registro_sem_exclusao BEFORE DELETE ON registro_enviado BEGIN SELECT RAISE(ABORT,'registro imutável'); END;
     CREATE TABLE IF NOT EXISTS tentativa_login(chave TEXT PRIMARY KEY, desde INTEGER NOT NULL, quantidade INTEGER NOT NULL CHECK(quantidade>0));
     `));}catch(e){db.close();throw e;}
-  try { if(version<4) migrarEscalaV4(db); if(version<5) transaction(db,()=>{instalarApuracao(db);db.exec('PRAGMA user_version=5;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v5 com violação de integridade');}); if(version<6) transaction(db,()=>{instalarClassificacao(db);db.exec('PRAGMA user_version=6;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v6 com violação de integridade');}); if(version<7) transaction(db,()=>{instalarAssinaturas(db);db.exec('PRAGMA user_version=7;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v7 com violação de integridade');}); if(version<8) transaction(db,()=>{instalarCicloChaves(db);db.exec('PRAGMA user_version=8;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v8 com violação de integridade');}); } catch(e){db.close();throw e;}
+  try { if(version<4) migrarEscalaV4(db); if(version<5) transaction(db,()=>{instalarApuracao(db);db.exec('PRAGMA user_version=5;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v5 com violação de integridade');}); if(version<6) transaction(db,()=>{instalarClassificacao(db);db.exec('PRAGMA user_version=6;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v6 com violação de integridade');}); if(version<7) transaction(db,()=>{instalarAssinaturas(db);db.exec('PRAGMA user_version=7;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v7 com violação de integridade');}); if(version<8) transaction(db,()=>{instalarCicloChaves(db);db.exec('PRAGMA user_version=8;');if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v8 com violação de integridade');}); if(version<9) migrarPerfilPortariaV9(db); } catch(e){db.close();throw e;}
   return db;
+}
+// v9 (13/12/2026, autorizado pelo Will): perfil 'portaria' no CHECK de usuario, para a portaria da fase 3 (tela 21).
+// Só amplia a lista de perfis; nenhuma linha muda. O SQLite não altera CHECK: a tabela é recriada com o mesmo texto
+// (12 passos da documentação do SQLite), e gatilhos e índices dela são recriados com o texto original.
+const USUARIO_V8="CREATE TABLE usuario(id TEXT PRIMARY KEY, evento_id TEXT NOT NULL REFERENCES evento(id), nome TEXT NOT NULL, login TEXT NOT NULL, hash TEXT NOT NULL, perfil TEXT NOT NULL CHECK(perfil IN ('avaliador','coordenador','revisor','entidade','telao')), quesito TEXT, UNIQUE(evento_id,login), UNIQUE(evento_id,id))";
+// Texto que o SQLite grava depois do RENAME (nome entre aspas); é o mesmo em banco novo e em banco migrado.
+const USUARIO_V9=USUARIO_V8.replace('CREATE TABLE usuario(','CREATE TABLE "usuario"(').replace("'entidade','telao')","'entidade','telao','portaria')");
+function migrarPerfilPortariaV9(db){
+ db.exec('PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;');
+ try{transaction(db,()=>{
+  const atual=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='usuario'").get()?.sql;
+  if(atual===USUARIO_V9){db.exec('PRAGMA user_version=9;');return;} // já recriada (versão rebaixada à mão): nada a refazer
+  if(atual!==USUARIO_V8)throw Error('Migração v9: tabela usuario diferente da v8; revisão manual necessária');
+  const linhas=db.prepare('SELECT count(*) n FROM usuario').get().n;
+  const dependentes=db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='usuario' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type,name").all().map(x=>x.sql);
+  db.exec(USUARIO_V9.replace('CREATE TABLE "usuario"(','CREATE TABLE usuario_v9('));
+  db.exec('INSERT INTO usuario_v9(id,evento_id,nome,login,hash,perfil,quesito) SELECT id,evento_id,nome,login,hash,perfil,quesito FROM usuario; DROP TABLE usuario; ALTER TABLE usuario_v9 RENAME TO usuario;');
+  for(const sql of dependentes)db.exec(sql);
+  if(db.prepare('SELECT count(*) n FROM usuario').get().n!==linhas)throw Error('Migração v9: contagem de usuários divergente');
+  db.exec('PRAGMA user_version=9;');
+  if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Migração v9 com violação de integridade');
+ });}finally{db.exec('PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;');}
 }
 function migrarEscalaV4(db){
  db.exec('PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;');

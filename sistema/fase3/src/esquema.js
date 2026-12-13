@@ -385,3 +385,10 @@ export function criarContaEntidade(db, { id, eventoId, nome, login, hash }) {
   if (db.backend === 'postgresql') db.prepare('SELECT f3_criar_conta_entidade(?,?,?,?,?) AS ok').get(id, eventoId, nome, login, hash);
   else db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)').run(id, eventoId, nome, login, hash, 'entidade', null);
 }
+
+// Conta de login da portaria (perfil 'portaria', fase 1 v9). No PostgreSQL, pela função w9_fase3.f3_criar_conta_portaria
+// (schema v2), que só cria conta desse perfil, pelo mesmo motivo da conta da entidade.
+export function criarContaPortaria(db, { id, eventoId, nome, login, hash }) {
+  if (db.backend === 'postgresql') db.prepare('SELECT f3_criar_conta_portaria(?,?,?,?,?) AS ok').get(id, eventoId, nome, login, hash);
+  else db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)').run(id, eventoId, nome, login, hash, 'portaria', null);
+}

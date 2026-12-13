@@ -1,6 +1,6 @@
 -- W9 fase 3 (etapas 3A a 3D: inscrição, ordem, documentos, substituição e portaria): tabelas em schema PRÓPRIO do PostgreSQL.
 -- Mesmo desenho da fase 2 (w9_fase2): aplicar no banco isolado, pelo proprietário do schema w9_avaliacao, DEPOIS da fase 1
--- e da fase 2. Cobre SOMENTE PostgreSQL 16 (manifesto sql/schema-fase3-postgres-v1.json).
+-- e da fase 2. Cobre SOMENTE PostgreSQL 16. É a base (v1); com sql/fase3-postgres-v2.sql confere com sql/schema-fase3-postgres-v2.json.
 -- Não altera nenhum objeto de w9_avaliacao nem de w9_fase2: não há chave estrangeira entre schemas (ela acrescentaria
 -- gatilhos referenciais às tabelas da fase 1 e mudaria o manifesto v8 dela). A integridade com evento e usuario é feita por
 -- gatilho (f3_validar_referencias), que apenas LÊ a fase 1.

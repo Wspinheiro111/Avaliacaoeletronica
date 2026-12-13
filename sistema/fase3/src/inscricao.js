@@ -81,8 +81,8 @@ export function salvarConfig(db, u, config, versaoEsperada) {
 
 // ---------------------------------------------------------------- contas das entidades
 
-const LOGIN = /^[a-z0-9][a-z0-9._-]{2,39}$/;
-const novoPin = () => String(randomInt(100000, 1000000));
+export const LOGIN = /^[a-z0-9][a-z0-9._-]{2,39}$/;
+export const novoPin = () => String(randomInt(100000, 1000000));
 
 export function listarEntidades(db, u) {
   coordenacao(u);

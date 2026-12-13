@@ -13,7 +13,8 @@ import {
 import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocumento, painelDocumentos, baixarDocumento } from './documento.js';
 import { configSubstituicao, salvarConfigSubstituicao, substituicoesDaInscricao, painelSubstituicoes, pedirSubstituicao, cancelarSubstituicao,
   pedirAjuste, aprovarSubstituicao, baixarAnexoSubstituicao } from './substituicao.js';
-import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, registrarDivergencia, decidirDivergencia, liberarGrupo } from './portaria.js';
+import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, registrarDivergencia, decidirDivergencia, liberarGrupo,
+  listarContasPortaria, criarContaDaPortaria, reemitirPinPortaria } from './portaria.js';
 import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
 
 const ESTATICOS = {
@@ -83,6 +84,7 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       const dlsub = path.match(/^\/api\/fase3\/substituicoes\/anexos\/([^/]+)$/);
       const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/divergencia|\/liberar|\/crachas)?$/);
       const div = path.match(/^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/([^/]+)\/decidir$/);
+      const pinPort = path.match(/^\/api\/fase3\/portaria\/contas\/([^/]+)\/pin$/);
       const arquivo = a => { res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="anexo"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length }); res.end(a.conteudo); return true; };
       // Etapa 3D: substituição de dançarino (tela 22)
       if (m === 'GET' && path === '/api/fase3/substituicoes') return enviar(res, 200, leitura(() => painelSubstituicoes(db, u))), true;
@@ -98,6 +100,10 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       // Etapa 3D: portaria (tela 21)
       if (m === 'GET' && path === '/api/fase3/portaria') return enviar(res, 200, leitura(() => painelPortaria(db, u))), true;
       if (m === 'POST' && path === '/api/fase3/portaria/crachas') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => emitirCrachas(db, x, b))), true; }
+      // Contas de perfil 'portaria' (fase 1 v9): só a organização cria e reemite PIN. Antes da rota genérica do grupo.
+      if (m === 'GET' && path === '/api/fase3/portaria/contas') return enviar(res, 200, leitura(() => listarContasPortaria(db, u))), true;
+      if (m === 'POST' && path === '/api/fase3/portaria/contas') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => criarContaDaPortaria(db, x, b))), true; }
+      if (m === 'POST' && pinPort) { await corpo(req); return enviar(res, 200, escrever(req, u, x => reemitirPinPortaria(db, x, pinPort[1]))), true; }
       if (div && m === 'POST') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => decidirDivergencia(db, x, div[1], div[2], b))), true; }
       if (port) {
         const [, idIns, acao] = port;

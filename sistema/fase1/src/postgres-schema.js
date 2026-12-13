@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
-const manifesto=JSON.parse(readFileSync(new URL('../sql/schema-postgres-v8.json',import.meta.url)));
+const manifesto=JSON.parse(readFileSync(new URL('../sql/schema-postgres-v9.json',import.meta.url)));
 const queries={
  tabelas:`SELECT c.relname,c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,
    c.relreplident,c.reloptions, pg_get_partkeydef(c.oid) particao

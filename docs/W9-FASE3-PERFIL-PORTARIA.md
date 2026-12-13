@@ -1,0 +1,61 @@
+# W9 fase 3 — perfil de portaria
+
+Decisão do Will em 13/12/2026 (cartão "Qual caminho usar para o perfil de portaria?" → **Perfil novo na fase 1**): a fase 1
+ganha o perfil `portaria`, com migração do banco e manifesto novo, e a tela 21 da fase 3 passa a ser operada por essa conta.
+Entregue em PR rascunho próprio; **só vai para a VPS depois da auditoria do GPT**.
+
+Motor, fórmulas, regulamentos e assinatura **não mudam**. A única mudança de banco na fase 1 é a lista do CHECK de perfil.
+
+## Fase 1 — schema v9
+| Onde | O quê |
+|---|---|
+| `src/fase1-db.js` | Migração v9 ao abrir o banco: recria `usuario` (12 passos do SQLite) com o mesmo texto e `'portaria'` no CHECK; copia as linhas, recria gatilhos e índices dela com o texto original, confere contagem e `foreign_key_check`, `user_version=9`. Recusa tabela `usuario` diferente da v8. Banco com versão > 9 continua recusado. |
+| `sql/migracao-v9-perfil-portaria.sql` | Mesmo passo no PostgreSQL já publicado: confere que o CHECK é exatamente o da v8 e o troca pelo da v9. |
+| `sql/migracao-v9-reverter.sql` | Volta ao CHECK da v8; recusa se houver conta de portaria ou se o CHECK não for o da v9. |
+| `sql/schema-postgres-v9.json` | Manifesto novo (substitui o v8). Só o hash `restricoes` muda. |
+| `src/postgres-schema.js`, `src/exportar-postgres.js`, `scripts/gerar-manifesto-postgres.mjs` | Apontam para v9. |
+
+Na fase 1 a conta `portaria` entra (login comum) mas não acessa nenhuma rota: todas as verificações de perfil da fase 1 e da
+fase 2 são listas fechadas (`avaliador`, `coordenador`, `revisor`). Teste: `test/perfil-portaria.test.js`.
+
+O teste de isolamento da fase 2 (`sistema/fase2/test/contrato-fase1.test.js`) lista cada arquivo da fase 1 tocado. O único
+arquivo com "assinatura" no nome, `test/assinatura-individual.test.js`, entra por uma exceção fechada: só pode mudar a versão
+final esperada do schema (`user_version,8)` → `user_version,9)`); qualquer outra linha alterada reprova.
+
+## Fase 3 — tela 21 com o perfil novo
+- A conta `portaria` opera a tela 21: painel, grupo, ler crachá, registrar divergência, **decidir divergência** (impedir ou
+  liberar com justificativa) e liberar o grupo. A organização (`coordenador`) continua podendo fazer tudo isso.
+- Só a organização: emitir crachás, imprimir crachás, criar conta de portaria e gerar novo PIN.
+- Contas: `GET/POST /api/fase3/portaria/contas` (`nome`, `login`) e `POST /api/fase3/portaria/contas/:id/pin`. O PIN volta uma
+  vez e não é guardado; o novo PIN derruba as sessões abertas da conta. Criação e novo PIN vão para o histórico.
+- Tela: a organização vê o cartão "Contas da portaria"; a conta de portaria não vê emitir/imprimir crachás, contas nem os
+  atalhos de inscrições e substituições.
+- PostgreSQL: o papel de runtime não tem INSERT em `w9_avaliacao.usuario`. A conta é criada por
+  `w9_fase3.f3_criar_conta_portaria` (SECURITY DEFINER, `search_path=pg_catalog`, só perfil `portaria`, sem quesito, evento
+  existente), em `sql/fase3-postgres-v2.sql`, que exige a fase 1 v9. Manifesto `sql/schema-fase3-postgres-v2.json`
+  (mudam `funcoes` e `privilegios_funcoes`). Reversão: `sql/fase3-postgres-v2-reverter.sql`.
+
+## Deploy (só depois da auditoria)
+`deploy/importar-fase3.sh` agora aplica, só o que faltar e com backup antes: fase 1 v9 → `w9_fase3` → `w9_fase3` v2 →
+permissões. Com tudo aplicado, não faz nada. Ensaio local no mesmo estado da VPS (fase 1 v8 + `w9_fase3` v1): backup, v9, v2,
+permissões; segunda execução sem efeito; servidor sobe e a verificação passa 9/9 + 15/15; conta de portaria criada, entra,
+vê a portaria e recebe 403 na avaliação e na gestão.
+
+Reverter na VPS: `fase3-postgres-v2-reverter.sql`, apagar contas de portaria (com backup) e `migracao-v9-reverter.sql`, ou
+`pg_restore` do backup; e voltar o projeto ao `W9_REF` anterior.
+
+## Testes
+- Fase 1: `npm test` 167/167 (4 novos); `scripts/validar-postgres.mjs` passa; `scripts/validar-migracao-v9-postgres.mjs`
+  (novo): v9 → v8 → v9 com manifestos exatos, linhas preservadas, recusas sem efeito, runtime abre e a portaria entra sem acesso.
+- Fase 2: `npm test` 105 passam + 1 ignorado; `npm run test:postgres` 12/12.
+- Fase 3: `npm test` 30/30; `npm run test:postgres` 33/33 (inclui a atualização v1 → v2 com reversão exata);
+  `npm run test:navegador` 7/7 (novo: organização cria a conta pela tela, portaria confere e libera).
+- Raiz: `npm test` 27/27.
+
+## Pontos para a auditoria
+1. Migração SQLite v9 (`migrarPerfilPortariaV9`): recriação da tabela com `legacy_alter_table`, recriação de gatilhos e
+   índices, recusa de schema inesperado, idempotência quando a versão é rebaixada à mão.
+2. Migração PG v9 e reversão: igualdade exata com os manifestos v8 e v9.
+3. `f3_criar_conta_portaria`: SECURITY DEFINER, sem EXECUTE para PUBLIC nem papéis da Data API.
+4. Escopo do perfil: a portaria decide divergências (escolha feita aqui; dá para restringir à organização se o Will preferir).
+5. Exceção fechada do teste de isolamento para `assinatura-individual.test.js`.

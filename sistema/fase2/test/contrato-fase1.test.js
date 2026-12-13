@@ -64,6 +64,23 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/src/sync-outbox.js', // D6: TIPOS_FASE2
   'sistema/fase1/test/provisionar.test.js', // D2
   'sistema/fase1/test/sync-fase2-tipos.test.js', // D6
+  // Perfil 'portaria' na fase 1 (schema v9), escolhido pelo Will em 13/12/2026 para a portaria da fase 3 (tela 21).
+  'sistema/fase1/README.md', // v9: manifesto e migração documentados
+  'sistema/fase1/scripts/gerar-manifesto-postgres.mjs', // v9: manifesto gerado com schema 9
+  'sistema/fase1/scripts/validar-migracao-v9-postgres.mjs', // v9: ensaio PG v9 → v8 → v9
+  'sistema/fase1/sql/migracao-v9-perfil-portaria.sql', // v9: migração PG (só o CHECK de perfil)
+  'sistema/fase1/sql/migracao-v9-reverter.sql', // v9: reversão PG
+  'sistema/fase1/sql/schema-postgres-v8.json', // v9: substituído pelo manifesto v9 (sai do repositório)
+  'sistema/fase1/sql/schema-postgres-v9.json', // v9: manifesto novo (só o hash de restrições muda)
+  'sistema/fase1/src/exportar-postgres.js', // v9: exporta snapshot SQLite v9
+  'sistema/fase1/src/fase1-db.js', // v9: migração SQLite do CHECK de perfil
+  'sistema/fase1/src/postgres-schema.js', // v9: lê o manifesto v9
+  'sistema/fase1/test/apuracao.test.js', // v9: versão final esperada 9
+  'sistema/fase1/test/assinatura-individual.test.js', // idem
+  'sistema/fase1/test/classificacao.test.js', // idem
+  'sistema/fase1/test/complementares.test.js', // idem
+  'sistema/fase1/test/integridade.test.js', // idem
+  'sistema/fase1/test/perfil-portaria.test.js', // v9: migração SQLite e conta de portaria sem acesso à fase 1
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
@@ -89,8 +106,19 @@ test('Documento da base posterior ao SHA base: aceito só com o conteúdo exato'
   assert.deepEqual(foraDoEscopo(dir, base, docs), ['docs/ADR-002.md'], 'outro documento é reprovado');
 });
 
+// v9: o teste de migração da assinatura muda SÓ a versão final esperada do schema (user_version 8 → 9). Exceção fechada:
+// qualquer outra linha alterada nele (ou em outro arquivo de assinatura) reprova.
+const SO_VERSAO_DO_SCHEMA = 'sistema/fase1/test/assinatura-individual.test.js';
+export function soVersaoDoSchema(cwd, base, arquivo = SO_VERSAO_DO_SCHEMA) {
+  const linhas = git(cwd, 'diff', '-U0', '--no-renames', base, '--', arquivo).split('\n').filter(l => /^[-+]/.test(l) && !/^(---|\+\+\+) /.test(l));
+  const menos = linhas.filter(l => l[0] === '-').map(l => l.slice(1)), mais = linhas.filter(l => l[0] === '+').map(l => l.slice(1));
+  return menos.length > 0 && menos.length === mais.length && menos.every((l, i) => l.includes('user_version,8)') && l.replaceAll('user_version,8)', 'user_version,9)') === mais[i]);
+}
 test('A integração não toca motor, fórmulas, regulamentos, assinatura nem workflows', () => {
-  for (const c of INTEGRACAO_FASE1) assert.doesNotMatch(c, c === '.github/workflows/w9-fase1-validacao.yml' ? /calculo|MOTOR|regulamento|assinatura/i : /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
+  for (const c of INTEGRACAO_FASE1) {
+    if (c === SO_VERSAO_DO_SCHEMA) { assert.ok(soVersaoDoSchema(fileURLToPath(raiz), BASE_FASE1), c + ': só a versão do schema pode mudar'); continue; }
+    assert.doesNotMatch(c, c === '.github/workflows/w9-fase1-validacao.yml' ? /calculo|MOTOR|regulamento|assinatura/i : /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
+  }
 });
 
 test('Regra de isolamento: só sistema/fase2, sistema/fase3 e docs/W9-FASE2-* ou W9-FASE3-* são permitidos', () => {
@@ -204,4 +232,20 @@ test('Rotas da fase 1 continuam respondendo com a fase 2 montada', async t => {
   assert.equal(p.status, 200);
   assert.equal(p.dados.completa, true);
   assert.equal(p.dados.homologavel, false);
+});
+
+test('Exceção do schema v9 no teste da assinatura: aceita só 8 → 9 na versão; qualquer outra mudança reprova', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'w9-v9-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...a) => git(dir, ...a), arq = 'a.test.js', escrever = txt => writeFileSync(join(dir, arq), txt);
+  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  escrever("x;assert.equal(v.user_version,8);y\nz\n"); g('add', '.'); g('commit', '-qm', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  assert.equal(soVersaoDoSchema(dir, base, arq), false, 'sem mudança não é a exceção');
+  escrever("x;assert.equal(v.user_version,9);y\nz\n");
+  assert.equal(soVersaoDoSchema(dir, base, arq), true);
+  escrever("x;assert.equal(v.user_version,9);y\nz2\n");
+  assert.equal(soVersaoDoSchema(dir, base, arq), false, 'outra linha mudou');
+  escrever("x;assert.equal(v.user_version,9);y;assinar()\nz\n");
+  assert.equal(soVersaoDoSchema(dir, base, arq), false, 'mesma linha com outra mudança');
 });
