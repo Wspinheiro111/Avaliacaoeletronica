@@ -50,8 +50,8 @@ caminhos. Esse procedimento NÃO foi implementado: depende das decisões abaixo.
 - Testes: `test/dados-pessoais.test.js` (SQLite e PG16).
 
 ## Proposta de política (rodada 3): retenção, acesso, downloads, descarte e backups
-Diretrizes do auditor. **Prazo decidido pelo Will em 13/12/2026: guardar tudo até 31/12 do ano corrente** (o ano do
-evento); depois dessa data, descarte ou anonimização com registro. Esse prazo substitui a sugestão de 90 dias que
+Diretrizes do auditor. **Prazo decidido pelo Will em 13/12/2026: guardar tudo até 31/12 do ano corrente**, contado
+pelo **ano do evento** (decisão do Will em 13/12/2026, rodada 4; detalhes na seção "Rodada 4" abaixo); depois dessa data, descarte ou anonimização com registro. Esse prazo substitui a sugestão de 90 dias que
 tinha sido dada. **Nada disto está ativo** e nenhum dado foi apagado: não há descarte automático, nenhum gatilho foi
 alterado, e a base legal (LGPD) continua pendente de validação por advogado antes de ativar.
 
@@ -70,7 +70,7 @@ append-only `f3_download` e rota que exige finalidade), restrição dos document
 descarte do proprietário com registro, e rotina de expiração de backups em `deploy/`.
 
 ## Decisões pendentes do Will (nada disso foi escolhido por conta própria)
-1. ~~Prazo de retenção~~ **decidido em 13/12: tudo com dado pessoal até 31/12 do ano corrente** (listas de dançarinos,
+1. ~~Prazo de retenção~~ **decidido em 13/12: tudo com dado pessoal até 31/12 do ano do evento** (listas de dançarinos,
    autorizações de menor, comprovantes, cartões, crachás e leituras da portaria, downloads e backups). Falta só implementar.
 2. Base legal e finalidade a declarar para a entidade e responsáveis (LGPD), incluindo dados de menores.
 3. Ao fim do prazo: descartar (apagar conteúdo) ou anonimizar (trocar nome e documento por pseudônimo estável)?
@@ -79,3 +79,50 @@ descarte do proprietário com registro, e rotina de expiração de backups em `d
 5. Backups: por quanto tempo guardar, onde (fora da VPS) e se o descarte deve alcançar backups antigos (expiração).
 6. Acesso: a organização inteira vê todos os documentos; restringir download de autorizações e cartões a quem analisa?
    Registrar cada download de documento pessoal (hoje leitura não grava nada)?
+
+## Rodada 4 (P2-GERAL-14): proposta para um PR separado (nada ativo neste PR)
+Este PR **não** apaga, anonimiza nem expira nada, **não** altera gatilhos e **não** cria tabelas novas. O que segue é a
+proposta de implementação para um PR próprio, com testes e auditoria antes de ativar. A validação jurídica (LGPD) da
+base legal continua pendente e é pré-requisito para ativar.
+
+**1. Ano de referência (eventos que atravessam dezembro e janeiro).** As duas leituras possíveis eram:
+- (a) ano da **coleta** de cada dado: um cartão enviado em 20/12/2026 para um evento de 08/01/2027 venceria em
+  31/12/2026, antes do evento acontecer; cada pessoa teria um prazo diferente dentro do mesmo evento;
+- (b) ano do **evento**: todos os dados de um evento vencem juntos.
+
+**Decisão do Will (13/12/2026): (b), ano do evento.** Hoje a tabela `evento` da fase 1 não tem data, então o PR de
+retenção precisa de um campo próprio da fase 3 (por exemplo `f3_config_inscricao.ano_referencia` ou datas de início e
+fim do evento), gravado pela coordenação e imutável depois da primeira inscrição aprovada. Para evento que começa num
+ano e termina no outro (28/12/2026 a 03/01/2027), a recomendação é usar o ano do **último dia** do evento (prazo
+31/12/2027), para que nada vença durante o evento nem no período de recursos; usar o ano do primeiro dia faria vencer
+em 31/12/2026, no meio do evento. Essa regra do último dia é recomendação e precisa da confirmação do Will.
+
+**2. Downloads.** Tabela append-only `f3_download` (evento, usuário, perfil, documento, versão, sha256, finalidade de
+uma lista curta, quando) e rota que exige a finalidade antes de entregar o arquivo; o registro de downloads também
+tem dado pessoal e segue o mesmo prazo.
+
+**3. Documentos de menores.** Autorizações e dados de quem tem menos de 18 anos: só a coordenação abre e baixa
+(a entidade vê a situação, não o arquivo de outra entidade); cada abertura gera registro em `f3_download`.
+
+**4. Descarte ou anonimização** (decisão pendente: o Will escolhe um dos dois ou um por categoria). Função administrativa
+do proprietário do banco, chamada só depois do prazo e com autorização registrada (quem, quando, por quê), que troca o
+conteúdo por um marcador e guarda só o sha256 do que saiu; anonimização troca nome e documento por pseudônimo estável
+(HMAC com chave do evento). Os gatilhos de imutabilidade continuam ligados para todos os outros caminhos: a função é a
+única exceção, prevista no próprio gatilho e testada.
+
+**5. Dados pessoais no histórico imutável.** `f3_historico.detalhe`, `f3_ordem_registro` e a auditoria da fase 1 podem
+conter nome e documento. Proposta: (a) daqui em diante, o histórico grava só a chave de identidade (hash) e não o nome
+ou documento em claro; (b) para o que já foi gravado, a anonimização do item 4 alcança essas colunas pela mesma função
+administrativa, preservando ação, autor, data e o hash, que bastam para a trilha. Resultados esportivos (fichas
+assinadas, classificações, manifestos, ordem publicada e ata) não contêm documento e são preservados sem prazo.
+
+**6. Expiração de backups.** `fazer-backup.sh` passa a gravar no inventário o ano de referência do evento; um script de
+expiração em `deploy/` lista os backups vencidos, pede confirmação e registra o descarte (nome, sha256, quando, quem).
+Backup restaurado depois do descarte precisa repetir o descarte antes de voltar à operação (a etapa 7 da recuperação
+avisa).
+
+**7. Preservação dos resultados.** Nenhum item acima toca fichas assinadas, classificações, manifestos, ordem publicada,
+ata, assinaturas HMAC ou o motor.
+
+Pendências do Will para este PR separado: regra do último dia para eventos que atravessam o ano; descarte ou
+anonimização; quem autoriza; validação jurídica.
