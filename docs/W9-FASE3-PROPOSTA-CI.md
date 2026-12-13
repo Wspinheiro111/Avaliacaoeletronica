@@ -1,8 +1,11 @@
-# W9 fase 3 — proposta de job de CI (NÃO aplicada)
+# W9 fase 3 — job de CI (APLICADO na rodada 3)
 
-O workflow `.github/workflows/w9-fase1-validacao.yml` é protegido: alterá-lo depende de autorização do Will. Este
-documento só propõe o job; nada no workflow foi mudado. Hoje a fase 3 não roda em CI (auditoria geral, recomendação
-da reauditoria de `7e0f170`); as suítes abaixo rodam localmente e os logs vão no pacote de reauditoria.
+**Situação:** o Will autorizou em 13/12 ("3 ok") incluir a fase 3 no workflow protegido
+`.github/workflows/w9-fase1-validacao.yml`. O job `fase3` foi aplicado num commit próprio da rodada 3 da reauditoria
+geral (PR #21), com duas diferenças em relação à proposta original abaixo:
+- `npm ci` em `sistema/fase1` antes do PostgreSQL (o runtime PG da fase 1 usa o pacote `pg`; a proposta esquecia);
+- a investigação da seção 6 (`test:investigacao`) ficou fora do CI: é informativa e lenta, e roda no pacote de reauditoria.
+Nenhum outro job do workflow mudou. O texto abaixo é a proposta como foi feita, mantida para histórico.
 
 ## O que o job cobre
 1. Motor da fase 1 intacto (`MOTOR.sha256`).
