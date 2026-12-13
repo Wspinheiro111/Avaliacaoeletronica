@@ -57,8 +57,11 @@ test('Conta de portaria opera a tela 21 (conferir, divergência, decidir, libera
   assert.equal(r.status, 200); assert.equal(r.dados.grupos.length, 1);
   r = await env.req(P, 'GET', undefined, port);
   assert.equal(r.status, 200); const g = r.dados;
+  // Desde a reauditoria P3-GERAL-11 (main): ler identifica e a entrada só vale quando o operador confirma.
   r = await env.req(P + '/ler', 'POST', { codigo: g.crachas[0].codigo }, port);
-  assert.equal(r.dados.resultado, 'conferido');
+  assert.equal(r.status, 200); assert.equal(r.dados.resultado, 'identificar');
+  r = await env.req(P + '/confirmar', 'POST', { codigo: g.crachas[0].codigo, identidade: 'confere' }, port);
+  assert.equal(r.status, 200); assert.equal(r.dados.resultado, 'conferido');
   r = await env.req(P + '/divergencia', 'POST', { nome: 'Pessoa fictícia', detalhe: 'sem crachá na entrada' }, port);
   assert.equal(r.status, 201); const d = r.dados.divergencias[0];
   r = await env.req(P + '/divergencias/' + d.id + '/decidir', 'POST', { acao: 'liberar', justificativa: 'conferida pelo documento' }, port);

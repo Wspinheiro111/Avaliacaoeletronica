@@ -1,6 +1,6 @@
 // Tela 17 — portal da entidade: inscrição do grupo em 6 etapas, com conferência automática do regulamento.
 // A conferência mostrada é a do servidor (última versão salva). Edições locais ficam marcadas até salvar.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, lerArquivo, baixar, etiquetaDocumento,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, conferenciasDaAprovacao, lerArquivo, baixar, etiquetaDocumento,
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
@@ -174,7 +174,7 @@ async function enviarArquivo(i, tipo, referencia, input) {
 }
 const listaAnexos = (i, tipo) => i.anexos.filter(a => a.tipo === tipo).map(a => h('div', { class: 'linha' },
   h('button', { type: 'button', class: 'sec', onclick: () => baixar(a).catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ ' + a.nome),
-  h('span', { class: 'muted' }, Math.ceil(a.tamanho / 1024) + ' KB · ' + dataHora(a.criado_em)),
+  h('span', { class: 'muted' }, Math.ceil(a.tamanho / 1024) + ' KB · ' + dataHora(a.criado_em) + (a.identidade_atual === false ? ' · de dados anteriores do dançarino (não vale)' : '')),
   anexavel(i) && !form.sujo ? h('button', { type: 'button', class: 'sec', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/anexos/' + a.id, 'DELETE', { versao: i.versao }), 'Anexo removido.') }, 'Remover') : null));
 const seletor = (i, tipo, referencia, id) => anexavel(i) && !form.sujo
   ? h('input', { type: 'file', id, accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado, onchange: e => enviarArquivo(i, tipo, referencia, e.target) }) : null;
@@ -224,7 +224,7 @@ async function enviarDocumento(i, it, input) {
   if (!numero_mtg) { input.value = ''; mensagem = { tipo: 'erro', texto: 'Informe o número no MTG de ' + it.dancarino + ' antes do arquivo.' }; return desenhar(); }
   if (arq.size > 1024 * 1024) { mensagem = { tipo: 'erro', texto: 'Arquivo maior que 1 MB.' }; return desenhar(); }
   const mime = arq.type === 'image/jpg' ? 'image/jpeg' : arq.type, conteudo = await lerArquivo(arq);
-  acaoDoc(i, () => api('fase3/inscricoes/' + i.id + '/documentos/' + it.tipo, 'POST', { referencia: it.referencia, numero_mtg, nome: arq.name.replace(/[\\/]/g, '_').slice(0, 120), mime, conteudo, versao: it.versao }), 'Cartão de ' + it.dancarino + ' enviado para análise.');
+  acaoDoc(i, () => api('fase3/inscricoes/' + i.id + '/documentos/' + it.tipo, 'POST', { referencia: it.referencia, identidade: it.identidade, numero_mtg, nome: arq.name.replace(/[\\/]/g, '_').slice(0, 120), mime, conteudo, versao: it.versao }), 'Cartão de ' + it.dancarino + ' enviado para análise.');
 }
 function cartaoDocumentosGrupo(i) {
   const titulo = h('h2', { style: 'margin-top:16px' }, 'Cartão tradicionalista de cada dançarino');
@@ -330,7 +330,7 @@ function passoConferir(i) {
   const pode = editavel(i) && i.conferencia.podeEnviar && !form.sujo && !ocupado;
   return h('div', { class: 'card' }, h('h2', {}, '6 · Conferir e enviar'),
     i.situacao === 'pendencia' && i.mensagem ? h('div', { class: 'aviso', id: 'mensagem-org' }, h('b', {}, 'Mensagem da organização: '), i.mensagem) : null,
-    listaConferencia(i.conferencia),
+    ...conferenciasDaAprovacao(i),
     h('div', { class: 'acoes', style: 'margin-top:12px' },
       editavel(i) ? h('button', { type: 'button', id: 'enviar', disabled: !pode, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }), 'Inscrição enviada para a organização.') },
         i.situacao === 'pendencia' ? 'Reenviar para análise' : 'Enviar inscrição') : h('span', { class: 'muted' }, i.situacao === 'aprovada' ? 'Inscrição aprovada.' : i.situacao === 'em_analise' ? 'Em análise pela organização.' : 'Prazo encerrado.')),

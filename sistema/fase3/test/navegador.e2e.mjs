@@ -4,7 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { iniciar, configExemplo, PIN_COORD } from './apoio.js';
+import { iniciar, configExemplo, PIN_COORD, SEGUNDO } from './apoio.js';
+import { PDF_VALIDO, PNG_VALIDO } from './arquivos-sinteticos.js';
 
 const exigir = createRequire(import.meta.url);
 const { chromium } = (() => { try { return exigir('playwright'); } catch { return exigir('playwright-core'); } })();
@@ -65,10 +66,10 @@ test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, p
   await ent.p.reload(); await ent.p.click('[data-passo="6"]');
   assert.match(await ent.p.textContent('#mensagem-org'), /Prenda fictícia 4/);
   await ent.p.click('[data-passo="4"]');
-  await ent.p.setInputFiles('#aut-NAV004', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% sintético\n%%EOF\n') });
+  await ent.p.setInputFiles('#aut-NAV004', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: PDF_VALIDO });
   await ent.p.waitForFunction(() => document.body.textContent.includes('autorizacao.pdf'));
   await ent.p.click('[data-passo="5"]');
-  await ent.p.setInputFiles('#comprovante', { name: 'pix.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]) });
+  await ent.p.setInputFiles('#comprovante', { name: 'pix.png', mimeType: 'image/png', buffer: PNG_VALIDO });
   await ent.p.waitForFunction(() => document.querySelector('#mensagem')?.textContent.includes('anexado') && document.body.textContent.includes('pix.png'));
   await ent.p.click('[data-passo="6"]'); await ent.p.click('#enviar');
   await ent.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('enviada'));
@@ -80,6 +81,8 @@ test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, p
   assert.match(await org.p.textContent('#inscricoes'), /aprovado/);
   assert.match(await org.p.textContent('#numeros'), /R\$\s380,00/);
   assert.match(await org.p.textContent('#historico'), /aprovada/);
+  // P3-GERAL-13: conferência da aprovação (histórica) e a vigente aparecem separadas na tela da organização.
+  assert.match(await org.p.textContent('#conf-aprovacao'), /Na aprovação/); assert.match(await org.p.textContent('#conf-vigente'), /vigentes hoje/);
 
   await ent.p.reload();
   assert.match(await ent.p.textContent('[data-inscricao]'), /aprovado/);
@@ -126,13 +129,21 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
   assert.equal(await org.p.locator('tr[data-posicao="2"]').count(), 1, 'sem motivo não desfaz');
   await org.p.fill('#motivo-desfazer', 'Teste de desfazer pela tela');
+  // P2-GERAL-09: sem o segundo responsável não desfaz; com outro coordenador (login e PIN) desfaz, e o PIN some da tela.
+  await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
+  assert.match(await org.p.textContent('#mensagem'), /segundo responsável/);
+  assert.equal(await org.p.locator('tr[data-posicao="2"]').count(), 1, 'sem segundo responsável não desfaz');
+  await org.p.fill('#motivo-desfazer', 'Teste de desfazer pela tela');
+  await org.p.fill('#segundo-login', SEGUNDO.login); await org.p.fill('#segundo-pin', SEGUNDO.pin);
   await org.p.click('#desfazer'); await org.p.waitForFunction(() => !document.querySelector('tr[data-posicao="2"]'));
+  assert.equal(await org.p.inputValue('#segundo-pin'), '', 'PIN apagado depois do uso');
+  assert.equal(await org.p.inputValue('#segundo-login'), SEGUNDO.login);
   for (let k = 2; k <= 3; k++) { await org.p.click('#sortear'); await org.p.waitForSelector(`tr[data-posicao="${k}"]`); }
   assert.deepEqual(await org.p.locator('#posicoes tr[data-posicao] td:last-child').allTextContents(), ['19:00', '19:30', '20:00']);
   // Combinado antes do sorteio (ex.: o grupo Três dança primeiro): a coordenação troca posições, com motivo na ata.
   const posTres = Number(await org.p.locator('#posicoes tr[data-posicao]', { hasText: 'CTG Tela Três fictício' }).getAttribute('data-posicao'));
   if (posTres !== 1) {
-    await org.p.fill('#troca-a', '1'); await org.p.fill('#troca-b', String(posTres)); await org.p.fill('#motivo-troca', 'Combinado antes: menores (teste)');
+    await org.p.fill('#troca-a', '1'); await org.p.fill('#troca-b', String(posTres)); await org.p.fill('#motivo-troca', 'Combinado antes: menores (teste)'); await org.p.fill('#segundo-pin', SEGUNDO.pin);
     await org.p.click('#trocar-btn'); await org.p.waitForSelector('#mensagem.sucesso');
   }
   assert.match(await org.p.textContent('tr[data-posicao="1"]'), /CTG Tela Três fictício/);
@@ -148,7 +159,9 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.p.click('#link-ata'); // mesma aba: a sessão fica no sessionStorage da aba
   await org.p.waitForSelector('#ata-registro');
   const txtAta = await org.p.textContent('#ata');
-  assert.match(txtAta, /Teste de desfazer pela tela/); assert.match(txtAta, /Resumo SHA-256 da ordem publicada/); if (posTres !== 1) assert.match(txtAta, /Combinado antes: menores \(teste\)/);
+  assert.match(txtAta, /Teste de desfazer pela tela/); assert.match(txtAta, /Resumo SHA-256 da ordem publicada/);
+  assert.match(txtAta, /Segundo responsável: Segunda coordenadora fictícia/, 'P2-GERAL-09: segundo responsável na ata');
+  assert.match(txtAta, /Tentativas.*Rodada 1 · 0 reinícios · 1 sorteio desfeito/, 'P2-GERAL-09: contador na ata'); if (posTres !== 1) assert.match(txtAta, /Combinado antes: menores \(teste\)/);
 
   const ent = await pagina(base, '/fase3/inscricao', g[2].conta, g[2].pin);
   await ent.p.waitForSelector('#minha-ordem');
@@ -157,12 +170,37 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.ctx.close(); await tel.ctx.close(); await ent.ctx.close();
 });
 
+test('P3-GERAL-17 (tela 19): PIN errado do segundo responsável não derruba a sessão do primeiro; nova tentativa vale', { timeout: 120000 }, async t => {
+  const { base, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  for (const [nome, rt] of [['CTG Sessão Um fictício', '3ª RT'], ['CTG Sessão Dois fictício', '4ª RT']]) await aprovada(nome, rt);
+  const org = await pagina(base, '/fase3/ordem', 'coord', PIN_COORD);
+  await org.p.waitForSelector('#abrir-ordem');
+  await org.p.fill('#inicio', '2027-01-08T19:00'); await org.p.click('#abrir');
+  await org.p.waitForSelector('#cerimonia');
+  await org.p.click('#sortear'); await org.p.waitForSelector('tr[data-posicao="1"]');
+  const sessaoAntes = await org.p.evaluate(() => Object.keys(sessionStorage).map(k => sessionStorage.getItem(k)).join('|'));
+  await org.p.fill('#motivo-desfazer', 'Teste de PIN errado (P3-17)');
+  await org.p.fill('#segundo-login', SEGUNDO.login); await org.p.fill('#segundo-pin', '000000');
+  await org.p.click('#desfazer'); await org.p.waitForSelector('#mensagem.erro');
+  assert.match(await org.p.textContent('#mensagem'), /Segundo responsável não confere/);
+  assert.equal(await org.p.locator('#login').isVisible().catch(() => false), false, 'não pediu login de novo');
+  assert.equal(await org.p.locator('#cerimonia').count(), 1, 'a cerimônia continua na tela');
+  assert.equal(await org.p.locator('tr[data-posicao="1"]').count(), 1, 'nada foi desfeito');
+  assert.equal(await org.p.evaluate(() => Object.keys(sessionStorage).map(k => sessionStorage.getItem(k)).join('|')), sessaoAntes, 'sessão do primeiro coordenador preservada');
+  // Nova tentativa, dentro do limite, com o PIN certo.
+  await org.p.fill('#motivo-desfazer', 'Teste de PIN errado (P3-17)'); await org.p.fill('#segundo-pin', SEGUNDO.pin);
+  await org.p.click('#desfazer'); await org.p.waitForFunction(() => !document.querySelector('tr[data-posicao="1"]'));
+  assert.match(await org.p.textContent('#mensagem'), /desfeito/);
+  assert.deepEqual(org.erros, []);
+});
+
 test('Tela 23: entidade envia o cartão tradicionalista de um dançarino, organização devolve com parecer, entidade reenvia, organização aprova', { timeout: 120000 }, async t => {
   const { base, abrir, aprovada } = await iniciar(t);
   await abrir();
   const e = await aprovada('CTG Documentos Tela fictício');
   const capturas = process.env.W9_CAPTURAS;
-  const pdf = nome => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n') });
+  const pdf = nome => ({ name: nome, mimeType: 'application/pdf', buffer: PDF_VALIDO });
   const ref = e.inscricao.dados.dancarinos[0].documento.replace(/[^0-9a-z]/gi, '').toUpperCase();
 
   const ent = await pagina(base, '/fase3/inscricao', e.conta, e.pin);
@@ -242,7 +280,7 @@ test('Tela 22: entidade pede substituição, organização pede ajuste, entidade
   await ent.p.waitForSelector('#substituicao tr[data-pedido] [data-situacao=ajuste]');
   assert.match(await ent.p.textContent('#substituicao tr[data-pedido]'), /Organização: Falta a autorização/);
   await preencher(ent.p);
-  await ent.p.setInputFiles('#sub-aut', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% sintético\n%%EOF\n') });
+  await ent.p.setInputFiles('#sub-aut', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: PDF_VALIDO });
   await ent.p.click('#sub-pedir');
   await ent.p.waitForSelector('#substituicao [data-situacao=em_analise]');
   assert.equal(await ent.p.locator('#substituicao [data-situacao=cancelada]').count(), 1, 'pedido em ajuste é substituído pelo novo');
@@ -278,15 +316,20 @@ test('Tela 21: portaria lê os crachás, crachá de quem saiu vira divergência,
   r = await req('/api/fase3/substituicoes/' + r.dados.id + '/aprovar', 'POST', { versao: r.dados.versao, mensagem: null }, coord);
   assert.equal(r.status, 200);
   const crachas = (await req('/api/fase3/portaria/' + id, 'GET', undefined, coord)).dados.crachas;
+  const qrDe = new Map((await req('/api/fase3/portaria/' + id + '/crachas', 'GET', undefined, coord)).dados.crachas.map(c => [c.numero, c.conteudo]));
 
   const org = await pagina(base, '/fase3/portaria', 'coord', PIN_COORD);
   await org.p.click('#grupos tr[data-inscricao]');
   await org.p.waitForSelector('#ler-codigo');
   assert.equal(await org.p.locator('#crachas [data-situacao=nao_consta]').count(), 1);
-  await org.p.fill('#ler-codigo', crachas[0].codigo); await org.p.press('#ler-codigo', 'Enter');
+  // P3-GERAL-11: ler mostra a pessoa; a entrada só é registrada quando o operador confirma.
+  await org.p.fill('#ler-codigo', qrDe.get(crachas[0].numero)); await org.p.press('#ler-codigo', 'Enter');
+  await org.p.waitForSelector('#identificar [data-origem=qr]');
+  assert.equal(await org.p.locator(`[data-cracha="${crachas[0].numero}"] [data-situacao=aguardando]`).count(), 1, 'ler não confere sozinho');
+  await org.p.click('#confirmar');
   await org.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('Conferido'));
   assert.equal(await org.p.locator(`[data-cracha="${crachas[0].numero}"] [data-situacao=conferido]`).count(), 1);
-  await org.p.fill('#ler-codigo', saiu.codigo); await org.p.press('#ler-codigo', 'Enter');
+  await org.p.fill('#ler-codigo', qrDe.get(saiu.numero) ?? saiu.codigo); await org.p.press('#ler-codigo', 'Enter');
   await org.p.waitForSelector('[data-divergencia] [data-impedir]'); assert.match(await org.p.textContent('#mensagem.erro'), /Não consta na lista/);
   assert.match(await org.p.textContent('[data-divergencia]'), /Não consta na lista/);
   assert.equal(await org.p.isEnabled('#liberar-grupo'), false);
@@ -295,8 +338,11 @@ test('Tela 21: portaria lê os crachás, crachá de quem saiu vira divergência,
   await org.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('impedida'));
   for (const c of crachas.slice(1)) {
     await org.p.fill('#ler-codigo', String(c.numero)); await org.p.press('#ler-codigo', 'Enter');
+    await org.p.waitForSelector('#identificar [data-origem=digitado]');
+    await org.p.click('#confirmar');
     await org.p.waitForSelector(`[data-cracha="${c.numero}"] [data-situacao=conferido]`);
   }
+  assert.equal(await org.p.textContent('#digitados'), String(crachas.length - 1));
   assert.equal(await org.p.textContent('#conferidos'), crachas.length + ' / ' + crachas.length);
   await org.p.click('#liberar-grupo');
   await org.p.waitForSelector('#liberado');
@@ -345,7 +391,10 @@ test('Tela 21 com o perfil portaria: a organização cria a conta pela tela, o P
   await port.p.waitForSelector('#ler-codigo');
   assert.equal(await port.p.locator('a[href^="/fase3/crachas"]').count(), 0, 'imprimir crachás é da organização');
   for (const c of crachas) {
+    // Ler identifica; a conta de portaria confirma pessoa e documento (fluxo da reauditoria P3-GERAL-11).
     await port.p.fill('#ler-codigo', c.codigo); await port.p.press('#ler-codigo', 'Enter');
+    await port.p.waitForSelector('#identificar');
+    await port.p.click('#confirmar');
     await port.p.waitForSelector(`[data-cracha="${c.numero}"] [data-situacao=conferido]`);
   }
   await port.p.click('#liberar-grupo');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { indiceSorteado, horarioPrevisto, proximaPosicao, lerOrdemImportada, validarRegras, sha256, REGRAS_PADRAO } from '../src/sorteio.js';
-import { iniciar } from './apoio.js';
+import { iniciar, SEGUNDO } from './apoio.js';
 
 const SEMENTE = '00112233445566778899aabbccddeeff';
 const TEMPO = { inicio: '2027-01-08T19:00-03:00' };
@@ -92,8 +92,8 @@ test('Ordem (rodeio): só aprovadas, compromisso da semente, sortear, desfazer c
   const primeiro = o.posicoes[0].inscricao_id;
   r = await req('/api/fase3/ordens/' + o.id, 'PUT', { versao: o.versao, inicio: '2027-01-08T21:00-03:00', tempoMin: 20, trocaMin: 10, regras: o.regras, presentes: o.presentes }, coord);
   assert.equal(r.status, 409, 'horário e regras travam depois do primeiro sorteio');
-  assert.equal((await req('/api/fase3/ordens/' + o.id + '/desfazer', 'POST', { versao: o.versao, motivo: '' }, coord)).status, 400, 'desfazer exige motivo');
-  r = await req('/api/fase3/ordens/' + o.id + '/desfazer', 'POST', { versao: o.versao, motivo: 'Teste de desfazer na cerimônia' }, coord); o = r.dados;
+  assert.equal((await req('/api/fase3/ordens/' + o.id + '/desfazer', 'POST', { versao: o.versao, segundo: SEGUNDO, motivo: '' }, coord)).status, 400, 'desfazer exige motivo');
+  r = await req('/api/fase3/ordens/' + o.id + '/desfazer', 'POST', { versao: o.versao, segundo: SEGUNDO, motivo: 'Teste de desfazer na cerimônia' }, coord); o = r.dados;
   assert.equal(o.posicoes.length, 0);
   // Publicar antes de completar é recusado.
   assert.equal((await req('/api/fase3/ordens/' + o.id + '/publicar', 'POST', { versao: o.versao }, coord)).status, 409);
@@ -108,7 +108,7 @@ test('Ordem (rodeio): só aprovadas, compromisso da semente, sortear, desfazer c
   for (const s of sorteios) assert.equal(s.detalhe.candidatos[indiceSorteado(semente, o.id, s.detalhe.n, s.detalhe.candidatos.length)], s.detalhe.inscricao_id);
   assert.ok(sorteios[0].detalhe.inscricao_id === primeiro);
 
-  r = await req('/api/fase3/ordens/' + o.id + '/trocar', 'POST', { versao: o.versao, a: 1, b: 2, motivo: 'Decisão da coordenação (teste)' }, coord); assert.equal(r.status, 200);
+  r = await req('/api/fase3/ordens/' + o.id + '/trocar', 'POST', { versao: o.versao, segundo: SEGUNDO, a: 1, b: 2, motivo: 'Decisão da coordenação (teste)' }, coord); assert.equal(r.status, 200);
   const antes = o.posicoes; o = r.dados;
   assert.equal(o.posicoes[0].inscricao_id, antes[1].inscricao_id); assert.match(o.posicoes[0].regra, /trocada com o nº 2/);
 
@@ -119,7 +119,7 @@ test('Ordem (rodeio): só aprovadas, compromisso da semente, sortear, desfazer c
   r = await req('/api/fase3/ordens/' + o.id + '/publicar', 'POST', { versao: o.versao }, coord);
   assert.equal(r.status, 200); o = r.dados;
   assert.equal(o.situacao, 'publicada'); assert.equal(o.semente, semente, 'semente revelada na publicação'); assert.match(o.hash_publicado, /^[0-9a-f]{64}$/);
-  for (const sub of ['sortear', 'desfazer', 'trocar', 'reiniciar', 'publicar']) assert.equal((await req('/api/fase3/ordens/' + o.id + '/' + sub, 'POST', { versao: o.versao, motivo: 'tentativa depois de publicar', a: 1, b: 2 }, coord)).status, 409, sub);
+  for (const sub of ['sortear', 'desfazer', 'trocar', 'reiniciar', 'publicar']) assert.equal((await req('/api/fase3/ordens/' + o.id + '/' + sub, 'POST', { versao: o.versao, motivo: 'tentativa depois de publicar', a: 1, b: 2, segundo: SEGUNDO }, coord)).status, 409, sub);
   assert.throws(() => db.prepare('UPDATE f3_ordem_posicao SET posicao=9 WHERE ordem_id=? AND posicao=1').run(o.id), /publicada é imutável/);
   assert.throws(() => db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=?').run(o.id), /publicada é imutável/);
   assert.throws(() => db.prepare("UPDATE f3_ordem SET situacao='aberta', versao=versao+1 WHERE id=?").run(o.id), /publicada é imutável/);
@@ -147,8 +147,8 @@ test('Ordem: nova aprovada depois da abertura exige reiniciar; reiniciar troca a
   await aprovada('CTG Três fictício');
   r = await req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, coord);
   assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_PARTICIPANTES_MUDARAM');
-  assert.equal((await req('/api/fase3/ordens/' + o.id + '/reiniciar', 'POST', { versao: o.versao, motivo: 'x' }, coord)).status, 400);
-  r = await req('/api/fase3/ordens/' + o.id + '/reiniciar', 'POST', { versao: o.versao, motivo: 'Nova inscrição aprovada (teste)' }, coord);
+  assert.equal((await req('/api/fase3/ordens/' + o.id + '/reiniciar', 'POST', { versao: o.versao, segundo: SEGUNDO, motivo: 'x' }, coord)).status, 400);
+  r = await req('/api/fase3/ordens/' + o.id + '/reiniciar', 'POST', { versao: o.versao, segundo: SEGUNDO, motivo: 'Nova inscrição aprovada (teste)' }, coord);
   assert.equal(r.status, 200); o = r.dados;
   assert.equal(o.total, 3); assert.equal(o.posicoes.length, 0);
   const reinicio = o.registro.find(x => x.acao === 'reiniciar');

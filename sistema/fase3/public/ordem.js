@@ -1,9 +1,12 @@
 // Tela 19 — ordem de apresentação. Rodeios: cerimônia de sorteio ao vivo (sortear próximo, desfazer o último com motivo,
 // regras configuráveis, representantes presentes, ata). ENART: a coordenação cola ou digita a ordem oficial do MTG.
 // Publicar trava a ordem e a entidade vê a posição no celular.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, ROTULO_CATEGORIA } from './fase3.js';
+// Dupla autorização (P2-GERAL-09, decisão do Will): desfazer, trocar e reiniciar levam o login e o PIN de um segundo
+// coordenador, conferidos no servidor. O PIN fica só na memória da página e é apagado depois de cada uso.
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, ROTULO_CATEGORIA, textoTentativas } from './fase3.js';
 
 let lista = null, sel = null, det = null, mensagem = null, ocupado = false, geracao = 0, regras = null, presentes = null, tempo = null;
+const segundo = { login: '', pin: '' };
 
 $('#sair').addEventListener('click', sair);
 document.addEventListener('w9-sessao-perdida', () => { lista = null; det = null; geracao++; });
@@ -39,6 +42,8 @@ async function acao(fn, texto) {
 }
 const corpoVersao = extra => ({ versao: det.versao, ...extra });
 const postar = (sub, extra) => api('fase3/ordens/' + det.id + '/' + sub, 'POST', corpoVersao(extra));
+// Desfazer, trocar e reiniciar: com o segundo responsável; o PIN é apagado depois da tentativa, com ou sem sucesso.
+const postarDupla = async (sub, extra) => { try { return await postar(sub, { ...extra, segundo: { login: segundo.login.trim(), pin: segundo.pin } }); } finally { segundo.pin = ''; } };
 
 function desenhar() {
   if (!lista || !sessao()) return;
@@ -76,14 +81,15 @@ function abrirForm(item) {
 function telaOrdem() {
   const o = det, aberta = o.situacao === 'aberta', sorteio = o.modo === 'sorteio', completa = o.posicoes.length === o.total;
   const titulo = h('div', { class: 'linha' }, h('h2', { id: 'titulo-ordem' }, (sorteio ? 'Sorteio da ordem de apresentação · ' : 'Ordem oficial do MTG · ') + rotulo(o)),
-    h('span', { class: 'muted' }, (aberta ? (sorteio ? 'Ao vivo · transmitido no telão' : 'Aguardando a ordem do MTG') : 'Publicada em ' + dataHora(o.publicado_em)) + ' · ' + o.total + ' grupos aprovados'));
+    h('span', { class: 'muted' }, (aberta ? (sorteio ? 'Ao vivo · transmitido no telão' : 'Aguardando a ordem do MTG') : 'Publicada em ' + dataHora(o.publicado_em)) + ' · ' + o.total + ' grupos aprovados'),
+    h('span', { class: o.tentativas.reinicios || o.tentativas.desfeitos ? 'etiqueta aviso' : 'muted', id: 'tentativas' }, textoTentativas(o.tentativas)));
   const tabela = h('table', { id: 'posicoes' }, h('tr', {}, ['Pos.', 'Entidade', 'Cidade', 'Região', 'Regra aplicada', 'Horário previsto'].map(t => h('th', {}, t))),
     o.posicoes.map(p => h('tr', { class: p.alerta ? 'linha-erro' : '', 'data-posicao': p.posicao }, h('td', { class: 'num' }, h('b', {}, String(p.posicao))), h('td', {}, p.entidade), h('td', {}, p.cidade),
       h('td', {}, p.regiao), h('td', {}, p.regra), h('td', { class: 'num' }, p.horario.hhmm))),
     aberta && !completa && sorteio ? h('tr', {}, h('td', { class: 'num' }, String(o.posicoes.length + 1)), h('td', { colspan: 4 }, h('b', {}, 'próximo a sortear…')), h('td', { class: 'num' }, o.proximaHora?.hhmm ?? '')) : null);
   const esquerda = [titulo, aberta && sorteio ? cerimonia() : null, aberta && !sorteio ? importar() : null, h('div', { class: 'card' }, o.posicoes.length ? tabela : h('div', { class: 'muted' }, 'Nenhuma posição definida ainda.')),
     aberta && o.posicoes.length >= 2 ? trocar() : null];
-  const direita = [aberta && sorteio ? cartaoRegras() : resumoRegras(), auditoria(), aberta ? reiniciar() : null,
+  const direita = [aberta ? segundoResponsavel() : null, aberta && sorteio ? cartaoRegras() : resumoRegras(), auditoria(), aberta ? reiniciar() : null,
     aberta ? h('button', { type: 'button', id: 'publicar', class: 'grande', disabled: ocupado || !completa,
       onclick: () => acao(() => postar('publicar'), 'Ordem publicada: travada, e cada entidade já vê a posição.') }, 'Encerrar e publicar a ordem →') : null,
     aberta ? h('div', { class: 'muted' }, 'Ao publicar, a ordem fica travada e a entidade recebe a posição no celular.') : null];
@@ -100,7 +106,15 @@ function cerimonia() {
     h('div', { class: 'acoes' },
       h('button', { type: 'button', id: 'sortear', disabled: ocupado || completa, onclick: () => acao(() => postar('sortear'), 'Posição sorteada.') }, '🎲 Sortear próximo'),
       motivo, h('button', { type: 'button', class: 'sec', id: 'desfazer', disabled: ocupado || !o.posicoes.length,
-        onclick: () => acao(() => postar('desfazer', { motivo: motivo.value }), 'Último sorteio desfeito.') }, 'Desfazer último')));
+        onclick: () => acao(() => postarDupla('desfazer', { motivo: motivo.value }), 'Último sorteio desfeito (com segundo responsável).') }, 'Desfazer último')));
+}
+
+function segundoResponsavel() {
+  const login = h('input', { id: 'segundo-login', placeholder: 'login', value: segundo.login, autocomplete: 'off', maxlength: 100, oninput: ev => { segundo.login = ev.target.value; } });
+  const pin = h('input', { id: 'segundo-pin', type: 'password', placeholder: 'PIN', value: segundo.pin, autocomplete: 'off', maxlength: 100, oninput: ev => { segundo.pin = ev.target.value; } });
+  return h('div', { class: 'card', id: 'segundo-responsavel' }, h('h3', {}, 'Segundo responsável'),
+    h('div', { class: 'muted' }, 'Desfazer, trocar posições e reiniciar só valem com outro coordenador do evento: ele digita o próprio login e PIN aqui, e a justificativa vai para a ata. Sortear e publicar não precisam.'),
+    h('div', { class: 'grade-config' }, h('label', {}, 'Login', login), h('label', {}, 'PIN', pin)));
 }
 
 function importar() {
@@ -115,7 +129,7 @@ function trocar() {
   const motivo = h('input', { id: 'motivo-troca', placeholder: 'Motivo (vai para a ata)', maxlength: 500 });
   return h('div', { class: 'card', id: 'trocar' }, h('h3', {}, 'Decisão da coordenação: trocar duas posições'),
     h('div', { class: 'acoes' }, 'nº', a, 'com nº', b, motivo, h('button', { type: 'button', class: 'sec', id: 'trocar-btn', disabled: ocupado,
-      onclick: () => acao(() => postar('trocar', { a: Number(a.value), b: Number(b.value), motivo: motivo.value }), 'Posições trocadas.') }, 'Trocar')));
+      onclick: () => acao(() => postarDupla('trocar', { a: Number(a.value), b: Number(b.value), motivo: motivo.value }), 'Posições trocadas (com segundo responsável).') }, 'Trocar')));
 }
 
 function cartaoRegras() {
@@ -162,5 +176,5 @@ function reiniciar() {
   const motivo = h('input', { id: 'motivo-reiniciar', placeholder: 'Motivo (vai para a ata)', maxlength: 500 });
   return h('details', { class: 'card' }, h('summary', {}, 'Reiniciar a ordem'),
     h('div', { class: 'muted' }, 'Apaga as posições, relê as inscrições aprovadas e, no sorteio, troca a semente (a anterior fica revelada na ata).'),
-    h('div', { class: 'acoes' }, motivo, h('button', { type: 'button', class: 'sec', id: 'reiniciar', disabled: ocupado, onclick: () => acao(() => postar('reiniciar', { motivo: motivo.value }), 'Ordem reiniciada.') }, 'Reiniciar')));
+    h('div', { class: 'acoes' }, motivo, h('button', { type: 'button', class: 'sec', id: 'reiniciar', disabled: ocupado, onclick: () => acao(() => postarDupla('reiniciar', { motivo: motivo.value }), 'Ordem reiniciada (com segundo responsável).') }, 'Reiniciar')));
 }

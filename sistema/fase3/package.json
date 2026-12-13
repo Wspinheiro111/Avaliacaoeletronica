@@ -6,9 +6,10 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:navegador": "node --test test/navegador.e2e.mjs",
-    "test:postgres": "W9_FASE3_PG=1 node --test --test-concurrency=1 \"test/*.test.js\" test/postgres.e2e.mjs",
+    "test:postgres": "W9_FASE3_PG=1 node --test --test-concurrency=1 \"test/*.test.js\" test/postgres.e2e.mjs test/importar-fase3.e2e.mjs test/restauracao.e2e.mjs",
     "start": "node src/servidor.js",
-    "start:demo": "node scripts/demo-local.mjs"
+    "start:demo": "node scripts/demo-local.mjs",
+    "test:investigacao": "node --test --test-concurrency=1 test/investigacao-secao6.e2e.mjs"
   },
   "engines": {
     "node": ">=22.13"

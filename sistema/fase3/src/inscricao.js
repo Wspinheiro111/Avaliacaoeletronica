@@ -6,9 +6,10 @@ import { digest, id, now, passwordHash } from '../../fase1/src/fase1-db.js';
 import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
-import { conferir, calcularTaxa, normalizarDocumento, dataValida, PARES, LIMITES_LISTA } from './conferencia.js';
-import { dancarinosVigentes } from './vigente.js';
+import { conferir, calcularTaxa, normalizarDocumento, dataValida, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
+import { dancarinosVigentes, dadosVigentes } from './vigente.js';
 import { criarContaEntidade } from './esquema.js';
+import { validarArquivo, CODIGO_ARQUIVO_INVALIDO } from './arquivo.js';
 
 export const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
 export const CODIGO_PRAZO = 'W9_FASE3_PRAZO_ENCERRADO';
@@ -175,16 +176,47 @@ export function mapaConflitos(db, r) {
   return mapa;
 }
 
+// Reauditoria P2-GERAL-08: a autorização de menor guarda a chave de IDENTIDADE do dançarino (chaveIdentidade). Na tela,
+// `referencia` mostra só o documento e `identidade_atual` diz se o anexo é da pessoa que está hoje na lista; anexo de dados
+// anteriores continua guardado (imutável) mas não vale na conferência.
+// Reauditoria 3, P3-GERAL-16: na inscrição APROVADA a conferência "vigente" usa a COMPOSIÇÃO ATUAL do grupo (lista da
+// inscrição com as substituições aprovadas aplicadas, dadosVigentes) e as autorizações de menor dos substitutos (anexadas
+// ao pedido de substituição aprovado). A conferência da inscrição original é a gravada na aprovação
+// (conferencia_aprovacao). `base_conferencia` diz qual composição foi usada. `dados` continua sendo a inscrição original.
+const autorizacoesDosSubstitutos = (db, r) => all(db, `SELECT s.entra FROM f3_substituicao s WHERE s.inscricao_id=? AND s.situacao='aprovada'
+  AND EXISTS(SELECT 1 FROM f3_substituicao_anexo x WHERE x.substituicao_id=s.id AND x.tipo='autorizacao_menor')`, r.id).map(s => chaveIdentidade(JSON.parse(s.entra)));
 function avaliar(db, r, config, { revelarConflitos }) {
-  const dados = JSON.parse(r.dados), anexos = anexosAtivos(db, r.id);
+  const dados = JSON.parse(r.dados), composicaoVigente = r.situacao === 'aprovada';
+  const conferidos = composicaoVigente ? dadosVigentes(db, r) : dados, chaves = new Set(conferidos.dancarinos.map(chaveIdentidade).filter(Boolean));
+  const anexos = anexosAtivos(db, r.id).map(a => a.tipo === 'autorizacao_menor' ? { ...a, chave: a.referencia, referencia: documentoDaChave(a.referencia), identidade_atual: chaves.has(a.referencia) } : a);
   const regra = config?.modalidades.find(m => m.id === r.modalidade && m.categorias.includes(r.categoria));
-  const autorizacoes = new Set(anexos.filter(a => a.tipo === 'autorizacao_menor').map(a => a.referencia));
-  const c = conferir(dados, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, revelarConflitos });
+  const autorizacoes = new Set(anexos.filter(a => a.tipo === 'autorizacao_menor').map(a => a.chave));
+  if (composicaoVigente) for (const k of autorizacoesDosSubstitutos(db, r)) autorizacoes.add(k);
+  const c = conferir(conferidos, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, revelarConflitos });
+  c.base_conferencia = composicaoVigente ? 'composicao_vigente' : 'inscricao';
   if (!regra) {
     c.itens.unshift({ id: 'modalidade', rotulo: 'Modalidade e categoria abertas pela organização', estado: 'bloqueio', detalhe: 'Fora da configuração vigente' });
     c.bloqueios++; c.podeEnviar = false; c.podeAprovar = false;
   }
-  return { dados, anexos, conferencia: c, taxa: calcularTaxa(config?.taxas, dados) };
+  return { dados, anexos: anexos.map(({ chave, ...a }) => a), conferencia: c, taxa: calcularTaxa(config?.taxas, dados) };
+}
+
+// Auditoria geral P3-GERAL-13: a conferência gravada NO MOMENTO da aprovação (itens e estados, sem revelar onde estão os
+// conflitos) fica no histórico append-only. Para inscrição aprovada a API devolve as duas, separadas:
+// `conferencia_aprovacao` (histórica, a que valeu para aprovar) e `conferencia` (pelas regras e dados vigentes hoje).
+// Divergência entre elas é só informativa: a aprovação não é reaberta nem desfeita (política documentada).
+const resumoConferencia = c => ({ itens: c.itens.map(({ id, rotulo, estado, detalhe }) => ({ id, rotulo, estado, detalhe: detalhe ?? null })),
+  bloqueios: c.bloqueios, pendencias: c.pendencias, podeAprovar: c.podeAprovar });
+function conferenciaDaAprovacao(db, r, atual) {
+  const h = get(db, "SELECT detalhe,em FROM f3_historico WHERE inscricao_id=? AND acao='aprovada' ORDER BY rowid DESC LIMIT 1", r.id);
+  if (!h) return {};
+  const d = JSON.parse(h.detalhe), registrada = !!d.conferencia;
+  const estados = c => Object.fromEntries(c.itens.map(x => [x.id, x.estado]));
+  const antes = registrada ? estados(d.conferencia) : null, agora = estados(atual);
+  const mudaram = registrada ? [...new Set([...Object.keys(antes), ...Object.keys(agora)])].filter(k => antes[k] !== agora[k]) : null;
+  return { conferencia_aprovacao: { em: h.em, config_versao: d.config_versao ?? null, data_referencia_idade: d.data_referencia_idade ?? null, registrada,
+    itens: registrada ? d.conferencia.itens : null, podeAprovar: registrada ? d.conferencia.podeAprovar : null },
+    conferencia_mudou_desde_aprovacao: mudaram };
 }
 
 function apresentar(db, r, config, perfil) {
@@ -192,7 +224,8 @@ function apresentar(db, r, config, perfil) {
   const { dados, anexos, conferencia, taxa } = avaliar(db, r, config, { revelarConflitos: perfil === 'coordenador' });
   return { id: r.id, entidade: { id: r.entidade_id, ...e }, modalidade: r.modalidade, modalidadeNome: MODALIDADES[r.modalidade]?.nome ?? r.modalidade, categoria: r.categoria,
     situacao: r.situacao, pagamento: r.pagamento, versao: r.versao, mensagem: r.mensagem, criado_em: r.criado_em, atualizado_em: r.atualizado_em,
-    enviado_em: r.enviado_em, aprovado_em: r.aprovado_em, dados, anexos, conferencia, taxa };
+    enviado_em: r.enviado_em, aprovado_em: r.aprovado_em, dados, anexos, conferencia, taxa,
+    ...(r.situacao === 'aprovada' ? conferenciaDaAprovacao(db, r, conferencia) : {}) };
 }
 
 export function portal(db, u, agora = Date.now()) {
@@ -228,7 +261,24 @@ export function salvarDados(db, u, inscricaoId, b, agora = Date.now()) {
   const dados = canonizarDados(b.dados), json = JSON.stringify(dados);
   db.prepare('UPDATE f3_inscricao SET dados=?, versao=versao+1, atualizado_em=? WHERE id=?').run(json, now(), r.id);
   historico(db, u, r.id, 'dados_salvos', { hash: digest(json), dancarinos: dados.dancarinos.length, musicos: dados.musicos.length });
+  registrarTrocasDeIdentidade(db, u, r, JSON.parse(r.dados).dancarinos, dados.dancarinos);
   return apresentar(db, linha(db, u, r.id), config, u.perfil);
+}
+
+// Reauditoria P2-GERAL-08: mesmo documento com nome ou nascimento diferente = outra identidade. Nada é apagado nem
+// reescrito (cartões e autorizações anteriores ficam guardados com a chave antiga e deixam de valer sozinhos, porque a
+// conferência e a tela de documentos procuram a chave nova); aqui só se registra no histórico o que deixou de valer.
+function registrarTrocasDeIdentidade(db, u, r, antes, depois) {
+  const novos = new Map(depois.map(d => [normalizarDocumento(d.documento), d]));
+  for (const a of antes) {
+    const doc = normalizarDocumento(a.documento), d = doc && novos.get(doc);
+    if (!d || chaveIdentidade(a) === chaveIdentidade(d)) continue;
+    const chave = chaveIdentidade(a);
+    const campos = [chaveIdentidade({ ...a, nome: d.nome }) !== chave ? 'nome' : null, chaveIdentidade({ ...a, nascimento: d.nascimento }) !== chave ? 'nascimento' : null].filter(Boolean);
+    const cartoes = all(db, 'SELECT tipo, situacao, documento_id FROM f3_documento_situacao WHERE inscricao_id=? AND referencia=?', r.id, chave);
+    const autorizacoes = get(db, "SELECT COUNT(*) n FROM f3_anexo WHERE inscricao_id=? AND tipo='autorizacao_menor' AND referencia=? AND removido_em IS NULL", r.id, chave).n;
+    historico(db, u, r.id, 'identidade_alterada', { documento: doc, campos, chave_anterior: chave, chave_nova: chaveIdentidade(d), cartoes_anteriores: cartoes, autorizacoes_anteriores: autorizacoes });
+  }
 }
 
 export function enviarInscricao(db, u, inscricaoId, b, agora = Date.now()) {
@@ -253,6 +303,9 @@ export function decodificarArquivo(mime, base64) {
   const buf = Buffer.from(base64, 'base64');
   ensure(buf.length > 0 && buf.length <= TAMANHO_MAX_ANEXO, 413, 'Arquivo maior que 1 MB');
   ensure(ASSINATURAS[mime].every((x, i) => buf[i] === x), 415, 'O conteúdo do arquivo não corresponde ao formato informado');
+  // Reauditoria P2-GERAL-10: além do prefixo, a estrutura inteira do arquivo (src/arquivo.js).
+  const motivo = validarArquivo(mime, buf);
+  if (motivo) fail(415, 'Arquivo recusado: ' + motivo, { code: CODIGO_ARQUIVO_INVALIDO });
   return buf;
 }
 
@@ -270,15 +323,16 @@ export function anexar(db, u, inscricaoId, b, agora = Date.now()) {
   exigirVersao(r, b.versao); exigirAnexavel(r, config, agora);
   let referencia = null;
   if (b.tipo === 'autorizacao_menor') {
-    referencia = normalizarDocumento(b.referencia);
-    ensure(JSON.parse(r.dados).dancarinos.some(d => normalizarDocumento(d.documento) === referencia && referencia), 400, 'A autorização precisa indicar o documento de um dançarino desta inscrição');
+    const doc = normalizarDocumento(b.referencia), d = doc && JSON.parse(r.dados).dancarinos.find(x => normalizarDocumento(x.documento) === doc);
+    ensure(d, 400, 'A autorização precisa indicar o documento de um dançarino desta inscrição');
+    referencia = chaveIdentidade(d);
   } else ensure(b.referencia === null, 400, 'Comprovante não leva referência');
   const buf = decodificarArquivo(b.mime, b.conteudo), novo = id(), hash = digest(buf);
   db.prepare('INSERT INTO f3_anexo(id,evento_id,inscricao_id,tipo,referencia,nome,mime,tamanho,sha256,conteudo,usuario_id,criado_em) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(novo, u.evento_id, r.id, b.tipo, referencia, b.nome.trim(), b.mime, buf.length, hash, buf, u.id, now());
   const pagamento = b.tipo === 'comprovante_pagamento' && r.pagamento === 'pendente' ? 'comprovante_enviado' : r.pagamento;
   db.prepare('UPDATE f3_inscricao SET pagamento=?, versao=versao+1, atualizado_em=? WHERE id=?').run(pagamento, now(), r.id);
-  historico(db, u, r.id, 'anexo_incluido', { anexo_id: novo, tipo: b.tipo, sha256: hash, tamanho: buf.length });
+  historico(db, u, r.id, 'anexo_incluido', { anexo_id: novo, tipo: b.tipo, referencia, sha256: hash, tamanho: buf.length });
   return apresentar(db, linha(db, u, r.id), config, u.perfil);
 }
 
@@ -328,12 +382,19 @@ export function aprovar(db, u, inscricaoId, b) {
   ensure(chavesExatas(b, ['versao']), 400, 'Informe a versao');
   const r = linha(db, u, inscricaoId); exigirVersao(r, b.versao);
   if (r.situacao !== 'em_analise') fail(409, 'Só inscrição em análise pode ser aprovada', { code: 'W9_FASE3_SITUACAO' });
+  // Auditoria geral P2-GERAL-03: a ordem publicada é imutável; aprovar depois dela deixaria o grupo sem posição nem horário.
+  // Inclusão excepcional exigiria procedimento autorizado e auditável (não existe; depende de decisão do Will).
+  if (get(db, "SELECT 1 FROM f3_ordem WHERE evento_id=? AND modalidade=? AND categoria=? AND situacao='publicada'", r.evento_id, r.modalidade, r.categoria))
+    fail(409, 'A ordem de apresentação desta modalidade e categoria já foi publicada: a inscrição não pode mais ser aprovada', { code: 'W9_FASE3_ORDEM_PUBLICADA' });
   const { config } = exigirConfig(db, u.evento_id);
   const { conferencia } = avaliar(db, r, config, { revelarConflitos: true });
   if (!conferencia.podeAprovar) fail(422, 'Há itens pendentes na conferência: devolva para ajuste ou aguarde', { code: 'W9_FASE3_CONFERENCIA', conferencia });
   const t = now();
   db.prepare("UPDATE f3_inscricao SET situacao='aprovada', mensagem=NULL, versao=versao+1, aprovado_em=?, atualizado_em=? WHERE id=?").run(t, t, r.id);
-  historico(db, u, r.id, 'aprovada', { hash: digest(r.dados), config_versao: configVigente(db, u.evento_id).versao });
+  // A conferência que valeu para aprovar fica gravada (sem o "onde" dos conflitos, que só a organização vê ao vivo).
+  const registrada = avaliar(db, r, config, { revelarConflitos: false }).conferencia;
+  historico(db, u, r.id, 'aprovada', { hash: digest(r.dados), config_versao: configVigente(db, u.evento_id).versao,
+    data_referencia_idade: config?.dataReferenciaIdade ?? null, conferencia: resumoConferencia(registrada) });
   return detalhe(db, u, r.id);
 }
 

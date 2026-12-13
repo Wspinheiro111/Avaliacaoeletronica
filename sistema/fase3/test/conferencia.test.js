@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conferir, calcularTaxa, idadeEm, normalizarDocumento, dataValida } from '../src/conferencia.js';
+import { conferir, calcularTaxa, idadeEm, normalizarDocumento, dataValida, chaveIdentidade } from '../src/conferencia.js';
 import { dadosValidos, dancarino } from './apoio.js';
 
 const regra = { dancarinos: { min: 4, max: 6 }, musicos: { max: 2 }, paresIguais: true };
@@ -40,7 +40,7 @@ test('Conferência: menor de 18 sem autorização e conflito de grupo são pend�
   assert.ok(!semRevelar.itens.find(i => i.id === 'outro_grupo').detalhe.includes('CTG X'), 'entidade não vê onde está o conflito');
   assert.ok(semRevelar.podeEnviar); assert.equal(semRevelar.podeAprovar, false);
   const org = conferir(d, regra, { dataReferenciaIdade: '2026-01-01', conflitos, pagamento: 'confirmado', revelarConflitos: true,
-    autorizacoes: new Set([normalizarDocumento(d.dancarinos[0].documento)]) });
+    autorizacoes: new Set([chaveIdentidade(d.dancarinos[0])]) });
   assert.match(org.itens.find(i => i.id === 'outro_grupo').detalhe, /CTG X fictício/);
   assert.equal(estado(org, 'autorizacao_menor'), 'ok');
 });

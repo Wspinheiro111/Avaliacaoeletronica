@@ -4,10 +4,13 @@ import { rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { passwordHash } from '../../fase1/src/fase1-db.js';
 import { criarBanco, SEGREDO, pins } from '../../fase2/test/apoio.js';
 import { criarAppFase3 } from '../src/servidor.js';
 import { instalarFase3, TABELAS } from '../src/esquema.js';
 import { adaptadorPg } from '../src/esquema-pg.js';
+import { PDF_VALIDO, PNG_VALIDO, JPEG_VALIDO } from './arquivos-sinteticos.js';
 
 // W9_FASE3_PG=1 (com W9_PG_TEST_DISPOSABLE=1 e PG* de um banco w9_test_*): os MESMOS testes rodam sobre o runtime
 // PostgreSQL da fase 1 com o schema w9_fase3 (npm run test:postgres). Cada teste ganha um banco recém-importado.
@@ -17,7 +20,8 @@ export const EM_PG = process.env.W9_FASE3_PG === '1';
 // e devolve a mensagem do gatilho; o runtime, que só recebe o código do erro, é exercitado pelas rotas.
 function bancoProprietario(runtime) {
   const { qualificar } = adaptadorPg(TABELAS);
-  const lit = v => v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : "'" + String(v).replaceAll("'", "''") + "'";
+  // Arquivo (Buffer) vai em base64, como no adaptador do runtime (coluna conteudo é TEXT base64 no PostgreSQL).
+  const lit = v => v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : v instanceof Uint8Array ? "'" + Buffer.from(v).toString('base64') + "'" : "'" + String(v).replaceAll("'", "''") + "'";
   const executar = (sql, params, linhas) => {
     let i = 0; const corpo = qualificar(sql).replace(/\?/g, () => lit(params[i++]));
     const comando = 'SET search_path = w9_avaliacao, pg_catalog; ' + (linhas ? `SELECT coalesce(jsonb_agg(x), '[]') FROM (${corpo}) x` : corpo);
@@ -42,6 +46,8 @@ async function abrirBanco(t) {
 }
 
 export const PIN_COORD = pins[2];
+// P2-GERAL-09: desfazer, trocar e reiniciar exigem um segundo coordenador (dados fictícios, só nos testes).
+export const SEGUNDO = { login: 'coord2', pin: '864209' };
 export const AGORA_INICIAL = Date.parse('2026-12-10T12:00:00-03:00');
 
 // Configuração de exemplo: valores fictícios, como no protótipo da tela 17.
@@ -65,8 +71,17 @@ export const dadosValidos = (qtd = 4, base = 1) => ({
   patrao: { nome: 'Patrão fictício' }, instrutor: { nome: 'Instrutor fictício' },
   dancarinos: Array.from({ length: qtd }, (_, i) => dancarino(base + i)), musicos: [{ nome: 'Gaiteiro fictício', instrumento: 'gaita' }],
 });
-export const PDF = Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n').toString('base64');
-export const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
+// Reauditoria P2-GERAL-10: arquivos estruturalmente válidos (o servidor agora confere a estrutura, não só o prefixo).
+// Reauditoria 3, P2-GERAL-08: envio e devolução de cartão exigem a identidade que a tela mostrou. Lê os itens como a
+// tela faz e acrescenta a `identidade` do dançarino ao corpo (ou um valor que não confere, se ele não estiver na lista).
+export async function comIdentidade(env, inscricaoId, corpo, token) {
+  const r = await env.req('/api/fase3/inscricoes/' + inscricaoId + '/documentos', 'GET', undefined, token);
+  const ref = String(corpo.referencia).replace(/[^0-9a-z]/gi, '').toUpperCase();
+  return { ...corpo, identidade: r.dados?.itens?.find(x => x.referencia === ref)?.identidade ?? 'nao-listado' };
+}
+export const PDF = PDF_VALIDO.toString('base64');
+export const PNG = PNG_VALIDO.toString('base64');
+export const JPEG = JPEG_VALIDO.toString('base64');
 
 export async function iniciar(t) {
   const { db: bruto, dir, amb } = await abrirBanco(t);
@@ -90,6 +105,9 @@ export async function iniciar(t) {
     return r.dados.token;
   };
   const coord = await login('coord', PIN_COORD);
+  const evento = db.prepare("SELECT evento_id FROM usuario WHERE login='coord'").all()[0].evento_id;
+  db.prepare('INSERT INTO usuario(id,evento_id,nome,login,hash,perfil,quesito) VALUES(?,?,?,?,?,?,NULL)')
+    .run('coord2-' + randomBytes(4).toString('hex'), evento, 'Segunda coordenadora fictícia', SEGUNDO.login, passwordHash(SEGUNDO.pin), 'coordenador');
   // Abre inscrições e cria uma entidade; devolve o token da entidade.
   const abrir = async (config = configExemplo()) => { const r = await req('/api/fase3/config', 'PUT', { versao: 0, config }, coord); if (r.status !== 200) throw Error(JSON.stringify(r.dados)); return r.dados; };
   const novaEntidade = async (nome = 'CTG fictício ' + (++seq), conta = 'ctg' + seq + 'x', regiao = '7ª RT') => {
@@ -109,5 +127,5 @@ export async function iniciar(t) {
     if (r.status !== 200) throw Error('aprovar: ' + JSON.stringify(r.dados));
     return { ...e, inscricao: r.dados };
   };
-  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade, aprovada };
+  return { db, app, base, req, login, coord, relogio, abrir, novaEntidade, aprovada, amb };
 }

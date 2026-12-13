@@ -9,8 +9,9 @@ Montadas sobre as fases 1 e 2 sem alterá-las. Detalhes: `docs/W9-FASE3-ETAPA-3A
 ```
 npm test                  # SQLite, sem banco externo
 npm run test:navegador    # telas 17, 18, 19, 21, 22 e 23 em Chromium
+npm run test:postgres     # PostgreSQL 16 descartável (W9_PG_TEST_DISPOSABLE=1), inclui backup e restauração oficiais
 npm run start:demo        # demo sintética (porta 8093)
-npm start                 # fases 1 + 2 + 3A (somente SQLite; PostgreSQL recusado com W9_FASE3_PG_PENDENTE)
+npm start                 # fases 1, 2 e 3 (SQLite; em PostgreSQL exige o schema w9_fase3 conforme o manifesto)
 ```
 
 Estrutura: `src/conferencia.js` e `src/sorteio.js` (regras puras), `src/ordem.js` (ordem de apresentação), `src/documento.js` (documentos do grupo), `src/substituicao.js`, `src/vigente.js` (lista vigente do grupo) e `src/portaria.js` (crachás e portaria), `src/inscricao.js` (inscrições, contas das entidades, análise),

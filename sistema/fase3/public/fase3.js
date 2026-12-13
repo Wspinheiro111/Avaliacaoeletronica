@@ -42,6 +42,23 @@ export async function baixar(anexo, rota = 'anexos') {
 }
 
 // Lista de conferência do regulamento (telas 17 e 18).
+// P3-GERAL-13: inscrição aprovada mostra a conferência da aprovação (histórica) separada da conferência pelas regras vigentes.
+export function conferenciasDaAprovacao(i) {
+  const a = i.conferencia_aprovacao;
+  if (!a) return [listaConferencia(i.conferencia)];
+  const mudou = i.conferencia_mudou_desde_aprovacao;
+  return [
+    h('h3', { id: 'conf-aprovacao' }, 'Na aprovação (' + new Date(a.em).toLocaleString('pt-BR') + (a.config_versao ? ', configuração v' + a.config_versao : '') + ')'),
+    a.registrada ? listaConferencia({ itens: a.itens }) : h('div', { class: 'muted' }, 'Aprovada antes de a conferência ser gravada na aprovação: só a data e a versão da configuração ficaram registradas.'),
+    h('h3', { id: 'conf-vigente' }, i.conferencia.base_conferencia === 'composicao_vigente' ? 'Pelas regras vigentes hoje, com a composição atual do grupo (substituições aprovadas)' : 'Pelas regras e dados vigentes hoje'),
+    mudou?.length ? h('div', { class: 'aviso', id: 'conf-mudou' }, 'Mudou desde a aprovação: ' + i.conferencia.itens.filter(x => mudou.includes(x.id)).map(x => x.rotulo).concat(mudou.filter(k => !i.conferencia.itens.some(x => x.id === k))).join('; ') + '. A aprovação continua valendo; a organização decide se algo precisa ser revisto.') : null,
+    listaConferencia(i.conferencia)];
+}
+
+// P2-GERAL-09: contador de tentativas da ordem (tela, telão e ata).
+export const textoTentativas = t => 'Rodada ' + t.rodada + ' · ' + t.reinicios + (t.reinicios === 1 ? ' reinício' : ' reinícios') + ' · ' +
+  t.desfeitos + (t.desfeitos === 1 ? ' sorteio desfeito' : ' sorteios desfeitos') + ' · ' + t.trocas + (t.trocas === 1 ? ' troca' : ' trocas');
+
 export function listaConferencia(conferencia) {
   return h('div', { class: 'conf' }, conferencia.itens.map(i => h('div', { class: 'conf-item ' + i.estado, 'data-item': i.id },
     h('span', { class: 'conf-rotulo' }, i.rotulo), h('span', { class: 'conf-detalhe' }, i.detalhe ?? ''), etiquetaItem(i.estado))));

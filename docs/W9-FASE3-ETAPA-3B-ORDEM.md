@@ -28,6 +28,9 @@ porque a ordem só existe com inscrições aprovadas. Não homologado, sem dados
 - O contador n nunca volta: depois de desfazer, o próximo sorteio usa outro n, e o desfazer (com motivo) fica na ata.
 - Reiniciar troca a semente e revela a anterior na ata.
 - Registro `f3_ordem_registro` só aceita inclusão.
+- **Dupla autorização (reauditoria P2-GERAL-09, decisão do Will em 13/12):** desfazer, trocar posições e reiniciar só valem com um **segundo responsável**, outro coordenador do mesmo evento, que digita o próprio login e PIN na tela (quadro "Segundo responsável"), além da justificativa (3 a 500 caracteres). O servidor confere o PIN com a mesma função do login da fase 1, numa transação própria limitada a 5 tentativas por login a cada 10 minutos (tabela `tentativa_login`, chave `f3-segundo:`; a tentativa errada fica contada), e reconfere a conta (mesmo perfil, mesmo PIN, outra pessoa) dentro da transação da ação. Recusas: 400/422/429/409 com `W9_FASE3_SEGUNDO_RESPONSAVEL`. A ata e o retrato publicado guardam quem autorizou (id e nome, nunca o PIN). Não há limite fixo de reinícios. Sortear e publicar seguem só com o coordenador logado; a importação do MTG não muda; a ordem publicada continua travada.
+- **Operação:** o evento precisa de pelo menos **duas contas de coordenador** (o `provisionar` da fase 1 já aceita várias). A demonstração na VPS tem só `coord`: sem uma segunda conta, desfazer, trocar e reiniciar ficam indisponíveis lá.
+- O retrato publicado (coberto pelo SHA-256) traz `cerimonia`: a sequência completa de sorteios (n, posição, candidatos, índice, regra, alerta, `vigente` falso para os descartados), desfazeres, trocas e reinícios, na ordem em que aconteceram. Com as sementes reveladas (a anterior em cada reinício, a última na publicação) a cerimônia inteira pode ser refeita. **Rodada 4 (P3-GERAL-18):** a sequência começa na abertura (compromisso inicial, participantes com a região usada pela regra, regras) e inclui cada ajuste (regras, horários, presentes); cada reinício guarda os participantes da nova rodada. `reconstruirCerimonia` (`src/sorteio.js`) e `node scripts/reconstruir-ordem.mjs <retrato.json>` refazem candidatos, índices, sorteados e a ordem final só a partir do retrato, conferindo cada compromisso com a semente revelada. Ordens abertas antes desta versão usam `participantesDados` do retrato (região na publicação) como referência.
 
 ## API (todas sob a sessão da fase 1)
 
@@ -35,7 +38,8 @@ porque a ordem só existe com inscrições aprovadas. Não homologado, sem dados
 |---|---|---|
 | GET/POST | `/api/fase3/ordens` | coordenador |
 | GET/PUT | `/api/fase3/ordens/:id` | coordenador |
-| POST | `/api/fase3/ordens/:id/sortear`, `/desfazer`, `/trocar`, `/reiniciar`, `/importar`, `/publicar` | coordenador |
+| POST | `/api/fase3/ordens/:id/sortear`, `/importar`, `/publicar` | coordenador |
+| POST | `/api/fase3/ordens/:id/desfazer`, `/trocar`, `/reiniciar` | coordenador + `segundo: { login, pin }` de outro coordenador, e `motivo` |
 | GET | `/api/fase3/minha-ordem` | entidade |
 | GET | `/api/fase3/telao/ordens` | telão, coordenador |
 
