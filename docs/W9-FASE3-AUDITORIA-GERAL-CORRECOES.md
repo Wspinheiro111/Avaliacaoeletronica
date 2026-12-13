@@ -114,6 +114,34 @@ Decisões pendentes do Will:
 2. Criar a segunda conta de coordenador na demonstração (VPS) se quiser usar desfazer, trocar e reiniciar lá.
 3. Continuam da rodada 1: reabertura formal de grupo liberado e inclusão depois da ordem publicada (hoje bloqueadas).
 
+## Rodada 4 — reauditoria de `860b961` (9,5/10; encerrados 08, 09, 15, 16 e CI; abertos P2-10, 12, 14; novos P3-17, 18)
+
+Mesmo procedimento: cada teste novo foi rodado contra `860b961` antes da correção (worktree em `860b961`, logs
+`logs/regressao-860b961-*.log`), uma correção por commit, só dados sintéticos. Fases 1 e 2, motor, fórmulas,
+assinatura, regulamento, gatilhos e PR #20 intocados; CI da rodada 3 preservado. Decisão do Will em 13/12 (rodada 4):
+o prazo de 31/12 conta pelo **ano do evento**.
+
+| Achado | Correção (commit) | Regressão (em `860b961` → agora) |
+|---|---|---|
+| P3-GERAL-17 PIN errado derrubava a sessão | `4007b6d`. PIN errado ou conta inválida do segundo responsável responde **422** (não 401/403, que o cliente comum da fase 2 trata como perda de sessão); 429 no limite de tentativas inalterado. Fase 2 intocada. | Chromium tela 19 novo (PIN errado mostra a mensagem, a sessão e a cerimônia continuam, nova tentativa com o PIN certo vale): falha em `860b961`. `dupla-autorizacao-ordem.test.js` ajustado para 422 |
+| P3-GERAL-18 retrato incompleto | `ee3f0e8`. A cerimônia no retrato com SHA-256 passa a incluir a abertura (participantes com inscrição, entidade e região), ajustes, as regras vigentes e o compromisso inicial de cada semente (também dos reinícios). `reconstruirCerimonia` (função pura) e `scripts/reconstruir-ordem.mjs` refazem candidatos, índices e posições finais a partir do retrato e apontam cada divergência. | `reconstrucao-cerimonia.test.js` (3: reconstrução completa; regra, região, semente, troca ou compromisso adulterados divergem; CLI). 3/3 falham em `860b961` |
+| P2-GERAL-12 recuperação | `4fd094c`. Manifesto lido por analisador, sem expressão regular sobre nomes: cada linha exatamente `<64 hex>  <nome>`, nome comparado literalmente com o dump e o inventário pedidos; malformada, repetida ou entrada extra recusam nos **dois** modos; sha256 calculado direto dos arquivos pedidos. Etapa 6 prova o destino: marca aleatória em `COMMENT ON DATABASE` e início do postmaster lidos pelo administrador precisam ser lidos pela conexão do runtime (marca apagada no fim). | `restauracao.e2e.mjs` em PG16 (+2): nome parecido com metacaractere (o caso do auditor, com dump de outro backup), prefixo, duplicado, entrada extra, hashes trocados, linha com um espaço, CRLF, maiúsculas, linha em branco, controle aceito e emergencial; DSN do runtime numa **segunda instância PG16** (initdb próprio) com banco de mesmo nome e mesmo conteúdo. 2/2 falham em `860b961` (o código antigo certificava os dois casos) |
+| P2-GERAL-10 arquivos | `83ad402`. PDF em **subconjunto restrito**: nomes normalizados (escapes `#xx`) antes de toda busca de chave; só DCTDecode como imagem (JPX, CCITT e JBIG2 recusados por não haver inspeção real); startxref precisa apontar para tabela xref bem formada (subseções, entradas de 20 bytes, trailer) ou para fluxo `/Type /XRef` com tamanho decodificado coerente com `/W`, `/Index` e `/Size` (preditor PNG 12 aceito). Sem biblioteca externa (sistema sem rede; recusa o que não inspeciona). | `arquivo-rodada4.test.js` (4; os três casos do auditor e variantes: JS em ObjStm com chaves escapadas, xref malformada, XRef desalinhado; controles aceitos). 3/4 falham em `860b961` (o de controle passa lá). Corpus: 242 anteriores + 12 novos, 0 erros |
+| P2-GERAL-14 dados pessoais | `6e350b9`. Proposta para PR separado em `docs/W9-FASE3-DADOS-PESSOAIS.md`: ano de referência (decisão: ano do evento; opção da coleta registrada; para evento que atravessa o ano, recomendação do ano do último dia, a confirmar), downloads, menores, descarte ou anonimização, dados pessoais no histórico imutável, expiração de backups, preservação dos resultados. **Nada ativado, nada apagado, nenhum gatilho mudado.** | Documento (sem código) |
+
+Escolhas conservadoras desta rodada:
+- P3-17: 422 em vez de mexer no cliente comum da fase 2.
+- P2-10: recusar JPX, CCITT e JBIG2 pode recusar PDF de scanner que use esses formatos; a mensagem pede para salvar ou
+  imprimir como PDF simples (ou enviar a imagem em JPEG/PNG). Nenhum arquivo do corpus usa esses filtros.
+- P2-12: o teste da segunda instância precisa de `initdb` do PostgreSQL 16 (`/usr/lib/postgresql/16/bin` ou
+  `W9_PG_BIN`); sem ele o teste é pulado com o motivo escrito.
+
+Decisões pendentes do Will:
+1. Evento que atravessa dezembro e janeiro: confirmar o ano do último dia como referência.
+2. Descartar ou anonimizar; quem autoriza; validação jurídica da base legal antes de ativar.
+3. Segunda conta de coordenador na VPS de demonstração (dupla autorização).
+4. Continuam da rodada 1: reabertura formal de grupo liberado e inclusão depois da ordem publicada (hoje bloqueadas).
+
 ## O que continua fora
 PR #20 (perfil de portaria) altera o mesmo `importar-fase3.sh`; ao integrar os dois, manter a conferência de permissões
 deste PR. Fase 3 está no CI desde a rodada 3 (job `fase3`, autorizado pelo Will). README da fase 3 e comentário
