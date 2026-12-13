@@ -86,9 +86,9 @@ test('P2-GERAL-09: o retrato publicado traz a sequência completa (sorteios desc
   assert.equal(digest(pub.publicado), pub.hash_publicado, 'a sequência está dentro do resumo SHA-256');
   const retrato = JSON.parse(pub.publicado);
   const sorteios = retrato.cerimonia.filter(x => x.acao === 'sortear');
-  assert.deepEqual(retrato.cerimonia.map(x => x.acao), ['sortear', 'sortear', 'reiniciar', 'sortear', 'desfazer', 'sortear', 'sortear', 'sortear']);
+  assert.deepEqual(retrato.cerimonia.map(x => x.acao), ['abrir', 'sortear', 'sortear', 'reiniciar', 'sortear', 'desfazer', 'sortear', 'sortear', 'sortear']);
   assert.deepEqual(sorteios.map(x => x.vigente), [false, false, false, true, true, true], 'descartados marcados (antes do reinício e o desfeito)');
-  assert.ok(retrato.cerimonia.filter(x => x.acao !== 'sortear').every(x => x.segundo?.usuario_id && x.motivo), 'segundo responsável e motivo de cada desfazer/reinício');
+  assert.ok(retrato.cerimonia.filter(x => ['desfazer', 'trocar', 'reiniciar'].includes(x.acao)).every(x => x.segundo?.usuario_id && x.motivo), 'segundo responsável e motivo de cada desfazer/reinício');
   assert.ok(retrato.rodadas.every(x => x.segundo_usuario_id), 'rodadas com o segundo responsável');
   // Refazer: cada sorteio usa a semente da sua rodada (a anterior foi revelada no reinício; a última, na publicação).
   let rodada = 0; const sementes = [...retrato.cerimonia.filter(x => x.acao === 'reiniciar').map(x => x.sementeAnterior), pub.semente];

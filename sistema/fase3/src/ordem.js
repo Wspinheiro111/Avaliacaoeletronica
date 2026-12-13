@@ -39,11 +39,14 @@ function rodadas(db, ordemId) {
       ...(r.acao === 'reiniciar' ? { sementeAnterior: d.sementeAnterior ?? null } : r.acao === 'desfazer' ? { posicao: d.posicao, inscricao_id: d.inscricao_id } : { a: d.a, b: d.b }) }; });
 }
 
-// Sequência completa da cerimônia para o retrato publicado: cada sorteio (n, posição, candidatos, índice, regra, alerta),
-// desfazer, troca e reinício, na ordem em que aconteceram. Sorteio que não ficou na ordem final sai com vigente=false.
+// Sequência completa da cerimônia para o retrato publicado: abertura (compromisso inicial, participantes com a região
+// usada pela regra, regras), ajustes (regras, horários, presentes), cada sorteio (n, posição, candidatos, índice, regra,
+// alerta), desfazer, troca e reinício, na ordem em que aconteceram. Sorteio que não ficou na ordem final sai com
+// vigente=false. P3-GERAL-18: com isso e as sementes reveladas, reconstruirCerimonia (sorteio.js) refaz candidatos,
+// índices e posições finais só a partir do retrato.
 function cerimoniaCompleta(db, ordemId, finais) {
   const ficou = new Set(finais.map(p => p.sorteio_n).filter(n => n !== null && n !== undefined).map(Number));
-  return all(db, "SELECT acao, detalhe, em, usuario_id FROM f3_ordem_registro WHERE ordem_id=? AND acao IN ('sortear','desfazer','trocar','reiniciar') ORDER BY rowid", ordemId)
+  return all(db, "SELECT acao, detalhe, em, usuario_id FROM f3_ordem_registro WHERE ordem_id=? AND acao IN ('abrir','ajustar','sortear','desfazer','trocar','reiniciar') ORDER BY rowid", ordemId)
     .map(r => { const d = JSON.parse(r.detalhe); return { acao: r.acao, em: r.em, usuario_id: r.usuario_id, ...d, ...(r.acao === 'sortear' ? { vigente: ficou.has(Number(d.n)) } : {}) }; });
 }
 
@@ -84,6 +87,9 @@ function exigirSegundo(db, u, segundo) {
   if (!(s2 && s2.perfil === 'coordenador' && s2.id !== u.id && s2.hash === segundo.hash)) fail(409, 'O segundo responsável mudou durante a conferência; tente de novo', { code: CODIGO_SEGUNDO });
   return { usuario_id: s2.id, nome: s2.nome };
 }
+
+// O que a regra da mesma região usa de cada participante (P3-GERAL-18): guardado na abertura e em cada reinício.
+const dadosParaSorteio = part => part.map(p => ({ inscricao_id: p.inscricao_id, entidade_id: p.entidade_id, regiao: p.regiao }));
 
 function registrar(db, u, ordemId, acao, detalhe = {}) {
   db.prepare('INSERT INTO f3_ordem_registro(ordem_id,evento_id,usuario_id,acao,detalhe,em) VALUES(?,?,?,?,?,?)')
@@ -189,7 +195,7 @@ export function abrirOrdem(db, u, b) {
   db.prepare(`INSERT INTO f3_ordem(id,evento_id,modalidade,categoria,modo,situacao,semente,compromisso,participantes,regras,inicio,tempo_min,troca_min,presentes,versao,criado_em,criado_por)
     VALUES(?,?,?,?,?,'aberta',?,?,?,?,?,?,?,'[]',1,?,?)`)
     .run(o.id, u.evento_id, b.modalidade, b.categoria, b.modo, semente, o.compromisso, JSON.stringify(ids), JSON.stringify(v.regras), b.inicio, b.tempoMin, b.trocaMin, now(), u.id);
-  registrar(db, u, o.id, 'abrir', { modo: b.modo, compromisso: o.compromisso, participantes: ids, regras: v.regras, inicio: b.inicio, tempoMin: b.tempoMin, trocaMin: b.trocaMin });
+  registrar(db, u, o.id, 'abrir', { modo: b.modo, compromisso: o.compromisso, participantes: ids, participantesDados: dadosParaSorteio(part), regras: v.regras, inicio: b.inicio, tempoMin: b.tempoMin, trocaMin: b.trocaMin });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
@@ -272,7 +278,7 @@ export function reiniciarOrdem(db, u, ordemId, b, segundo) {
   db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=?').run(o.id);
   const semente = o.modo === 'sorteio' ? novaSemente() : null;
   avancar(db, o, { participantes: JSON.stringify(ids), semente, compromisso: semente ? sha256(semente) : null });
-  registrar(db, u, o.id, 'reiniciar', { motivo: b.motivo.trim(), sementeAnterior: o.semente, compromisso: semente ? sha256(semente) : null, participantes: ids, segundo: s2 });
+  registrar(db, u, o.id, 'reiniciar', { motivo: b.motivo.trim(), sementeAnterior: o.semente, compromisso: semente ? sha256(semente) : null, participantes: ids, participantesDados: dadosParaSorteio(part), segundo: s2 });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
@@ -303,7 +309,9 @@ export function publicarOrdem(db, u, ordemId, b) {
   const retrato = { ordem_id: o.id, evento_id: o.evento_id, modalidade: o.modalidade, categoria: o.categoria, modo: o.modo, semente: o.semente, compromisso: o.compromisso,
     inicio: o.inicio, tempoMin: o.tempo_min, trocaMin: o.troca_min, regras: JSON.parse(o.regras), presentes: JSON.parse(o.presentes),
     posicoes: atual.posicoes.map(p => ({ posicao: p.posicao, inscricao_id: p.inscricao_id, entidade: p.entidade, horario: p.horario.iso, origem: p.origem, regra: p.regra })),
-    tentativas: tentativas(db, o.id), rodadas: rodadas(db, o.id), cerimonia: cerimoniaCompleta(db, o.id, posicoes(db, o.id)) };
+    tentativas: tentativas(db, o.id), rodadas: rodadas(db, o.id), cerimonia: cerimoniaCompleta(db, o.id, posicoes(db, o.id)),
+    // Ordens abertas antes desta versão não guardaram a região na abertura: a da publicação fica como referência.
+    participantesDados: dadosParaSorteio(part) };
   const payload = JSON.stringify(retrato), hash = digest(payload), em = now();
   registrar(db, u, o.id, 'publicar', { hash, semente: o.semente });
   avancar(db, o, { situacao: 'publicada', publicado_em: em, publicado_por: u.id, publicado: payload, hash_publicado: hash });

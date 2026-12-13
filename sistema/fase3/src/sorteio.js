@@ -108,3 +108,43 @@ export function lerOrdemImportada(texto, participantes) {
   if (erros.length) return { erros };
   return { ordem: itens.map((x, i) => ({ posicao: i + 1, inscricao_id: x.inscricao_id })) };
 }
+
+// ---------------------------------------------------------------- reconstrução da cerimônia (P3-GERAL-18)
+// Refaz a cerimônia só a partir do retrato publicado: confere o compromisso de cada rodada com a semente revelada
+// (a anterior em cada reinício, a última no retrato), refaz cada sorteio com as regras e participantes vigentes naquele
+// momento (abertura, ajustes, reinícios), aplica desfazer e trocas e compara candidatos, índices, sorteados e a ordem
+// final. Devolve { ok, divergencias, posicoes }. Não lê banco: qualquer pessoa com o retrato refaz.
+export function reconstruirCerimonia(retrato) {
+  const div = [], cer = retrato.cerimonia ?? [];
+  if (retrato.modo !== 'sorteio') return { ok: false, divergencias: ['ordem importada do MTG: não há sorteio a refazer'], posicoes: [] };
+  const sementes = [...cer.filter(x => x.acao === 'reiniciar').map(x => x.sementeAnterior), retrato.semente];
+  const reserva = new Map((retrato.participantesDados ?? []).map(p => [p.inscricao_id, p]));
+  const dados = (lista, ids) => lista ?? (ids ?? []).map(i => reserva.get(i) ?? { inscricao_id: i, regiao: null });
+  let rodada = 0, participantes = [], regras = null, colocados = [];
+  for (const [k, x] of cer.entries()) {
+    const onde = '#' + (k + 1) + ' ' + x.acao;
+    if (x.acao === 'abrir') {
+      participantes = dados(x.participantesDados, x.participantes); regras = x.regras;
+      if (sha256(sementes[0]) !== x.compromisso) div.push(onde + ': compromisso inicial não confere com a semente da 1ª rodada');
+    } else if (x.acao === 'ajustar') regras = x.regras ?? regras;
+    else if (x.acao === 'sortear') {
+      let r; try { r = proximaPosicao({ semente: sementes[rodada], ordemId: retrato.ordem_id, n: x.n, participantes, colocados, regras }); } catch (e) { div.push(onde + ': ' + e.message); continue; }
+      if (JSON.stringify(r.candidatos) !== JSON.stringify(x.candidatos)) div.push(onde + ' n ' + x.n + ': candidatos diferentes');
+      if (r.indice !== x.indice) div.push(onde + ' n ' + x.n + ': índice ' + r.indice + ' ≠ ' + x.indice);
+      if (r.inscricao_id !== x.inscricao_id || r.posicao !== x.posicao) div.push(onde + ' n ' + x.n + ': sorteado diferente');
+      colocados.push({ posicao: r.posicao, inscricao_id: r.inscricao_id });
+    } else if (x.acao === 'desfazer') {
+      const u = colocados.pop();
+      if (!u || u.posicao !== x.posicao || u.inscricao_id !== x.inscricao_id) div.push(onde + ': desfeito não é o último sorteado');
+    } else if (x.acao === 'trocar') {
+      const a = colocados.find(p => p.posicao === x.a), b = colocados.find(p => p.posicao === x.b);
+      if (!a || !b) div.push(onde + ': posições inexistentes'); else [a.inscricao_id, b.inscricao_id] = [b.inscricao_id, a.inscricao_id];
+    } else if (x.acao === 'reiniciar') {
+      rodada++; colocados = []; participantes = dados(x.participantesDados, x.participantes);
+      if (sementes[rodada] && sha256(sementes[rodada]) !== x.compromisso) div.push(onde + ': compromisso da nova rodada não confere');
+    }
+  }
+  const finais = (retrato.posicoes ?? []).map(p => ({ posicao: p.posicao, inscricao_id: p.inscricao_id }));
+  if (JSON.stringify(finais) !== JSON.stringify(colocados)) div.push('ordem final reconstruída diferente da publicada');
+  return { ok: div.length === 0, divergencias: div, posicoes: colocados };
+}
