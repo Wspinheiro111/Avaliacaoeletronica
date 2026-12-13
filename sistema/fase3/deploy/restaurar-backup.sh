@@ -3,10 +3,17 @@
 # Restaura SEMPRE num banco NOVO, nunca no banco em operação, e só declara o banco apto depois de conferir tudo.
 # Uso (conectado como proprietário dos schemas, com PGHOST/PGUSER/PGPASSWORD do administrador):
 #   W9_RUNTIME_ROLE=w9_runtime W9_RUNTIME_URL=postgresql://w9_runtime:<senha>@127.0.0.1:5432/qualquer \
-#   W9_SIGNING_KEY=<chave de assinatura do evento> restaurar-backup.sh <arquivo.dump> <banco_novo> [arquivo.inventario]
-# Etapas (qualquer falha encerra com código != 0 e a mensagem "NÃO liberar"):
-#   1. Valida o arquivo: sha256 (se houver .sha256 ao lado), índice do pg_restore, schemas das três fases.
-#   2. Confere os papéis (donos dos objetos e runtime) e restaura em banco novo, numa transação única.
+#   W9_SIGNING_KEY=<chave de assinatura do evento> restaurar-backup.sh [--emergencial] <arquivo.dump> <banco_novo>
+# Modo CERTIFICADO (padrão, reauditoria 3): exige ao lado do dump o manifesto <base>.sha256 e o inventário
+# <base>.inventario gerados por fazer-backup.sh. O manifesto precisa listar exatamente o dump e o inventário, e os dois
+# precisam conferir. Falta, manifesto incompleto ou arquivo trocado: falha, nada é restaurado.
+# Modo EMERGENCIAL (--emergencial): para quando o manifesto ou o inventário se perderam. Faz todas as outras conferências,
+# mas o resultado é "RESTAURAÇÃO EMERGENCIAL NÃO CERTIFICADA" com código de saída 10 (nunca 0): voltar à operação com
+# esse banco exige decisão registrada do responsável.
+# Etapas (qualquer falha encerra com código 1 e a mensagem "NÃO liberar"):
+#   1. Valida o arquivo: manifesto sha256 e inventário (certificado), índice do pg_restore, schemas das três fases.
+#   2. Confere os papéis (donos, runtime, e que W9_RUNTIME_ROLE é o usuário da DSN de runtime) e restaura em banco novo,
+#      numa transação única.
 #   3. Reaplica as permissões de runtime das três fases (inclusive as de NÍVEL DE BANCO, que o pg_dump não leva)
 #      e confere as permissões efetivas.
 #   4. Confere o inventário (linhas e md5 por tabela, gatilhos habilitados) contra o do backup, e que nenhum
@@ -14,13 +21,17 @@
 #   5. Confere o sha256 gravado de cada anexo, documento e anexo de substituição contra o conteúdo restaurado.
 #   6. Sobe o runtime real como o papel de runtime (manifestos das fases 1, 2 e 3, acesso fail-closed), audita
 #      as assinaturas HMAC de fichas, classificações e manifestos e faz verificações HTTP (verificar-restauracao.mjs).
+#      "Chave comprovada" só quando há ao menos um registro assinado conferido; sem nenhum, o relatório diz que a chave
+#      NÃO foi comprovada (não é o mesmo que estar certa).
 #   7. Relatório. VOLTAR À OPERAÇÃO É MANUAL: apontar W9_DATABASE_URL para o banco novo é decisão do responsável.
 # Nunca imprime senhas nem a chave de assinatura.
 set -eu
 umask 077
-ARQ="${1:?Uso: restaurar-backup.sh <arquivo.dump> <banco_novo> [inventario]}"
+MODO=certificado
+if [ "${1:-}" = --emergencial ]; then MODO=emergencial; shift; fi
+ARQ="${1:?Uso: restaurar-backup.sh [--emergencial] <arquivo.dump> <banco_novo>}"
 NOVO="${2:?Informe o nome do banco novo}"
-INV="${3:-}"
+[ $# -le 2 ] || { echo 'Uso: restaurar-backup.sh [--emergencial] <arquivo.dump> <banco_novo> (o inventário é o <base>.inventario ao lado do dump)' >&2; exit 1; }
 RUNTIME="${W9_RUNTIME_ROLE:-w9_runtime}"
 : "${W9_RUNTIME_URL:?Defina W9_RUNTIME_URL (DSN do papel de runtime; o nome do banco é trocado pelo banco novo)}"
 : "${W9_SIGNING_KEY:?Defina W9_SIGNING_KEY (só é repassada ao verificador, nunca impressa)}"
@@ -30,17 +41,38 @@ falha() { echo "FALHA na etapa $1: $2" >&2; echo "Banco $NOVO NÃO liberar para 
 A() { psql -X -q -v ON_ERROR_STOP=1 -d postgres "$@"; }
 N() { psql -X -q -v ON_ERROR_STOP=1 -d "$NOVO" "$@"; }
 etapa() { echo "[$1/7] $2"; }
+PENDENCIAS=''
+pendente() { PENDENCIAS="$PENDENCIAS
+  - $1"; echo "  AVISO (emergencial): $1"; }
+echo "Modo: $MODO"
 
 etapa 1 'Validando o arquivo de backup'
 [ -f "$ARQ" ] || falha 1 "arquivo $ARQ não existe"
-SOMA="${ARQ%.dump}.sha256"
+case "$ARQ" in *.dump) ;; *) falha 1 'o arquivo de backup precisa terminar em .dump (nome gerado por fazer-backup.sh)';; esac
+SOMA="${ARQ%.dump}.sha256"; INV="${ARQ%.dump}.inventario"
+DUMPN="$(basename "$ARQ")"; INVN="$(basename "$INV")"
 if [ -f "$SOMA" ]; then
-  (cd "$(dirname "$ARQ")" && grep " $(basename "$ARQ")\$" "$(basename "$SOMA")" | sha256sum -c --quiet -) || falha 1 'sha256 do dump não confere'
-  if [ -n "$INV" ]; then (cd "$(dirname "$INV")" && grep " $(basename "$INV")\$" "$SOMA" | sha256sum -c --quiet -) || falha 1 'sha256 do inventário não confere'; fi
-  echo '  sha256 conferido.'
+  # Manifesto completo: exatamente duas linhas "<64 hex>  <nome>", uma para o dump e outra para o inventário.
+  LINHAS="$(grep -c . "$SOMA" || true)"
+  grep -Eq "^[0-9a-f]{64}  $DUMPN\$" "$SOMA" || falha 1 "manifesto $(basename "$SOMA") não lista o dump $DUMPN"
+  grep -Eq "^[0-9a-f]{64}  $INVN\$" "$SOMA" || { [ "$MODO" = emergencial ] && pendente "manifesto não lista o inventário $INVN"; } || falha 1 "manifesto $(basename "$SOMA") incompleto: não lista o inventário $INVN"
+  [ "$LINHAS" -le 2 ] || falha 1 "manifesto $(basename "$SOMA") com entradas a mais ($LINHAS linhas)"
+  (cd "$(dirname "$ARQ")" && grep "  $DUMPN\$" "$(basename "$SOMA")" | sha256sum -c --quiet -) || falha 1 'sha256 do dump não confere com o manifesto (arquivo corrompido ou trocado)'
+  if grep -Eq "  $INVN\$" "$SOMA"; then
+    [ -f "$INV" ] || falha 1 "inventário $INVN listado no manifesto não existe"
+    (cd "$(dirname "$ARQ")" && grep "  $INVN\$" "$(basename "$SOMA")" | sha256sum -c --quiet -) || falha 1 'sha256 do inventário não confere com o manifesto (arquivo corrompido ou trocado)'
+  fi
+  echo '  manifesto sha256 conferido.'
+elif [ "$MODO" = emergencial ]; then
+  pendente "sem manifesto $(basename "$SOMA"): integridade só pelo índice do pg_restore"
 else
-  echo '  sem arquivo .sha256 ao lado do dump: integridade só pelo índice do pg_restore.'
+  falha 1 "manifesto $(basename "$SOMA") ausente: a recuperação certificada exige o manifesto e o inventário gerados por fazer-backup.sh (use --emergencial só com decisão do responsável)"
 fi
+if [ ! -f "$INV" ]; then
+  [ "$MODO" = emergencial ] || falha 1 "inventário $INVN ausente: a recuperação certificada exige o inventário do backup"
+  pendente "sem inventário $INVN: linhas e md5 das tabelas não serão comparados"; INV=''
+fi
+[ -z "$INV" ] || grep -q '^formato|w9-inventario-v1$' "$INV" || falha 1 "inventário $INVN em formato desconhecido ou incompleto"
 pg_restore -l "$ARQ" > "$TMP/indice" 2> "$TMP/erro" || falha 1 "pg_restore não lê o arquivo: $(head -c 300 "$TMP/erro")"
 for s in w9_avaliacao w9_fase2 w9_fase3; do
   grep -Eq "SCHEMA - $s " "$TMP/indice" || falha 1 "schema $s ausente do backup"
@@ -49,6 +81,10 @@ echo "  índice com $(grep -c '^[0-9]' "$TMP/indice") entradas; schemas w9_avali
 
 etapa 2 "Conferindo papéis e restaurando em banco NOVO ($NOVO)"
 echo "$NOVO" | grep -Eq '^[a-z_][a-z0-9_]{0,62}$' || falha 2 'nome do banco novo inválido (minúsculas, dígitos e _)'
+# O papel informado precisa ser o usuário da DSN de runtime: senão as permissões seriam conferidas para um papel e o
+# runtime subiria com outro.
+USUARIO_DSN="$(node -e 'try { process.stdout.write(decodeURIComponent(new URL(process.env.W9_RUNTIME_URL).username)) } catch { process.exit(1) }')" || falha 2 'W9_RUNTIME_URL inválida'
+[ "$USUARIO_DSN" = "$RUNTIME" ] || falha 2 "W9_RUNTIME_ROLE ($RUNTIME) não é o usuário da DSN de runtime ($USUARIO_DSN)"
 [ "$(A -At -c "SELECT count(*) FROM pg_database WHERE datname = '$NOVO'")" = 0 ] || falha 2 "banco $NOVO já existe; a recuperação nunca escreve num banco existente"
 # Donos de objetos no índice: "<id>; <oid> <oid> <TIPO> <schema> <nome> <dono>" (último campo).
 awk '/^[0-9]+;/ {print $NF}' "$TMP/indice" | sort -u > "$TMP/donos"; echo "$RUNTIME" >> "$TMP/donos"
@@ -90,7 +126,7 @@ if [ -n "$INV" ]; then
   fi
   echo "  inventário idêntico ao do backup ($(grep -c '^tabela|' "$INV") tabelas, linhas e md5)."
 else
-  echo '  sem inventário do backup: só gatilhos conferidos (recomendado usar o .inventario gerado por fazer-backup.sh).'
+  echo '  sem inventário do backup (emergencial): só gatilhos conferidos.'
 fi
 grep '^gatilhos|' "$TMP/inventario" | sed 's/^/  /'
 
@@ -103,8 +139,17 @@ TOT="$(N -At -c "SELECT (SELECT count(*) FROM w9_fase3.f3_anexo) + (SELECT count
 echo "  $TOT arquivo(s) conferido(s), nenhum divergente."
 
 etapa 6 'Subindo o runtime real no banco restaurado (manifestos, assinaturas, HTTP)'
-W9_RESTAURAR_BANCO="$NOVO" node "$AQUI/verificar-restauracao.mjs" || falha 6 'verificação do runtime falhou'
+if ! W9_RESTAURAR_BANCO="$NOVO" node "$AQUI/verificar-restauracao.mjs" > "$TMP/verificacao" 2>&1; then cat "$TMP/verificacao"; falha 6 'verificação do runtime falhou'; fi
+cat "$TMP/verificacao"
+CHAVE='comprovada (ao menos um registro assinado conferido)'
+grep -q 'chave NÃO comprovada' "$TMP/verificacao" && CHAVE='NÃO comprovada: nenhum registro assinado para conferir'
 
 etapa 7 'Relatório'
-echo "RESTAURAÇÃO CONFERIDA: banco $NOVO apto. Voltar à operação é manual: aponte W9_DATABASE_URL para $NOVO,"
-echo "reinicie o serviço e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."
+echo "Chave de assinatura: $CHAVE."
+if [ "$MODO" = emergencial ]; then
+  echo "RESTAURAÇÃO EMERGENCIAL NÃO CERTIFICADA: banco $NOVO restaurado e conferido, com estas pendências:$PENDENCIAS"
+  echo "Voltar à operação com ele exige decisão registrada do responsável. O banco anterior não foi tocado."
+  exit 10
+fi
+echo "RESTAURAÇÃO CONFERIDA (certificada: manifesto e inventário): banco $NOVO apto. Voltar à operação é manual:"
+echo "aponte W9_DATABASE_URL para $NOVO, reinicie o serviço e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."

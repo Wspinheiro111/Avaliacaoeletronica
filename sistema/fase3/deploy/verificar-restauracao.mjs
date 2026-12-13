@@ -25,6 +25,10 @@ try {
   const a = auditarPostgres(db, W9_SIGNING_KEY);
   checa('assinaturas HMAC de fichas, classificações e manifestos', a.ok && a.falhas.length === 0,
     Object.entries(a.contagens).map(([k, v]) => k + '=' + v).join(' ') + (a.falhas.length ? ' falhas=' + a.falhas.length + ' ex.: ' + a.falhas.slice(0, 3).map(f => f.tipo + ':' + f.motivo).join('; ') : ''));
+  // Reauditoria 3: "nenhuma falha" com zero registros assinados não prova a chave. Diz isso explicitamente.
+  const assinados = a.contagens.verificadas + a.contagens.classificacoes;
+  console.log(assinados > 0 ? `  CHAVE comprovada: ${assinados} registro(s) assinado(s) conferido(s) com a chave informada`
+    : '  AVISO chave NÃO comprovada: o banco não tem nenhum registro assinado para conferir a chave informada');
   const n = (s, b = db) => Number(b.prepare(s).get().n);
   checa('usuários, grupos e fichas presentes', true, `usuarios=${n('SELECT count(*) n FROM usuario')} grupos=${n('SELECT count(*) n FROM grupo')} planilhas=${n('SELECT count(*) n FROM planilha')} auditoria=${n('SELECT count(*) n FROM auditoria')}`);
   if (f3) checa('fase 3 legível pelo runtime', true, `inscricoes=${n('SELECT count(*) n FROM f3_inscricao', f3)} historico=${n('SELECT count(*) n FROM f3_historico', f3)} crachas=${n('SELECT count(*) n FROM f3_cracha', f3)} documentos=${n('SELECT count(*) n FROM f3_documento', f3)}`);
