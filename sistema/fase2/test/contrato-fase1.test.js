@@ -26,7 +26,8 @@ test('Motor de cálculo da fase 1 intacto (MOTOR.sha256)', () => {
 const BASE_FASE1 = process.env.W9_FASE1_BASE || 'dd5ef634b1123ff06da0a5fa6d70118fbdeb7311';
 
 // Caminhos que a fase 2 pode tocar. Todo o resto (fase 1, motor, workflows, docs existentes, raiz) é protegido.
-export const PERMITIDO = c => c.startsWith('sistema/fase2/') || /^docs\/W9-FASE2-[^/]+$/.test(c);
+// A fase 3 é aditiva (pasta e documentos próprios) e também não toca a fase 1: entra na mesma regra de isolamento.
+export const PERMITIDO = c => c.startsWith('sistema/fase2/') || c.startsWith('sistema/fase3/') || /^docs\/W9-FASE[23]-[^/]+$/.test(c);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' });
 
 // Tudo o que mudou em relação à base, SEM detecção de renomeação: um arquivo protegido movido para a pasta
@@ -92,9 +93,9 @@ test('A integração não toca motor, fórmulas, regulamentos, assinatura nem wo
   for (const c of INTEGRACAO_FASE1) assert.doesNotMatch(c, c === '.github/workflows/w9-fase1-validacao.yml' ? /calculo|MOTOR|regulamento|assinatura/i : /calculo|MOTOR|regulamento|assinatura|\.github\//i, c);
 });
 
-test('Regra de isolamento: só sistema/fase2 e docs/W9-FASE2-* são permitidos', () => {
-  for (const c of ['sistema/fase2/src/revisao.js', 'docs/W9-FASE2-DESENVOLVIMENTO.md']) assert.equal(PERMITIDO(c), true, c);
-  for (const c of ['sistema/fase1/src/calculo.js', 'sistema/fase1/MOTOR.sha256', '.github/workflows/w9-fase1-validacao.yml', 'docs/W9-FASE1.md', 'docs/W9-FASE2-x/y.md', 'README.md', 'package.json', 'src/app.js'])
+test('Regra de isolamento: só sistema/fase2, sistema/fase3 e docs/W9-FASE2-* ou W9-FASE3-* são permitidos', () => {
+  for (const c of ['sistema/fase2/src/revisao.js', 'docs/W9-FASE2-DESENVOLVIMENTO.md', 'sistema/fase3/src/inscricao.js', 'docs/W9-FASE3-ETAPA-3A-INSCRICAO.md']) assert.equal(PERMITIDO(c), true, c);
+  for (const c of ['sistema/fase1/src/calculo.js', 'sistema/fase1/MOTOR.sha256', '.github/workflows/w9-fase1-validacao.yml', 'docs/W9-FASE1.md', 'docs/W9-FASE2-x/y.md', 'docs/W9-FASE3-x/y.md', 'sistema/fase4/a.js', 'README.md', 'package.json', 'src/app.js'])
     assert.equal(PERMITIDO(c), false, c);
 });
 

@@ -1,0 +1,15 @@
+{
+  "type": "module",
+  "name": "avaliacao-eletronica-fase3",
+  "private": true,
+  "description": "W9 fase 3, etapa 3A: inscrição das entidades (tela 17) e gestão das inscrições (tela 18). Montada sobre as fases 1 e 2 sem alterá-las.",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:navegador": "node --test test/navegador.e2e.mjs",
+    "start": "node src/servidor.js",
+    "start:demo": "node scripts/demo-local.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

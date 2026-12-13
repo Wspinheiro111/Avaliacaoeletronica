@@ -1,0 +1,99 @@
+// Conferência automática do regulamento da inscrição (tela 17) e cálculo da taxa. Funções puras: sem banco, sem relógio.
+//
+// Gravidade de cada item:
+//   ok        regra atendida
+//   bloqueio  impede ENVIAR a inscrição (estrutura do grupo fora do regulamento ou dados incompletos)
+//   pendencia permite enviar, mas impede APROVAR (a organização devolve ou aguarda a correção)
+//
+// Decisão do Will (04/12/2026): a inscrição NÃO valida a categoria pela idade (a coordenação do evento confere).
+// A idade só é usada para exigir a autorização do responsável de quem tem menos de 18 anos na data de referência.
+
+export const PARES = ['peao', 'prenda'];
+export const LIMITES_LISTA = { dancarinos: 80, musicos: 20 };
+const texto = (v, max) => typeof v === 'string' && v.trim().length >= 1 && v.length <= max;
+const DATA = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function dataValida(s) {
+  const m = typeof s === 'string' && s.match(DATA);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] && +m[1] >= 1900;
+}
+
+// Documento comparável: só letras e dígitos, maiúsculas. "12.345.678-9" e "123456789" são o mesmo documento.
+export const normalizarDocumento = d => typeof d === 'string' ? d.normalize('NFKD').replace(/[^0-9a-z]/gi, '').toUpperCase() : '';
+
+// Idade completa em uma data (YYYY-MM-DD), sem fuso: compara ano, mês e dia.
+export function idadeEm(nascimento, referencia) {
+  if (!dataValida(nascimento) || !dataValida(referencia)) return null;
+  const [an, mn, dn] = nascimento.split('-').map(Number), [ar, mr, dr] = referencia.split('-').map(Number);
+  return ar - an - (mr < mn || (mr === mn && dr < dn) ? 1 : 0);
+}
+
+// Taxa em centavos: inscrição do grupo + valor por dançarino.
+export function calcularTaxa(taxas, dados) {
+  const n = Array.isArray(dados?.dancarinos) ? dados.dancarinos.length : 0;
+  const grupo = taxas?.grupo ?? 0, porDancarino = taxas?.porDancarino ?? 0;
+  return { grupo, porDancarino, dancarinos: n, total: grupo + porDancarino * n };
+}
+
+const item = (id, rotulo, estado, detalhe = null, extra = {}) => ({ id, rotulo, estado, detalhe, ...extra });
+
+// regra: a modalidade da configuração ({ dancarinos:{min,max}, musicos:{max}, paresIguais })
+// contexto: { dataReferenciaIdade, autorizacoes: Set de documentos normalizados com autorização anexada,
+//             conflitos: Map documento normalizado -> [{ entidade, inscricao_id }] de OUTRAS inscrições da mesma categoria,
+//             pagamento: situação do pagamento, revelarConflitos: true só para a organização }
+export function conferir(dados, regra, contexto = {}) {
+  const itens = [];
+  const dancarinos = Array.isArray(dados?.dancarinos) ? dados.dancarinos : [];
+  const musicos = Array.isArray(dados?.musicos) ? dados.musicos : [];
+
+  const responsaveis = texto(dados?.patrao?.nome, 120) && texto(dados?.instrutor?.nome, 120);
+  itens.push(item('responsaveis', 'Patrão e instrutor informados', responsaveis ? 'ok' : 'bloqueio', responsaveis ? null : 'Informe o nome do patrão e do instrutor'));
+
+  const incompletos = dancarinos.map((d, i) => (texto(d?.nome, 120) && PARES.includes(d?.par) && dataValida(d?.nascimento) && normalizarDocumento(d?.documento).length >= 3) ? null : i + 1).filter(Boolean);
+  itens.push(item('dados_dancarinos', 'Dados de cada dançarino (nome, par, nascimento, documento)', incompletos.length ? 'bloqueio' : 'ok',
+    incompletos.length ? 'Linhas incompletas: ' + incompletos.join(', ') : null, { linhas: incompletos }));
+
+  const { min, max } = regra?.dancarinos ?? { min: 1, max: LIMITES_LISTA.dancarinos };
+  itens.push(item('qtd_dancarinos', `Nº de dançarinos (mín. ${min} · máx. ${max})`, dancarinos.length >= min && dancarinos.length <= max ? 'ok' : 'bloqueio', String(dancarinos.length)));
+
+  if (regra?.paresIguais) {
+    const peoes = dancarinos.filter(d => d?.par === 'peao').length, prendas = dancarinos.filter(d => d?.par === 'prenda').length;
+    itens.push(item('pares', 'Peões e prendas em número igual', peoes === prendas ? 'ok' : 'bloqueio', `${peoes} + ${prendas}`));
+  }
+
+  const maxMusicos = regra?.musicos?.max ?? LIMITES_LISTA.musicos;
+  const musicosIncompletos = musicos.map((m, i) => texto(m?.nome, 120) && texto(m?.instrumento, 60) ? null : i + 1).filter(Boolean);
+  itens.push(item('qtd_musicos', `Número de músicos (máx. ${maxMusicos})`, musicos.length <= maxMusicos && !musicosIncompletos.length ? 'ok' : 'bloqueio',
+    musicosIncompletos.length ? `${musicos.length} · linhas incompletas: ${musicosIncompletos.join(', ')}` : String(musicos.length)));
+
+  const vistos = new Map(), repetidos = new Set();
+  for (const d of dancarinos) { const k = normalizarDocumento(d?.documento); if (!k) continue; if (vistos.has(k)) repetidos.add(k); vistos.set(k, d?.nome); }
+  itens.push(item('documento_repetido', 'Mesmo documento repetido no grupo', repetidos.size ? 'bloqueio' : 'ok',
+    repetidos.size ? [...repetidos].map(k => vistos.get(k)).join(', ') : null));
+
+  // Dançarino em outra inscrição da mesma categoria (outra entidade ou outra modalidade). Só a organização vê onde.
+  const conflitos = [];
+  for (const d of dancarinos) {
+    const lista = contexto.conflitos?.get(normalizarDocumento(d?.documento));
+    if (lista?.length) conflitos.push({ nome: d.nome, documento: normalizarDocumento(d.documento), ...(contexto.revelarConflitos ? { em: lista } : {}) });
+  }
+  itens.push(item('outro_grupo', 'Dançarino inscrito em outro grupo da mesma categoria', conflitos.length ? 'pendencia' : 'ok',
+    conflitos.length ? conflitos.map(c => c.nome + (c.em ? ' (também em ' + c.em.map(x => x.entidade).join(', ') + ')' : '')).join('; ') : null, { conflitos }));
+
+  // Autorização do responsável para menores de 18 anos na data de referência.
+  const ref = contexto.dataReferenciaIdade;
+  const menores = ref ? dancarinos.filter(d => { const i = idadeEm(d?.nascimento, ref); return i != null && i < 18; }) : [];
+  const semAutorizacao = menores.filter(d => !contexto.autorizacoes?.has(normalizarDocumento(d.documento)));
+  itens.push(item('autorizacao_menor', 'Autorização do responsável (menor de 18)' + (ref ? '' : ' · defina a data de referência'),
+    semAutorizacao.length ? 'pendencia' : 'ok', semAutorizacao.length ? semAutorizacao.map(d => d.nome).join(', ') : (menores.length ? menores.length + ' autorizada(s)' : null),
+    { faltando: semAutorizacao.map(d => normalizarDocumento(d.documento)) }));
+
+  const pago = ['confirmado', 'isento'].includes(contexto.pagamento);
+  itens.push(item('pagamento', 'Pagamento confirmado pela organização', pago ? 'ok' : 'pendencia',
+    pago ? (contexto.pagamento === 'isento' ? 'isento' : null) : contexto.pagamento === 'comprovante_enviado' ? 'comprovante enviado, aguardando conferência' : 'aguardando comprovante'));
+
+  const bloqueios = itens.filter(i => i.estado === 'bloqueio').length, pendencias = itens.filter(i => i.estado === 'pendencia').length;
+  return { itens, bloqueios, pendencias, podeEnviar: bloqueios === 0, podeAprovar: bloqueios === 0 && pendencias === 0 };
+}

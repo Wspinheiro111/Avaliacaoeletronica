@@ -1,0 +1,27 @@
+/* Complemento visual das telas da fase 3 (sobre /fase2/fase2.css). */
+.passos{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.passo{border-radius:12px;padding:9px 8px;text-align:center;font-size:13px;background:#ece7dc;color:#6b6b60;border:0;font-weight:600}
+.passo.feito{background:#dcefe3;color:#1f4d3a}
+.passo.atual{background:#1f4d3a;color:#fff}
+.conf{display:grid;gap:2px}
+.conf-item{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;padding:6px 0;border-bottom:1px dashed #ece6d8}
+.conf-item:last-child{border:0}
+.conf-detalhe{color:#9a3a17;font-weight:600;font-size:13px;text-align:right}
+.conf-item.ok .conf-detalhe{color:#1f4d3a}
+.resumo div{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:4px 0;border-bottom:1px dashed #ece6d8}
+.resumo div:last-child{border:0}
+.resumo b{color:#9a3a17;text-align:right}
+.lista-insc{display:flex;gap:8px;flex-wrap:wrap}
+.lista-insc button{background:#fff;color:#1f4d3a;border:1.5px solid #d6cfbf}
+.lista-insc button.sel{border-color:#1f4d3a;background:#e6efe9}
+td input,td select{width:100%;min-width:70px;padding:5px 7px}
+tr.linha-erro td{background:#fff7f2}
+.acoes{display:flex;gap:10px;flex-wrap:wrap}
+.pin{font-size:28px;font-weight:800;letter-spacing:.12em;font-variant-numeric:tabular-nums}
+.sucesso{background:#dcefe3;color:#1f4d3a;border-radius:10px;padding:10px 12px;font-size:13px}
+.grade-config{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+fieldset{border:1px solid #e3ddd0;border-radius:12px;padding:10px 12px;display:grid;gap:8px}
+legend{font-size:13px;font-weight:700;padding:0 4px}
+.cats{display:flex;gap:10px;flex-wrap:wrap;font-size:13px}
+.cats label{display:flex;gap:4px;align-items:center}
+tr.clicavel{cursor:pointer}
