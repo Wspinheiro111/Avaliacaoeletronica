@@ -151,7 +151,8 @@ test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade
   await org.p.click('#link-ata'); // mesma aba: a sessão fica no sessionStorage da aba
   await org.p.waitForSelector('#ata-registro');
   const txtAta = await org.p.textContent('#ata');
-  assert.match(txtAta, /Teste de desfazer pela tela/); assert.match(txtAta, /Resumo SHA-256 da ordem publicada/); if (posTres !== 1) assert.match(txtAta, /Combinado antes: menores \(teste\)/);
+  assert.match(txtAta, /Teste de desfazer pela tela/); assert.match(txtAta, /Resumo SHA-256 da ordem publicada/);
+  assert.match(txtAta, /Tentativas.*Rodada 1 · 0 reinícios · 1 sorteio desfeito/, 'P2-GERAL-09: contador na ata'); if (posTres !== 1) assert.match(txtAta, /Combinado antes: menores \(teste\)/);
 
   const ent = await pagina(base, '/fase3/inscricao', g[2].conta, g[2].pin);
   await ent.p.waitForSelector('#minha-ordem');

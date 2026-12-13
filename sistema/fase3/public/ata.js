@@ -1,7 +1,7 @@
 // Ata da ordem de apresentação (tela 19, "Ata em PDF"): página para imprimir ou salvar em PDF pelo navegador.
 // Traz o evento, as regras, os presentes, cada passo da cerimônia (sorteio n, candidatos, índice, desfazer, troca),
 // a ordem final com horários, a semente (revelada só depois de publicar) e o resumo SHA-256 da ordem publicada.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, dataHora, ROTULO_CATEGORIA } from './fase3.js';
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, dataHora, ROTULO_CATEGORIA, textoTentativas } from './fase3.js';
 
 $('#sair').addEventListener('click', sair);
 $('#imprimir').addEventListener('click', () => window.print());
@@ -38,6 +38,7 @@ function desenhar(o) {
       linha('Definição da ordem', o.modo === 'sorteio' ? 'sorteio pelo sistema (HMAC-SHA256 da semente)' : 'ordem oficial do MTG, importada'),
       o.modo === 'sorteio' ? linha('Compromisso da semente (SHA-256)', o.compromisso) : null,
       o.modo === 'sorteio' ? linha('Semente', o.semente ?? 'revelada na publicação') : null,
+      linha('Tentativas', textoTentativas(o.tentativas)),
       linha('Início, tempo e troca', o.inicio + ' · ' + o.tempoMin + ' min + ' + o.trocaMin + ' min'),
       linha('Grupos da mesma região em sequência', o.regras.mesmaRegiaoEmSequencia ? 'permitido' : 'evitado'),
       linha('Representantes presentes', o.presentes.length + ' de ' + new Set(o.participantes.map(p => p.entidade_id)).size + (o.presentes.length ? ': ' + o.presentes.map(ent).join(', ') : '')),

@@ -55,6 +55,10 @@ export function conferenciasDaAprovacao(i) {
     listaConferencia(i.conferencia)];
 }
 
+// P2-GERAL-09: contador de tentativas da ordem (tela, telão e ata).
+export const textoTentativas = t => 'Rodada ' + t.rodada + ' · ' + t.reinicios + (t.reinicios === 1 ? ' reinício' : ' reinícios') + ' · ' +
+  t.desfeitos + (t.desfeitos === 1 ? ' sorteio desfeito' : ' sorteios desfeitos') + ' · ' + t.trocas + (t.trocas === 1 ? ' troca' : ' trocas');
+
 export function listaConferencia(conferencia) {
   return h('div', { class: 'conf' }, conferencia.itens.map(i => h('div', { class: 'conf-item ' + i.estado, 'data-item': i.id },
     h('span', { class: 'conf-rotulo' }, i.rotulo), h('span', { class: 'conf-detalhe' }, i.detalhe ?? ''), etiquetaItem(i.estado))));

@@ -1,7 +1,7 @@
 // Tela 19 — ordem de apresentação. Rodeios: cerimônia de sorteio ao vivo (sortear próximo, desfazer o último com motivo,
 // regras configuráveis, representantes presentes, ata). ENART: a coordenação cola ou digita a ordem oficial do MTG.
 // Publicar trava a ordem e a entidade vê a posição no celular.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, ROTULO_CATEGORIA } from './fase3.js';
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, ROTULO_CATEGORIA, textoTentativas } from './fase3.js';
 
 let lista = null, sel = null, det = null, mensagem = null, ocupado = false, geracao = 0, regras = null, presentes = null, tempo = null;
 
@@ -76,7 +76,8 @@ function abrirForm(item) {
 function telaOrdem() {
   const o = det, aberta = o.situacao === 'aberta', sorteio = o.modo === 'sorteio', completa = o.posicoes.length === o.total;
   const titulo = h('div', { class: 'linha' }, h('h2', { id: 'titulo-ordem' }, (sorteio ? 'Sorteio da ordem de apresentação · ' : 'Ordem oficial do MTG · ') + rotulo(o)),
-    h('span', { class: 'muted' }, (aberta ? (sorteio ? 'Ao vivo · transmitido no telão' : 'Aguardando a ordem do MTG') : 'Publicada em ' + dataHora(o.publicado_em)) + ' · ' + o.total + ' grupos aprovados'));
+    h('span', { class: 'muted' }, (aberta ? (sorteio ? 'Ao vivo · transmitido no telão' : 'Aguardando a ordem do MTG') : 'Publicada em ' + dataHora(o.publicado_em)) + ' · ' + o.total + ' grupos aprovados'),
+    h('span', { class: o.tentativas.reinicios || o.tentativas.desfeitos ? 'etiqueta aviso' : 'muted', id: 'tentativas' }, textoTentativas(o.tentativas)));
   const tabela = h('table', { id: 'posicoes' }, h('tr', {}, ['Pos.', 'Entidade', 'Cidade', 'Região', 'Regra aplicada', 'Horário previsto'].map(t => h('th', {}, t))),
     o.posicoes.map(p => h('tr', { class: p.alerta ? 'linha-erro' : '', 'data-posicao': p.posicao }, h('td', { class: 'num' }, h('b', {}, String(p.posicao))), h('td', {}, p.entidade), h('td', {}, p.cidade),
       h('td', {}, p.regiao), h('td', {}, p.regra), h('td', { class: 'num' }, p.horario.hhmm))),

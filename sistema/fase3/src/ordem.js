@@ -20,6 +20,20 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/;
 const motivoValido = m => typeof m === 'string' && m.trim().length >= 3 && m.length <= 500;
 const novaSemente = () => randomBytes(16).toString('hex');
 
+// Reauditoria P2-GERAL-09 (parte técnica): contador de tentativas visível. Rodada = 1 + reinícios; desfeitos e trocas
+// contam à parte. Vai na tela, no telão, na ata e no retrato publicado (dentro do resumo SHA-256).
+function tentativas(db, ordemId) {
+  const n = acao => Number(get(db, 'SELECT count(*) n FROM f3_ordem_registro WHERE ordem_id=? AND acao=?', ordemId, acao).n);
+  const reinicios = n('reiniciar');
+  return { rodada: 1 + reinicios, reinicios, desfeitos: n('desfazer'), trocas: n('trocar') };
+}
+// Todas as rodadas para o retrato publicado: cada reinício, desfazer e troca, com quando, quem e o motivo.
+function rodadas(db, ordemId) {
+  return all(db, "SELECT acao, detalhe, em, usuario_id FROM f3_ordem_registro WHERE ordem_id=? AND acao IN ('reiniciar','desfazer','trocar') ORDER BY rowid", ordemId)
+    .map(r => { const d = JSON.parse(r.detalhe); return { acao: r.acao, em: r.em, usuario_id: r.usuario_id, motivo: d.motivo ?? null,
+      ...(r.acao === 'reiniciar' ? { sementeAnterior: d.sementeAnterior ?? null } : r.acao === 'desfazer' ? { posicao: d.posicao, inscricao_id: d.inscricao_id } : { a: d.a, b: d.b }) }; });
+}
+
 function registrar(db, u, ordemId, acao, detalhe = {}) {
   db.prepare('INSERT INTO f3_ordem_registro(ordem_id,evento_id,usuario_id,acao,detalhe,em) VALUES(?,?,?,?,?,?)')
     .run(ordemId, u.evento_id, u.id, acao, JSON.stringify(detalhe), now());
@@ -90,7 +104,7 @@ function apresentar(db, o, { comRegistro }) {
     semente: o.situacao === 'publicada' ? o.semente : null, // revelada só na publicação
     total: retrato.length, posicoes: lista, aguardando: retrato.filter(i => !colocadas.has(i)).map(i => info.get(i)),
     participantes: retrato.map(i => info.get(i)), proximaHora: lista.length < retrato.length ? horarioPrevisto(o.inicio, o.tempo_min, o.troca_min, lista.length + 1) : null,
-    criado_em: o.criado_em, publicado_em: o.publicado_em, hash_publicado: o.hash_publicado,
+    criado_em: o.criado_em, publicado_em: o.publicado_em, hash_publicado: o.hash_publicado, tentativas: tentativas(db, o.id),
   };
   if (comRegistro) {
     saida.registro = all(db, `SELECT r.acao, r.detalhe, r.em, u.nome usuario FROM f3_ordem_registro r JOIN usuario u ON u.id=r.usuario_id
@@ -234,7 +248,8 @@ export function publicarOrdem(db, u, ordemId, b) {
   ensure(atual.posicoes.length === part.length, 409, 'Faltam ' + (part.length - atual.posicoes.length) + ' posições');
   const retrato = { ordem_id: o.id, evento_id: o.evento_id, modalidade: o.modalidade, categoria: o.categoria, modo: o.modo, semente: o.semente, compromisso: o.compromisso,
     inicio: o.inicio, tempoMin: o.tempo_min, trocaMin: o.troca_min, regras: JSON.parse(o.regras), presentes: JSON.parse(o.presentes),
-    posicoes: atual.posicoes.map(p => ({ posicao: p.posicao, inscricao_id: p.inscricao_id, entidade: p.entidade, horario: p.horario.iso, origem: p.origem, regra: p.regra })) };
+    posicoes: atual.posicoes.map(p => ({ posicao: p.posicao, inscricao_id: p.inscricao_id, entidade: p.entidade, horario: p.horario.iso, origem: p.origem, regra: p.regra })),
+    tentativas: tentativas(db, o.id), rodadas: rodadas(db, o.id) };
   const payload = JSON.stringify(retrato), hash = digest(payload), em = now();
   registrar(db, u, o.id, 'publicar', { hash, semente: o.semente });
   avancar(db, o, { situacao: 'publicada', publicado_em: em, publicado_por: u.id, publicado: payload, hash_publicado: hash });
@@ -262,7 +277,7 @@ export function telaoOrdens(db, u) {
   if (!['telao', 'coordenador'].includes(u.perfil)) fail(403, 'Somente telão ou organização');
   return all(db, 'SELECT * FROM f3_ordem WHERE evento_id=? ORDER BY modalidade, categoria', u.evento_id).map(o => {
     const a = apresentar(db, o, { comRegistro: false });
-    return { id: a.id, modalidadeNome: a.modalidadeNome, categoria: a.categoria, modo: a.modo, situacao: a.situacao, total: a.total, compromissoCurto: a.compromissoCurto,
+    return { id: a.id, modalidadeNome: a.modalidadeNome, categoria: a.categoria, modo: a.modo, situacao: a.situacao, total: a.total, compromissoCurto: a.compromissoCurto, tentativas: a.tentativas,
       posicoes: a.posicoes.map(p => ({ posicao: p.posicao, entidade: p.entidade, cidade: p.cidade, regiao: p.regiao, horario: p.horario.hhmm })) };
   });
 }
