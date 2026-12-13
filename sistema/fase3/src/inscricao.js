@@ -328,6 +328,10 @@ export function aprovar(db, u, inscricaoId, b) {
   ensure(chavesExatas(b, ['versao']), 400, 'Informe a versao');
   const r = linha(db, u, inscricaoId); exigirVersao(r, b.versao);
   if (r.situacao !== 'em_analise') fail(409, 'Só inscrição em análise pode ser aprovada', { code: 'W9_FASE3_SITUACAO' });
+  // Auditoria geral P2-GERAL-03: a ordem publicada é imutável; aprovar depois dela deixaria o grupo sem posição nem horário.
+  // Inclusão excepcional exigiria procedimento autorizado e auditável (não existe; depende de decisão do Will).
+  if (get(db, "SELECT 1 FROM f3_ordem WHERE evento_id=? AND modalidade=? AND categoria=? AND situacao='publicada'", r.evento_id, r.modalidade, r.categoria))
+    fail(409, 'A ordem de apresentação desta modalidade e categoria já foi publicada: a inscrição não pode mais ser aprovada', { code: 'W9_FASE3_ORDEM_PUBLICADA' });
   const { config } = exigirConfig(db, u.evento_id);
   const { conferencia } = avaliar(db, r, config, { revelarConflitos: true });
   if (!conferencia.podeAprovar) fail(422, 'Há itens pendentes na conferência: devolva para ajuste ou aguarde', { code: 'W9_FASE3_CONFERENCIA', conferencia });
