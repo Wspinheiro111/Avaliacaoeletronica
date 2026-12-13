@@ -1,4 +1,4 @@
-# W9 — Correção dos achados da auditoria geral (GPT, main `c20ce95`) e da reauditoria (`7e0f170`)
+# W9 — Correção dos achados da auditoria geral (GPT, main `c20ce95`) e das reauditorias (`7e0f170`, `c7de1cc`)
 
 Base auditada: `c20ce95672e5846927e45e62c2402b3815ec72c4` (parecer independente GPT de 13/12/2026: 8,2/10, reprovado para evento real).
 Escopo: os 7 achados obrigatórios da seção 12 e a investigação das observações da seção 6. Sem mudança de arquitetura,
@@ -83,7 +83,38 @@ Decisões pendentes do Will:
 3. Proposta de job da fase 3 no CI (`docs/W9-FASE3-PROPOSTA-CI.md`): o workflow protegido não foi alterado.
 4. Continuam da rodada 1: reabertura formal de grupo liberado e inclusão depois da ordem publicada (hoje bloqueadas).
 
+## Rodada 3 — reauditoria de `c7de1cc` (9,3/10; P2-06 encerrado; abertos P2-08, 09, 10, 12, 14, P3-15, 16)
+
+Mesmo procedimento: cada teste novo foi rodado contra `c7de1cc` antes da correção (worktree em `c7de1cc`, logs
+`logs/regressao-c7de1cc-*.log`), uma correção por commit, só dados sintéticos. Fases 1 e 2, motor, fórmulas,
+assinatura, regulamento e PR #20 intocados (`git diff c20ce95..HEAD -- sistema/fase1 sistema/fase2 src` vazio).
+Decisões do Will em 13/12: (1) ativar a dupla autorização no sorteio; (2) guardar tudo até 31/12 do ano corrente;
+(3) incluir a fase 3 no CI, inclusive no workflow protegido.
+
+| Achado | Correção (commit) | Regressão (em `c7de1cc` → agora) |
+|---|---|---|
+| P2-GERAL-08 envio e devolução atrasados | `c5f97d2`. Cada item de cartão traz `identidade` (a chave lida); envio e devolução exigem essa identidade e a conferem dentro da transação: ausente 400, diferente 409 `W9_FASE3_IDENTIDADE_MUDOU`. Situação legada (referência só pelo documento, sem chave) não vale para ninguém e marca `reconferir`. | `identidade-atrasada.test.js` (5): envio atrasado, devolução atrasada, edição concorrente, troca por substituição, situação legada. 4 falham em `c7de1cc`; o de concorrência passa lá pela ordem da corrida (registrado) |
+| P2-GERAL-09 governança do sorteio | `08a626d`. **Dupla autorização ativa**: desfazer, trocar e reiniciar exigem `segundo: {login, pin}` de outro coordenador do evento (PIN conferido com a função do login da fase 1, 5 tentativas por login em 10 min em transação própria, reconferência dentro da ação) e justificativa; sem limite fixo de reinícios; sortear e publicar com o coordenador; importação do MTG inalterada; publicada continua travada. Ata e retrato guardam o segundo responsável (nunca o PIN). O retrato publicado ganha `cerimonia`, a sequência completa (todos os sorteios com candidatos e índice, `vigente=false` nos descartados, desfazeres, trocas, reinícios), coberta pelo SHA-256. | `dupla-autorizacao-ordem.test.js` (4: recusas sem segundo, consigo mesmo, PIN errado, conta não coordenadora; limite de tentativas; ata; refazer a cerimônia a partir das sementes). 4/4 falham em `c7de1cc`. Chromium tela 19 com o quadro "Segundo responsável" |
+| P2-GERAL-10 arquivos | `bdb3d9c`. JPEG progressivo decodificado de verdade (DC/AC, primeira passada e refinamento, EOB, restart; varredura vazia ou bytes sobrando recusados). PDF: `/Root` resolvido no último trailer ou XRef stream até um `/Catalog` com `/Pages` e uma `/Page`; filtros encadeados decodificados (Flate, ASCII85, ASCIIHex), filtro de imagem só no fim e só em imagem, DCT conferido como JPEG; LZW, RunLength, Crypt, filtro indireto e mais de 4 filtros recusados. Sem biblioteca nova (auditoria offline, sem npm install): justificativa no commit. | `arquivo-rodada3.test.js` (4, todos falham em `c7de1cc`); corpus da rodada 2 (130) e corpus 3 (84 JPEG progressivos e com restart + 28 PDF de reportlab, pypdf, PIL, LibreOffice, ImageMagick e adversariais): 0 erros |
+| P2-GERAL-12 recuperação | `c78b089`. Modo certificado exige `<base>.sha256` com exatamente o dump e o inventário, ambos conferidos, e o inventário `w9-inventario-v1`; `--emergencial` restaura sem certificação, registra pendências e sai com 10 ("NÃO CERTIFICADA"). `W9_RUNTIME_ROLE` conferido contra o usuário da DSN antes de tudo. Relatório separa "chave comprovada: N registros" de "NÃO comprovada: nenhum registro assinado". | `restauracao.e2e.mjs` em PG16 (5: positivo; recusas; manifesto ausente, incompleto e arquivos trocados; papel divergente; emergencial; sem registros assinados). 5/5 falham em `c7de1cc` |
+| P2-GERAL-14 dados pessoais | `d36de89` + `50b4014`. Inventário realmente somente leitura (SQLite `readOnly`, PG em transação de leitura), recusa caminho inexistente e schema incompleto (`W9_INVENTARIO_RECUSADO`); autorizações separadas em guardadas, vigentes, obsoletas, removidas e em pedidos de substituição. Política (retenção, acesso, downloads, descarte, backups) em `docs/W9-FASE3-DADOS-PESSOAIS.md` com o prazo do Will (tudo até 31/12 do ano corrente). **Nada ativado, nada apagado, nenhum gatilho mudado.** | `dados-pessoais.test.js` (+3; falham em `c7de1cc`) |
+| P3-GERAL-15 origem legada | `350beeb`. Leitura de portaria sem origem registrada vira `legado_nao_identificado` (nunca QR); a tela mostra "origem não registrada" e o total. | `portaria-origem-legada.test.js` (falha em `c7de1cc`: dava `qr`) |
+| P3-GERAL-16 conferência vigente | `c62e8f5`. Inscrição aprovada confere a composição atual (`dadosVigentes`, depois das substituições aprovadas) e as autorizações dos substitutos; `base_conferencia` diz qual base foi usada. | `conferencia-vigente.test.js` (falha em `c7de1cc`) |
+| CI da fase 3 | `7d1fb23` (autorizado pelo Will). Job `fase3` no workflow protegido: motor, `npm ci` da fase 1, `npm test`, `npm run test:postgres` em PG16 descartável e Chromium. O primeiro run achou dois problemas só de teste, corrigidos em `938f0ce` (Buffer em base64 no acesso de proprietário; senha do PG no teste do instalador). | CI do PR #21 |
+
+Escolhas conservadoras desta rodada:
+- P2-09: o segundo responsável precisa ser outra conta com perfil coordenador; o perfil portaria (PR #20) não autoriza.
+  A demonstração na VPS tem só `coord`: lá desfazer, trocar e reiniciar ficam indisponíveis até haver uma segunda conta.
+- P2-10: sem biblioteca externa; variantes que o validador não inspeciona são recusadas, não aceitas.
+- P2-14: prazo decidido, mas descarte, registro de downloads, restrição de menores e expiração de backups ficam para
+  PR próprio depois da validação jurídica; nada roda sozinho.
+
+Decisões pendentes do Will:
+1. Validação jurídica da base legal (LGPD) antes de ativar a retenção; quem autoriza o descarte; descartar ou anonimizar.
+2. Criar a segunda conta de coordenador na demonstração (VPS) se quiser usar desfazer, trocar e reiniciar lá.
+3. Continuam da rodada 1: reabertura formal de grupo liberado e inclusão depois da ordem publicada (hoje bloqueadas).
+
 ## O que continua fora
 PR #20 (perfil de portaria) altera o mesmo `importar-fase3.sh`; ao integrar os dois, manter a conferência de permissões
-deste PR. Fase 3 segue fora do CI obrigatório (workflow protegido; job proposto em `docs/W9-FASE3-PROPOSTA-CI.md`). README da fase 3 e comentário
+deste PR. Fase 3 está no CI desde a rodada 3 (job `fase3`, autorizado pelo Will). README da fase 3 e comentário
 de `servidor.js` foram corrigidos na rodada 2 (não dizem mais que o PostgreSQL é recusado).
