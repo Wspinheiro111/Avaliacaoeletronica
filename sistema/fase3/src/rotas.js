@@ -1,4 +1,4 @@
-// Rotas HTTP da fase 3 (etapas 3A, 3B e 3C), montadas sobre o servidor da fase 1 (e da fase 2) sem editar nenhum deles.
+// Rotas HTTP da fase 3 (etapas 3A a 3D), montadas sobre o servidor da fase 1 (e da fase 2) sem editar nenhum deles.
 // Mesma origem, mesmas sessões (/api/login da fase 1), mesmos cabeçalhos de segurança.
 // Só trata /fase3/* (páginas) e /api/fase3/*; todo o resto segue para os manipuladores anteriores, intactos.
 import { readFileSync } from 'node:fs';
@@ -11,6 +11,9 @@ import {
   anexar, removerAnexo, baixarAnexo, detalhe, devolver, aprovar, definirPagamento, gestao, historicoInscricao, inscricoesAprovadas, TAMANHO_MAX_ANEXO,
 } from './inscricao.js';
 import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocumento, painelDocumentos, baixarDocumento } from './documento.js';
+import { configSubstituicao, salvarConfigSubstituicao, substituicoesDaInscricao, painelSubstituicoes, pedirSubstituicao, cancelarSubstituicao,
+  pedirAjuste, aprovarSubstituicao, baixarAnexoSubstituicao } from './substituicao.js';
+import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, registrarDivergencia, decidirDivergencia, liberarGrupo } from './portaria.js';
 import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
 
 const ESTATICOS = {
@@ -26,6 +29,12 @@ const ESTATICOS = {
   '/fase3/telao-ordem.js': ['telao-ordem.js', 'text/javascript; charset=utf-8'],
   '/fase3/documentos': ['documentos.html', 'text/html; charset=utf-8'],
   '/fase3/documentos.js': ['documentos.js', 'text/javascript; charset=utf-8'],
+  '/fase3/substituicoes': ['substituicoes.html', 'text/html; charset=utf-8'],
+  '/fase3/substituicoes.js': ['substituicoes.js', 'text/javascript; charset=utf-8'],
+  '/fase3/portaria': ['portaria.html', 'text/html; charset=utf-8'],
+  '/fase3/portaria.js': ['portaria.js', 'text/javascript; charset=utf-8'],
+  '/fase3/crachas': ['crachas.html', 'text/html; charset=utf-8'],
+  '/fase3/crachas.js': ['crachas.js', 'text/javascript; charset=utf-8'],
   '/fase3/fase3.js': ['fase3.js', 'text/javascript; charset=utf-8'],
   '/fase3/fase3.css': ['fase3.css', 'text/css; charset=utf-8'],
 };
@@ -69,6 +78,35 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       const docs = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/documentos(?:\/([a-z_]+)(\/devolver|\/aprovar)?)?$/);
       const dldoc = path.match(/^\/api\/fase3\/documentos\/([^/]+)$/);
       const agora = relogio();
+      const subs = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/substituicoes$/);
+      const sub1 = path.match(/^\/api\/fase3\/substituicoes\/([^/]+)\/(ajuste|aprovar|cancelar)$/);
+      const dlsub = path.match(/^\/api\/fase3\/substituicoes\/anexos\/([^/]+)$/);
+      const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/divergencia|\/liberar|\/crachas)?$/);
+      const div = path.match(/^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/([^/]+)\/decidir$/);
+      const arquivo = a => { res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="anexo"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length }); res.end(a.conteudo); return true; };
+      // Etapa 3D: substituição de dançarino (tela 22)
+      if (m === 'GET' && path === '/api/fase3/substituicoes') return enviar(res, 200, leitura(() => painelSubstituicoes(db, u))), true;
+      if (m === 'GET' && path === '/api/fase3/substituicoes/config') return enviar(res, 200, leitura(() => configSubstituicao(db, u.evento_id))), true;
+      if (m === 'PUT' && path === '/api/fase3/substituicoes/config') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfigSubstituicao(db, x, b))), true; }
+      if (m === 'GET' && dlsub) return arquivo(leitura(() => baixarAnexoSubstituicao(db, u, dlsub[1])));
+      if (subs && m === 'GET') return enviar(res, 200, leitura(() => substituicoesDaInscricao(db, u, subs[1], agora))), true;
+      if (subs && m === 'POST') { const b = await corpo(req, LIMITE_ANEXO * 2); return enviar(res, 201, escrever(req, u, x => pedirSubstituicao(db, x, subs[1], b, agora))), true; }
+      if (sub1 && m === 'POST') {
+        const b = await corpo(req), acao = { ajuste: pedirAjuste, aprovar: aprovarSubstituicao, cancelar: cancelarSubstituicao }[sub1[2]];
+        return enviar(res, 200, escrever(req, u, x => acao(db, x, sub1[1], b))), true;
+      }
+      // Etapa 3D: portaria (tela 21)
+      if (m === 'GET' && path === '/api/fase3/portaria') return enviar(res, 200, leitura(() => painelPortaria(db, u))), true;
+      if (m === 'POST' && path === '/api/fase3/portaria/crachas') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => emitirCrachas(db, x, b))), true; }
+      if (div && m === 'POST') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => decidirDivergencia(db, x, div[1], div[2], b))), true; }
+      if (port) {
+        const [, idIns, acao] = port;
+        if (m === 'GET' && !acao) return enviar(res, 200, leitura(() => portariaDoGrupo(db, u, idIns))), true;
+        if (m === 'GET' && acao === '/crachas') return enviar(res, 200, leitura(() => crachasParaImprimir(db, u, idIns))), true;
+        if (m === 'POST' && acao === '/ler') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => lerCracha(db, x, idIns, b))), true; }
+        if (m === 'POST' && acao === '/divergencia') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => registrarDivergencia(db, x, idIns, b))), true; }
+        if (m === 'POST' && acao === '/liberar') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => liberarGrupo(db, x, idIns, b))), true; }
+      }
       if (m === 'GET' && path === '/api/fase3/documentos') return enviar(res, 200, leitura(() => painelDocumentos(db, u))), true;
       if (m === 'GET' && dldoc) {
         const a = leitura(() => baixarDocumento(db, u, dldoc[1]));

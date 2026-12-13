@@ -1,5 +1,5 @@
 // Tabelas aditivas da fase 3 (etapa 3A: inscrição das entidades e gestão das inscrições; etapa 3B: ordem de apresentação;
-// etapa 3C: documentos do grupo).
+// etapa 3C: documentos do grupo; etapa 3D: substituição de dançarino e portaria).
 // Nenhuma tabela, gatilho ou coluna da fase 1 ou da fase 2 é alterada: a fase 3 só LÊ evento, usuario e sessao
 // e só INSERE contas de perfil 'entidade' (perfil já previsto no CHECK de usuario da fase 1).
 // SQLite somente. Levar estas tabelas para o PostgreSQL (schema próprio, manifesto, permissões) depende de alinhamento:
@@ -7,7 +7,8 @@
 import { fail } from './erros.js';
 
 export const CODIGO_PG_PENDENTE = 'W9_FASE3_PG_PENDENTE';
-export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico', 'f3_ordem', 'f3_ordem_posicao', 'f3_ordem_registro', 'f3_documento', 'f3_documento_situacao'];
+export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico', 'f3_ordem', 'f3_ordem_posicao', 'f3_ordem_registro', 'f3_documento', 'f3_documento_situacao',
+  'f3_substituicao', 'f3_substituicao_anexo', 'f3_substituicao_config', 'f3_cracha', 'f3_portaria_leitura', 'f3_portaria_divergencia', 'f3_portaria_liberacao'];
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS f3_config_inscricao(
@@ -234,11 +235,133 @@ CREATE TRIGGER IF NOT EXISTS f3_docsit_documento_ins BEFORE INSERT ON f3_documen
   BEGIN SELECT RAISE(ABORT,'documento de outra inscrição, tipo ou dançarino'); END;
 CREATE INDEX IF NOT EXISTS f3_documento_inscricao ON f3_documento(inscricao_id, tipo, referencia);
 CREATE INDEX IF NOT EXISTS f3_docsit_evento ON f3_documento_situacao(evento_id, situacao);
+
+-- Etapa 3D: substituição de dançarino (tela 22). A inscrição aprovada continua imutável: a lista vigente do grupo é a da
+-- inscrição com as substituições APROVADAS aplicadas em ordem. Pedido decidido (aprovado ou cancelado) é imutável.
+CREATE TABLE IF NOT EXISTS f3_substituicao(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  sai_ref TEXT NOT NULL,
+  sai TEXT NOT NULL,
+  entra TEXT NOT NULL,
+  entra_ref TEXT NOT NULL,
+  motivo TEXT NOT NULL,
+  situacao TEXT NOT NULL CHECK(situacao IN ('em_analise','ajuste','aprovada','cancelada')),
+  fora_do_prazo INTEGER NOT NULL CHECK(fora_do_prazo IN (0,1)),
+  mensagem TEXT,
+  versao INTEGER NOT NULL CHECK(versao >= 1),
+  sequencia INTEGER,
+  criado_por TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  decidido_por TEXT,
+  decidido_em TEXT,
+  CHECK(situacao <> 'aprovada' OR (sequencia IS NOT NULL AND decidido_em IS NOT NULL)),
+  FOREIGN KEY(evento_id, criado_por) REFERENCES usuario(evento_id, id)
+);
+CREATE TRIGGER IF NOT EXISTS f3_subst_sem_delete BEFORE DELETE ON f3_substituicao BEGIN SELECT RAISE(ABORT,'pedido de substituição não é apagado'); END;
+CREATE TRIGGER IF NOT EXISTS f3_subst_decidida BEFORE UPDATE ON f3_substituicao WHEN OLD.situacao IN ('aprovada','cancelada')
+  BEGIN SELECT RAISE(ABORT,'pedido de substituição decidido é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_subst_versao BEFORE UPDATE ON f3_substituicao WHEN NEW.versao <> OLD.versao + 1
+  BEGIN SELECT RAISE(ABORT,'versão do pedido deve avançar de 1 em 1'); END;
+CREATE TRIGGER IF NOT EXISTS f3_subst_identidade BEFORE UPDATE OF id, evento_id, inscricao_id, sai_ref, sai, entra, entra_ref, motivo, criado_por, criado_em, fora_do_prazo ON f3_substituicao
+  BEGIN SELECT RAISE(ABORT,'conteúdo do pedido é imutável'); END;
+CREATE UNIQUE INDEX IF NOT EXISTS f3_subst_sequencia ON f3_substituicao(inscricao_id, sequencia) WHERE sequencia IS NOT NULL;
+CREATE INDEX IF NOT EXISTS f3_subst_inscricao ON f3_substituicao(inscricao_id, situacao);
+
+CREATE TABLE IF NOT EXISTS f3_substituicao_anexo(
+  id TEXT PRIMARY KEY,
+  substituicao_id TEXT NOT NULL REFERENCES f3_substituicao(id),
+  tipo TEXT NOT NULL CHECK(tipo IN ('comprovante','autorizacao_menor')),
+  nome TEXT NOT NULL,
+  mime TEXT NOT NULL CHECK(mime IN ('application/pdf','image/jpeg','image/png')),
+  tamanho INTEGER NOT NULL CHECK(tamanho > 0),
+  sha256 TEXT NOT NULL,
+  conteudo BLOB NOT NULL,
+  criado_em TEXT NOT NULL,
+  UNIQUE(substituicao_id, tipo)
+);
+CREATE TRIGGER IF NOT EXISTS f3_subst_anexo_sem_update BEFORE UPDATE ON f3_substituicao_anexo BEGIN SELECT RAISE(ABORT,'anexo do pedido é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_subst_anexo_sem_delete BEFORE DELETE ON f3_substituicao_anexo BEGIN SELECT RAISE(ABORT,'anexo do pedido não é apagado'); END;
+
+CREATE TABLE IF NOT EXISTS f3_substituicao_config(
+  evento_id TEXT PRIMARY KEY REFERENCES evento(id),
+  limite INTEGER CHECK(limite IS NULL OR limite BETWEEN 0 AND 80),
+  versao INTEGER NOT NULL CHECK(versao >= 1),
+  atualizado_por TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS f3_subst_config_versao BEFORE UPDATE ON f3_substituicao_config WHEN NEW.versao <> OLD.versao + 1
+  BEGIN SELECT RAISE(ABORT,'versão deve avançar de 1 em 1'); END;
+
+-- Etapa 3D: portaria (tela 21). Crachá numerado por pessoa da lista vigente; crachá de quem saiu fica inativo (não é apagado).
+-- Leituras, divergências e liberações ficam registradas; decisão de divergência e liberação do grupo são imutáveis.
+CREATE TABLE IF NOT EXISTS f3_cracha(
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  numero INTEGER NOT NULL CHECK(numero >= 1),
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  pessoa_ref TEXT NOT NULL,
+  nome TEXT NOT NULL,
+  funcao TEXT NOT NULL CHECK(funcao IN ('peao','prenda','musico','patrao','instrutor')),
+  ativo INTEGER NOT NULL CHECK(ativo IN (0,1)),
+  criado_em TEXT NOT NULL,
+  inativado_em TEXT,
+  motivo_inativacao TEXT,
+  PRIMARY KEY(evento_id, numero)
+);
+CREATE TRIGGER IF NOT EXISTS f3_cracha_sem_delete BEFORE DELETE ON f3_cracha BEGIN SELECT RAISE(ABORT,'crachá não é apagado'); END;
+CREATE TRIGGER IF NOT EXISTS f3_cracha_identidade BEFORE UPDATE OF evento_id, numero, inscricao_id, pessoa_ref, nome, funcao, criado_em ON f3_cracha
+  BEGIN SELECT RAISE(ABORT,'crachá é imutável: inative e emita outro'); END;
+CREATE TRIGGER IF NOT EXISTS f3_cracha_inativo BEFORE UPDATE ON f3_cracha WHEN OLD.ativo = 0
+  BEGIN SELECT RAISE(ABORT,'crachá inativo não volta'); END;
+CREATE UNIQUE INDEX IF NOT EXISTS f3_cracha_ativo ON f3_cracha(inscricao_id, pessoa_ref) WHERE ativo = 1;
+
+CREATE TABLE IF NOT EXISTS f3_portaria_leitura(
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  cracha_numero INTEGER NOT NULL,
+  usuario_id TEXT NOT NULL,
+  em TEXT NOT NULL,
+  PRIMARY KEY(evento_id, cracha_numero),
+  FOREIGN KEY(evento_id, cracha_numero) REFERENCES f3_cracha(evento_id, numero)
+);
+CREATE TRIGGER IF NOT EXISTS f3_leitura_sem_update BEFORE UPDATE ON f3_portaria_leitura BEGIN SELECT RAISE(ABORT,'leitura só aceita inclusão'); END;
+CREATE TRIGGER IF NOT EXISTS f3_leitura_sem_delete BEFORE DELETE ON f3_portaria_leitura BEGIN SELECT RAISE(ABORT,'leitura só aceita inclusão'); END;
+
+CREATE TABLE IF NOT EXISTS f3_portaria_divergencia(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  nome TEXT NOT NULL,
+  codigo TEXT,
+  detalhe TEXT NOT NULL,
+  situacao TEXT NOT NULL CHECK(situacao IN ('aberta','impedida','liberada')),
+  justificativa TEXT,
+  criado_por TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  decidido_por TEXT,
+  decidido_em TEXT,
+  CHECK(situacao <> 'liberada' OR justificativa IS NOT NULL)
+);
+CREATE TRIGGER IF NOT EXISTS f3_div_sem_delete BEFORE DELETE ON f3_portaria_divergencia BEGIN SELECT RAISE(ABORT,'divergência não é apagada'); END;
+CREATE TRIGGER IF NOT EXISTS f3_div_decidida BEFORE UPDATE ON f3_portaria_divergencia WHEN OLD.situacao <> 'aberta'
+  BEGIN SELECT RAISE(ABORT,'divergência decidida é imutável'); END;
+
+CREATE TABLE IF NOT EXISTS f3_portaria_liberacao(
+  inscricao_id TEXT PRIMARY KEY REFERENCES f3_inscricao(id),
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  resumo TEXT NOT NULL,
+  observacao TEXT,
+  usuario_id TEXT NOT NULL,
+  em TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS f3_liberacao_sem_update BEFORE UPDATE ON f3_portaria_liberacao BEGIN SELECT RAISE(ABORT,'liberação é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_liberacao_sem_delete BEFORE DELETE ON f3_portaria_liberacao BEGIN SELECT RAISE(ABORT,'liberação é imutável'); END;
 `;
 
 export function instalarFase3(db) {
   if (db?.backend === 'postgresql') {
-    fail(500, 'Fase 3 (etapas 3A, 3B e 3C) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
+    fail(500, 'Fase 3 (etapas 3A a 3D) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
   }
   db.exec(DDL);
   return db;

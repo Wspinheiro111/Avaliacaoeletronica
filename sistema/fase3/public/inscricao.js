@@ -4,6 +4,7 @@ import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataH
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
+const subs = {}, subForm = {};
 let docs = {}, dados = null, ordens = [], sel = null, passo = 3, form = null, mensagem = null, ocupado = false, geracao = 0;
 
 $('#sair').addEventListener('click', sair);
@@ -15,7 +16,7 @@ async function carregar() {
   try {
     const [d, o] = await Promise.all([api('fase3/portal'), api('fase3/minha-ordem')]);
     if (minha !== geracao) return;
-    dados = d; ordens = o; docs = {}; $('#conexao').textContent = '● sincronizado';
+    dados = d; ordens = o; docs = {}; for (const k in subs) delete subs[k]; $('#conexao').textContent = '● sincronizado';
     $('#prazo').textContent = d.config ? '🗓 até ' + dataCurta(d.config.prazos.inscricao) : 'inscrições fechadas';
     if (!sel || !d.inscricoes.some(i => i.id === sel)) sel = d.inscricoes[0]?.id ?? null;
     desenhar();
@@ -74,7 +75,7 @@ function desenhar() {
   const passos = h('div', { class: 'passos' }, PASSOS.map((p, k) => h('button', { type: 'button', class: 'passo ' + (k + 1 === passo ? 'atual' : k + 1 < passo ? 'feito' : ''), 'data-passo': k + 1,
     onclick: () => { passo = k + 1; desenhar(); } }, (k + 1) + ' · ' + p)));
   const corpo = [passoEntidade, passoModalidade, passoGrupo, passoDocumentos, passoPagamento, passoConferir][passo - 1](i);
-  limpar(main, topo, msg, ordem, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, passos, corpo), lateral(i)));
+  limpar(main, topo, msg, ordem, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, passos, corpo, cartaoSubstituicao(i)), lateral(i)));
 }
 
 // Etapa 3B: posição e horário previstos de cada inscrição aprovada, depois que a organização publica a ordem.
@@ -245,6 +246,74 @@ function cartaoDocumentosGrupo(i) {
           h('td', {}, etiquetaDocumento(it.situacao)));
       })),
     h('p', { class: 'muted', style: 'margin-top:6px' }, d.completo ? 'Todos os cartões aprovados.' : 'Faltam ' + d.faltam_aprovar + ' cartão(ões) aprovado(s).'));
+}
+
+// Etapa 3D (tela 22, lado da entidade): substituição de dançarino em inscrição aprovada, e crachás para imprimir.
+async function carregarSubs(id) {
+  const minha = geracao;
+  try { const d = await api('fase3/inscricoes/' + id + '/substituicoes'); if (minha !== geracao) return; subs[id] = d; }
+  catch (e) { if (e.descartada) return; subs[id] = { erro: e.message }; }
+  desenhar();
+}
+async function acaoSub(i, fn, texto) {
+  if (ocupado) return;
+  ocupado = true; mensagem = null; desenhar();
+  try { await fn(); mensagem = { tipo: 'sucesso', texto }; delete subs[i.id]; delete docs[i.id]; }
+  catch (e) { if (e.descartada) return; mensagem = { tipo: 'erro', texto: e.message }; if (e.codigo === 'W9_FASE3_CONFLITO') delete subs[i.id]; }
+  finally { ocupado = false; }
+  desenhar();
+}
+const ROTULO_SUB = { em_analise: 'em análise', ajuste: 'aguardando entidade', aprovada: 'aprovada', cancelada: 'cancelada' };
+const CLASSE_SUB = { em_analise: 'conferir', ajuste: 'urgente', aprovada: 'ok', cancelada: 'rascunho' };
+async function pedirSubstituicao(i) {
+  const f = subForm[i.id], anexos = [];
+  for (const [tipo, sel] of [['autorizacao_menor', '#sub-aut'], ['comprovante', '#sub-comp']]) {
+    const arq = $(sel)?.files?.[0];
+    if (!arq) continue;
+    if (arq.size > 1024 * 1024) { mensagem = { tipo: 'erro', texto: 'Arquivo maior que 1 MB.' }; return desenhar(); }
+    anexos.push({ tipo, nome: arq.name.replace(/[\\/]/g, '_').slice(0, 120), mime: arq.type === 'image/jpg' ? 'image/jpeg' : arq.type, conteudo: await lerArquivo(arq) });
+  }
+  acaoSub(i, async () => { await api('fase3/inscricoes/' + i.id + '/substituicoes', 'POST', { sai: f.sai, entra: { nome: f.nome, par: f.par, nascimento: f.nascimento, documento: f.documento }, motivo: f.motivo, anexos });
+    delete subForm[i.id]; }, 'Pedido de substituição enviado para a organização.');
+}
+function cartaoSubstituicao(i) {
+  if (i.situacao !== 'aprovada') return null;
+  const titulo = h('h2', {}, 'Substituição de dançarino');
+  const d = subs[i.id];
+  if (!d) { carregarSubs(i.id); return h('div', { class: 'card', id: 'substituicao' }, titulo, h('div', { class: 'muted' }, 'Carregando…')); }
+  if (d.erro) return h('div', { class: 'card', id: 'substituicao' }, titulo, h('div', { class: 'erro' }, d.erro));
+  const f = subForm[i.id] ??= { sai: d.vigentes[0]?.documento ?? '', nome: '', par: d.vigentes[0]?.par ?? 'peao', nascimento: '', documento: '', motivo: '' };
+  const ent = (k, attrs = {}) => { const x = h('input', { id: 'sub-' + k, disabled: ocupado, ...attrs, oninput: e => { f[k] = e.target.value; } }); x.value = f[k]; return x; };
+  const sai = h('select', { id: 'sub-sai', disabled: ocupado, onchange: e => { f.sai = e.target.value; const v = d.vigentes.find(x => x.documento === f.sai); if (v) { f.par = v.par; desenhar(); } } },
+    d.vigentes.map(v => h('option', { value: v.documento }, v.nome + ' (' + (ROTULO_PAR[v.par] ?? v.par) + ')')));
+  sai.value = f.sai;
+  const par = h('select', { id: 'sub-par', disabled: ocupado, onchange: e => { f.par = e.target.value; } }, Object.entries(ROTULO_PAR).map(([k, v]) => h('option', { value: k }, v)));
+  par.value = f.par;
+  const motivo = h('textarea', { id: 'sub-motivo', rows: 2, maxlength: 500, disabled: ocupado, placeholder: 'Motivo (ex.: lesão, mudança de cidade)', oninput: e => { f.motivo = e.target.value; } }); motivo.value = f.motivo;
+  return h('div', { class: 'card', id: 'substituicao' }, titulo,
+    h('p', { class: 'muted' }, (d.prazo ? 'Prazo: ' + dataHora(d.prazo) + (d.dentroDoPrazo ? '' : ' · encerrado: o pedido segue com justificativa, avaliada pela organização') : 'Sem prazo definido')
+      + ' · ' + d.aprovadas + ' aprovada(s)' + (d.limite === null ? '' : ' de ' + d.limite) + '.'),
+    h('div', { class: 'linha', style: 'margin-bottom:8px' }, h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(i.id), id: 'imprimir-crachas', style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Crachás para imprimir')),
+    h('div', { class: 'grade-config' },
+      h('label', {}, 'Sai', sai),
+      h('label', {}, 'Entra · nome', ent('nome', { maxlength: 120 })),
+      h('label', {}, 'Par', par),
+      h('label', {}, 'Nascimento', ent('nascimento', { type: 'date' })),
+      h('label', {}, 'Documento', ent('documento', { maxlength: 30 })),
+      h('label', {}, 'Autorização do responsável (se menor)', h('input', { type: 'file', id: 'sub-aut', accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado })),
+      h('label', {}, 'Comprovante do motivo (opcional)', h('input', { type: 'file', id: 'sub-comp', accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado }))),
+    h('div', { style: 'margin-top:8px;display:grid;gap:8px' }, motivo,
+      h('div', { class: 'acoes' }, h('button', { type: 'button', id: 'sub-pedir', disabled: ocupado || !d.vigentes.length, onclick: () => pedirSubstituicao(i) }, 'Pedir substituição'))),
+    d.pedidos.length ? h('table', { style: 'margin-top:12px' }, h('tr', {}, ['Sai', 'Entra', 'Motivo', 'Situação', ''].map(t => h('th', {}, t))),
+      d.pedidos.map(p => h('tr', { 'data-pedido': p.id },
+        h('td', {}, p.sai.nome), h('td', {}, h('b', {}, p.entra.nome), h('div', { class: 'muted' }, (ROTULO_PAR[p.entra.par] ?? p.entra.par) + ' · ' + p.entra.documento)),
+        h('td', {}, p.motivo, p.fora_do_prazo ? h('div', { class: 'muted' }, 'fora do prazo') : null,
+          p.mensagem && p.situacao !== 'aprovada' ? h('div', { class: 'aviso', style: 'margin-top:4px' }, h('b', {}, 'Organização: '), p.mensagem) : null,
+          p.conferencia && ['em_analise', 'ajuste'].includes(p.situacao) && p.conferencia.bloqueios ? h('div', { class: 'muted' }, 'A corrigir: ' + p.conferencia.itens.filter(x => x.estado === 'bloqueio').map(x => x.rotulo).join('; ')) : null),
+        h('td', {}, h('span', { class: 'tag t-' + CLASSE_SUB[p.situacao], 'data-situacao': p.situacao }, ROTULO_SUB[p.situacao])),
+        h('td', {}, ['em_analise', 'ajuste'].includes(p.situacao) ? h('button', { type: 'button', class: 'sec', disabled: ocupado, onclick: () => acaoSub(i, () => api('fase3/substituicoes/' + p.id + '/cancelar', 'POST', { versao: p.versao }), 'Pedido cancelado.') }, 'Cancelar') : null))))
+      : null,
+    h('p', { class: 'muted', style: 'margin-top:6px' }, 'Pedido em "aguardando entidade": corrija e peça de novo para o mesmo dançarino; o pedido anterior é cancelado.'));
 }
 
 function passoPagamento(i) {

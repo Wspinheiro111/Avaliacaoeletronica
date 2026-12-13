@@ -36,10 +36,13 @@ const PERMITIDOS = new Map([
   ['../../fase2/src/contexto.js', ['usuarioDaSessao']],
   ['../../fase2/src/servidor-integrado.js', ['criarAppIntegrado']],
 ]);
+// Única exceção fora de src: o gerador de QR já empacotado na fase 1 (licença Apache, só leitura), usado nos crachás da portaria (3D).
+const VENDOR_PERMITIDO = { 'portaria.js': ["import QRCode from '../../fase1/vendor/qr/index.js';", "import niveisQR from '../../fase1/vendor/qr/QRErrorCorrectLevel.js';"] };
 test('Isolamento: o código da fase 3 só importa contratos públicos listados das fases 1 e 2 e nunca usa innerHTML', () => {
   const dir = new URL('../src/', import.meta.url);
   for (const f of readdirSync(dir)) {
-    const fonte = readFileSync(new URL(f, dir), 'utf8');
+    let fonte = readFileSync(new URL(f, dir), 'utf8');
+    for (const linha of VENDOR_PERMITIDO[f] ?? []) { assert.ok(fonte.includes(linha), f + ' deveria importar ' + linha); fonte = fonte.replace(linha, ''); }
     for (const [, nomes, origem] of fonte.matchAll(/import\s*\{([^}]*)\}\s*from\s*'(\.\.\/\.\.\/fase[12]\/[^']+)'/g)) {
       assert.ok(PERMITIDOS.has(origem), f + ' importa ' + origem);
       for (const n of nomes.split(',').map(x => x.trim()).filter(Boolean)) assert.ok(PERMITIDOS.get(origem).includes(n), f + ' importa ' + n + ' de ' + origem);
