@@ -8,6 +8,7 @@ import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { conferir, calcularTaxa, normalizarDocumento, dataValida, PARES, LIMITES_LISTA } from './conferencia.js';
 import { dancarinosVigentes } from './vigente.js';
+import { criarContaEntidade } from './esquema.js';
 
 export const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
 export const CODIGO_PRAZO = 'W9_FASE3_PRAZO_ENCERRADO';
@@ -100,7 +101,7 @@ export function criarEntidade(db, u, b) {
   if (get(db, 'SELECT 1 FROM usuario WHERE evento_id=? AND login=?', u.evento_id, b.login)) fail(409, 'Login já usado neste evento');
   if (get(db, 'SELECT 1 FROM f3_entidade WHERE evento_id=? AND nome=?', u.evento_id, b.nome.trim())) fail(409, 'Entidade já cadastrada neste evento');
   const pin = novoPin(), usuarioId = id(), entidadeId = id();
-  db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)').run(usuarioId, u.evento_id, b.nome.trim(), b.login, passwordHash(pin), 'entidade', null);
+  criarContaEntidade(db, { id: usuarioId, eventoId: u.evento_id, nome: b.nome.trim(), login: b.login, hash: passwordHash(pin) });
   db.prepare('INSERT INTO f3_entidade VALUES(?,?,?,?,?,?,?,?)').run(entidadeId, u.evento_id, usuarioId, b.nome.trim(), b.cidade.trim(), b.regiao.trim(), b.estado, now());
   historico(db, u, null, 'entidade_criada', { entidade_id: entidadeId, login: b.login });
   return { id: entidadeId, login: b.login, pin, aviso: 'Entregue o PIN à entidade. Ele não é mostrado de novo.' };
