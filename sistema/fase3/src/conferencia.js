@@ -83,12 +83,17 @@ export function conferir(dados, regra, contexto = {}) {
     conflitos.length ? conflitos.map(c => c.nome + (c.em ? ' (também em ' + c.em.map(x => x.entidade).join(', ') + ')' : '')).join('; ') : null, { conflitos }));
 
   // Autorização do responsável para menores de 18 anos na data de referência.
-  const ref = contexto.dataReferenciaIdade;
+  // Auditoria geral P1-GERAL-02: sem data de referência válida a idade não pode ser determinada, então ninguém é tratado
+  // como adulto: o item fica pendente (permite enviar, impede aprovar) até a organização definir a data.
+  const ref = dataValida(contexto.dataReferenciaIdade) ? contexto.dataReferenciaIdade : null;
   const menores = ref ? dancarinos.filter(d => { const i = idadeEm(d?.nascimento, ref); return i != null && i < 18; }) : [];
   const semAutorizacao = menores.filter(d => !contexto.autorizacoes?.has(normalizarDocumento(d.documento)));
+  const semReferencia = !ref && dancarinos.length > 0;
   itens.push(item('autorizacao_menor', 'Autorização do responsável (menor de 18)' + (ref ? '' : ' · defina a data de referência'),
-    semAutorizacao.length ? 'pendencia' : 'ok', semAutorizacao.length ? semAutorizacao.map(d => d.nome).join(', ') : (menores.length ? menores.length + ' autorizada(s)' : null),
-    { faltando: semAutorizacao.map(d => normalizarDocumento(d.documento)) }));
+    semAutorizacao.length || semReferencia ? 'pendencia' : 'ok',
+    semReferencia ? 'Idade indeterminável: a organização precisa definir a data de referência da idade'
+      : semAutorizacao.length ? semAutorizacao.map(d => d.nome).join(', ') : (menores.length ? menores.length + ' autorizada(s)' : null),
+    { faltando: semAutorizacao.map(d => normalizarDocumento(d.documento)), semReferencia }));
 
   const pago = ['confirmado', 'isento'].includes(contexto.pagamento);
   itens.push(item('pagamento', 'Pagamento confirmado pela organização', pago ? 'ok' : 'pendencia',

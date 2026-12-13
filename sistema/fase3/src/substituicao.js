@@ -62,10 +62,11 @@ function conferirPedido(db, r, s, config, revelar) {
   const outros = mapaConflitos(db, r).get(s.entra_ref) ?? [];
   add('outro_grupo', 'Não está inscrito em outro grupo da mesma categoria', outros.length ? 'bloqueio' : 'ok',
     outros.length ? (revelar ? 'também em ' + outros.map(x => x.entidade).join(', ') : 'consta em outro grupo') : null);
-  const idade = config.dataReferenciaIdade ? idadeEm(entra.nascimento, config.dataReferenciaIdade) : null;
+  // Auditoria geral P1-GERAL-02: sem data de referência válida a idade de quem entra não é determinável: bloqueia.
+  const idade = dataValida(config.dataReferenciaIdade) ? idadeEm(entra.nascimento, config.dataReferenciaIdade) : null;
   const menor = idade != null && idade < 18, autorizado = anexos.some(a => a.tipo === 'autorizacao_menor');
-  add('autorizacao_menor', 'Autorização do responsável (menor de 18)', menor && !autorizado ? 'bloqueio' : 'ok',
-    menor ? (autorizado ? 'anexada' : 'falta anexar') : (config.dataReferenciaIdade ? null : 'defina a data de referência da idade'));
+  add('autorizacao_menor', 'Autorização do responsável (menor de 18)', idade === null || (menor && !autorizado) ? 'bloqueio' : 'ok',
+    idade === null ? 'idade indeterminável: a organização precisa definir a data de referência da idade' : menor ? (autorizado ? 'anexada' : 'falta anexar') : null);
   add('prazo', 'Dentro do prazo de substituição', s.fora_do_prazo ? 'atencao' : 'ok',
     s.fora_do_prazo ? 'fora do prazo: só aprova com a justificativa aceita no parecer' : (config.prazos.substituicao ? null : 'sem prazo definido'));
   const { limite } = configSubstituicao(db, r.evento_id), feitas = aprovadasDe(db, r.id);
