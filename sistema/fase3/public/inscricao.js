@@ -1,13 +1,13 @@
 // Tela 17 — portal da entidade: inscrição do grupo em 6 etapas, com conferência automática do regulamento.
 // A conferência mostrada é a do servidor (última versão salva). Edições locais ficam marcadas até salvar.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, lerArquivo, baixar,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, lerArquivo, baixar, etiquetaDocumento,
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
-let dados = null, ordens = [], sel = null, passo = 3, form = null, mensagem = null, ocupado = false, geracao = 0;
+let docs = {}, dados = null, ordens = [], sel = null, passo = 3, form = null, mensagem = null, ocupado = false, geracao = 0;
 
 $('#sair').addEventListener('click', sair);
-document.addEventListener('w9-sessao-perdida', () => { dados = null; form = null; mensagem = null; geracao++; });
+document.addEventListener('w9-sessao-perdida', () => { docs = {}; dados = null; form = null; mensagem = null; geracao++; });
 exigirLogin(['entidade'], s => { $('#usuario').textContent = 'Entidade: ' + s.nome; carregar(); });
 
 async function carregar() {
@@ -15,7 +15,7 @@ async function carregar() {
   try {
     const [d, o] = await Promise.all([api('fase3/portal'), api('fase3/minha-ordem')]);
     if (minha !== geracao) return;
-    dados = d; ordens = o; $('#conexao').textContent = '● sincronizado';
+    dados = d; ordens = o; docs = {}; $('#conexao').textContent = '● sincronizado';
     $('#prazo').textContent = d.config ? '🗓 até ' + dataCurta(d.config.prazos.inscricao) : 'inscrições fechadas';
     if (!sel || !d.inscricoes.some(i => i.id === sel)) sel = d.inscricoes[0]?.id ?? null;
     desenhar();
@@ -192,7 +192,59 @@ function passoDocumentos(i) {
         h('td', {}, item?.faltando.includes(norm(d.documento)) ? etiqueta('pendencia_item', 'falta') : etiqueta('ok', 'anexada')),
         h('td', {}, seletor(i, 'autorizacao_menor', d.documento, 'aut-' + norm(d.documento))))))
       : h('div', { class: 'muted' }, 'Nenhum dançarino menor de idade na data de referência.'),
-    h('div', { style: 'margin-top:10px;display:grid;gap:6px' }, listaAnexos(i, 'autorizacao_menor')));
+    h('div', { style: 'margin-top:10px;display:grid;gap:6px' }, listaAnexos(i, 'autorizacao_menor')),
+    cartaoDocumentosGrupo(i));
+}
+
+// Etapa 3C (tela 23, lado da entidade): documentos do grupo que a organização aprova (por ora só o cartão tradicionalista).
+async function carregarDocs(id) {
+  const minha = geracao;
+  try { const d = await api('fase3/inscricoes/' + id + '/documentos'); if (minha !== geracao) return; docs[id] = d; }
+  catch (e) { if (e.descartada) return; docs[id] = { erro: e.message }; }
+  desenhar();
+}
+async function acaoDoc(i, fn, texto) {
+  if (ocupado) return;
+  ocupado = true; mensagem = null; desenhar();
+  try { docs[i.id] = await fn(); mensagem = { tipo: 'sucesso', texto }; }
+  catch (e) {
+    if (e.descartada) return;
+    mensagem = { tipo: 'erro', texto: e.message };
+    if (e.codigo === 'W9_FASE3_CONFLITO') delete docs[i.id];
+  } finally { ocupado = false; }
+  desenhar();
+}
+// Número no MTG digitado antes de escolher o arquivo (guardado por dançarino até o envio).
+const mtgDigitado = {};
+async function enviarDocumento(i, it, input) {
+  const arq = input.files?.[0];
+  if (!arq) return;
+  const numero_mtg = (mtgDigitado[i.id + '|' + it.referencia] ?? it.numero_mtg ?? '').trim();
+  if (!numero_mtg) { input.value = ''; mensagem = { tipo: 'erro', texto: 'Informe o número no MTG de ' + it.dancarino + ' antes do arquivo.' }; return desenhar(); }
+  if (arq.size > 1024 * 1024) { mensagem = { tipo: 'erro', texto: 'Arquivo maior que 1 MB.' }; return desenhar(); }
+  const mime = arq.type === 'image/jpg' ? 'image/jpeg' : arq.type, conteudo = await lerArquivo(arq);
+  acaoDoc(i, () => api('fase3/inscricoes/' + i.id + '/documentos/' + it.tipo, 'POST', { referencia: it.referencia, numero_mtg, nome: arq.name.replace(/[\\/]/g, '_').slice(0, 120), mime, conteudo, versao: it.versao }), 'Cartão de ' + it.dancarino + ' enviado para análise.');
+}
+function cartaoDocumentosGrupo(i) {
+  const titulo = h('h2', { style: 'margin-top:16px' }, 'Cartão tradicionalista de cada dançarino');
+  if (i.situacao === 'rascunho') return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'muted' }, 'Depois de enviar a inscrição, mande aqui o cartão tradicionalista de cada dançarino, com o número dele no MTG.'));
+  const d = docs[i.id];
+  if (!d) { carregarDocs(i.id); return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'muted' }, 'Carregando…')); }
+  if (d.erro) return h('div', { id: 'docs-grupo' }, titulo, h('div', { class: 'erro' }, d.erro));
+  return h('div', { id: 'docs-grupo' }, titulo,
+    h('p', { class: 'muted' }, 'Um arquivo por dançarino (PDF, JPG ou PNG de até 1 MB). Informe o número no MTG e escolha o arquivo. Cada envio fica guardado; a organização aprova ou devolve com o que corrigir.'),
+    h('table', {}, h('tr', {}, ['Dançarino', 'Nº no MTG', 'Cartão', 'Situação'].map(t => h('th', {}, t))),
+      d.itens.map(it => {
+        const chave = i.id + '|' + it.referencia, livre = it.situacao !== 'aprovado';
+        return h('tr', { 'data-doc': it.referencia },
+          h('td', {}, h('b', {}, it.dancarino), h('div', { class: 'muted' }, it.documento),
+            it.parecer && it.situacao === 'devolvido' ? h('div', { class: 'aviso', style: 'margin-top:4px' }, h('b', {}, 'Corrigir: '), it.parecer) : null),
+          h('td', {}, livre ? h('input', { 'data-mtg': it.referencia, value: mtgDigitado[chave] ?? it.numero_mtg ?? '', maxlength: 30, size: 12, disabled: ocupado, oninput: e => { mtgDigitado[chave] = e.target.value; } }) : h('b', {}, it.numero_mtg)),
+          h('td', {}, it.envios[0] ? h('button', { type: 'button', class: 'sec', onclick: () => baixar(it.envios[0], 'documentos').catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ v' + it.envios[0].numero) : null,
+            livre ? h('input', { type: 'file', 'data-enviar': it.referencia, accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado, onchange: e => enviarDocumento(i, it, e.target) }) : null),
+          h('td', {}, etiquetaDocumento(it.situacao)));
+      })),
+    h('p', { class: 'muted', style: 'margin-top:6px' }, d.completo ? 'Todos os cartões aprovados.' : 'Faltam ' + d.faltam_aprovar + ' cartão(ões) aprovado(s).'));
 }
 
 function passoPagamento(i) {

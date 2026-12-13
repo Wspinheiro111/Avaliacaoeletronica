@@ -1,4 +1,5 @@
-// Tabelas aditivas da fase 3 (etapa 3A: inscrição das entidades e gestão das inscrições; etapa 3B: ordem de apresentação).
+// Tabelas aditivas da fase 3 (etapa 3A: inscrição das entidades e gestão das inscrições; etapa 3B: ordem de apresentação;
+// etapa 3C: documentos do grupo).
 // Nenhuma tabela, gatilho ou coluna da fase 1 ou da fase 2 é alterada: a fase 3 só LÊ evento, usuario e sessao
 // e só INSERE contas de perfil 'entidade' (perfil já previsto no CHECK de usuario da fase 1).
 // SQLite somente. Levar estas tabelas para o PostgreSQL (schema próprio, manifesto, permissões) depende de alinhamento:
@@ -6,7 +7,7 @@
 import { fail } from './erros.js';
 
 export const CODIGO_PG_PENDENTE = 'W9_FASE3_PG_PENDENTE';
-export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico', 'f3_ordem', 'f3_ordem_posicao', 'f3_ordem_registro'];
+export const TABELAS = ['f3_config_inscricao', 'f3_entidade', 'f3_inscricao', 'f3_anexo', 'f3_historico', 'f3_ordem', 'f3_ordem_posicao', 'f3_ordem_registro', 'f3_documento', 'f3_documento_situacao'];
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS f3_config_inscricao(
@@ -177,11 +178,67 @@ CREATE TABLE IF NOT EXISTS f3_ordem_registro(
 CREATE TRIGGER IF NOT EXISTS f3_ordem_registro_sem_update BEFORE UPDATE ON f3_ordem_registro BEGIN SELECT RAISE(ABORT,'registro só aceita inclusão'); END;
 CREATE TRIGGER IF NOT EXISTS f3_ordem_registro_sem_delete BEFORE DELETE ON f3_ordem_registro BEGIN SELECT RAISE(ABORT,'registro só aceita inclusão'); END;
 CREATE INDEX IF NOT EXISTS f3_ordem_registro_ordem ON f3_ordem_registro(ordem_id);
+
+-- Etapa 3C: documentos do grupo (tela 23). Por ora só o cartão tradicionalista, um por dançarino (referencia = documento
+-- normalizado do dançarino na inscrição) com o número dele no MTG. Cada envio é uma versão imutável (conteúdo e sha256
+-- guardados, nada é apagado). f3_documento_situacao guarda o estado atual de cada cartão; aprovado fica travado.
+CREATE TABLE IF NOT EXISTS f3_documento(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  tipo TEXT NOT NULL,
+  referencia TEXT NOT NULL,
+  numero INTEGER NOT NULL CHECK(numero >= 1),
+  numero_mtg TEXT NOT NULL,
+  nome TEXT NOT NULL,
+  mime TEXT NOT NULL CHECK(mime IN ('application/pdf','image/jpeg','image/png')),
+  tamanho INTEGER NOT NULL CHECK(tamanho > 0),
+  sha256 TEXT NOT NULL,
+  conteudo BLOB NOT NULL,
+  usuario_id TEXT NOT NULL,
+  criado_em TEXT NOT NULL,
+  UNIQUE(inscricao_id, tipo, referencia, numero),
+  FOREIGN KEY(evento_id, usuario_id) REFERENCES usuario(evento_id, id)
+);
+CREATE TRIGGER IF NOT EXISTS f3_documento_sem_update BEFORE UPDATE ON f3_documento BEGIN SELECT RAISE(ABORT,'documento enviado é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_documento_sem_delete BEFORE DELETE ON f3_documento BEGIN SELECT RAISE(ABORT,'documento enviado não é apagado'); END;
+
+CREATE TABLE IF NOT EXISTS f3_documento_situacao(
+  inscricao_id TEXT NOT NULL REFERENCES f3_inscricao(id),
+  tipo TEXT NOT NULL,
+  referencia TEXT NOT NULL,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  situacao TEXT NOT NULL CHECK(situacao IN ('em_analise','devolvido','aprovado')),
+  documento_id TEXT REFERENCES f3_documento(id),
+  versao INTEGER NOT NULL CHECK(versao >= 1),
+  parecer TEXT,
+  decidido_por TEXT,
+  decidido_em TEXT,
+  atualizado_em TEXT NOT NULL,
+  PRIMARY KEY(inscricao_id, tipo, referencia),
+  CHECK(documento_id IS NOT NULL),
+  CHECK(situacao <> 'devolvido' OR parecer IS NOT NULL)
+);
+CREATE TRIGGER IF NOT EXISTS f3_docsit_sem_delete BEFORE DELETE ON f3_documento_situacao BEGIN SELECT RAISE(ABORT,'situação de documento não é apagada'); END;
+CREATE TRIGGER IF NOT EXISTS f3_docsit_versao BEFORE UPDATE ON f3_documento_situacao WHEN NEW.versao <> OLD.versao + 1
+  BEGIN SELECT RAISE(ABORT,'versão do documento deve avançar de 1 em 1'); END;
+CREATE TRIGGER IF NOT EXISTS f3_docsit_identidade BEFORE UPDATE OF inscricao_id, tipo, referencia, evento_id ON f3_documento_situacao
+  BEGIN SELECT RAISE(ABORT,'identidade do documento é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_docsit_aprovado BEFORE UPDATE ON f3_documento_situacao WHEN OLD.situacao='aprovado'
+  BEGIN SELECT RAISE(ABORT,'documento aprovado é imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f3_docsit_documento BEFORE UPDATE OF documento_id ON f3_documento_situacao
+  WHEN NEW.documento_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM f3_documento WHERE id=NEW.documento_id AND inscricao_id=NEW.inscricao_id AND tipo=NEW.tipo AND referencia=NEW.referencia)
+  BEGIN SELECT RAISE(ABORT,'documento de outra inscrição, tipo ou dançarino'); END;
+CREATE TRIGGER IF NOT EXISTS f3_docsit_documento_ins BEFORE INSERT ON f3_documento_situacao
+  WHEN NEW.documento_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM f3_documento WHERE id=NEW.documento_id AND inscricao_id=NEW.inscricao_id AND tipo=NEW.tipo AND referencia=NEW.referencia)
+  BEGIN SELECT RAISE(ABORT,'documento de outra inscrição, tipo ou dançarino'); END;
+CREATE INDEX IF NOT EXISTS f3_documento_inscricao ON f3_documento(inscricao_id, tipo, referencia);
+CREATE INDEX IF NOT EXISTS f3_docsit_evento ON f3_documento_situacao(evento_id, situacao);
 `;
 
 export function instalarFase3(db) {
   if (db?.backend === 'postgresql') {
-    fail(500, 'Fase 3 (etapas 3A e 3B) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
+    fail(500, 'Fase 3 (etapas 3A, 3B e 3C) ainda sem schema PostgreSQL: a migração depende de alinhamento com o Will', { code: CODIGO_PG_PENDENTE });
   }
   db.exec(DDL);
   return db;

@@ -43,9 +43,20 @@ for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', '
   i = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(12, (k + 3) * 100 + 1), versao: i.versao }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord);
-  await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
+  i = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
+  // Etapa 3C: alguns documentos do grupo já enviados (arquivo sintético), um deles devolvido.
+  if (k < 3) {
+    const url = '/api/fase3/inscricoes/' + i.id + '/documentos/';
+    let d;
+    for (const [n, dan] of i.dados.dancarinos.slice(0, 3).entries())
+      d = await req(url + 'cartao_tradicionalista', 'POST', { referencia: dan.documento, numero_mtg: 'MTG-' + (k + 1) + '0' + n, nome: 'cartao.pdf', mime: 'application/pdf', conteudo: PDF, versao: 0 }, tk);
+    const c = d.itens[0];
+    if (k === 1) await req(url + 'cartao_tradicionalista/devolver', 'POST', { referencia: c.referencia, versao: 1, parecer: 'Cartão vencido (demonstração).' }, coord);
+    if (k === 2) await req(url + 'cartao_tradicionalista/aprovar', 'POST', { referencia: c.referencia, versao: 1, documento_id: c.documento_id, parecer: null }, coord);
+  }
 }
-console.log(`W9 fase 3 · etapas 3A e 3B (demonstração sintética): ${base}
+console.log(`W9 fase 3 · etapas 3A, 3B e 3C (demonstração sintética): ${base}
+  Documentos do grupo (tela 23):   ${base}/fase3/documentos   (organização)
   Ordem de apresentação (tela 19): ${base}/fase3/ordem   (organização)
   Telão do sorteio:                ${base}/fase3/telao-ordem
   Organização (tela 18): ${base}/fase3/inscricoes   evento demo · login coord · PIN ${pins[2]}

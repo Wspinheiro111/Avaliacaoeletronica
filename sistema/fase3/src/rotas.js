@@ -1,4 +1,4 @@
-// Rotas HTTP da fase 3 (etapas 3A e 3B), montadas sobre o servidor da fase 1 (e da fase 2) sem editar nenhum deles.
+// Rotas HTTP da fase 3 (etapas 3A, 3B e 3C), montadas sobre o servidor da fase 1 (e da fase 2) sem editar nenhum deles.
 // Mesma origem, mesmas sessões (/api/login da fase 1), mesmos cabeçalhos de segurança.
 // Só trata /fase3/* (páginas) e /api/fase3/*; todo o resto segue para os manipuladores anteriores, intactos.
 import { readFileSync } from 'node:fs';
@@ -10,6 +10,7 @@ import {
   lerConfig, salvarConfig, listarEntidades, criarEntidade, reemitirPinEntidade, portal, criarInscricao, salvarDados, enviarInscricao,
   anexar, removerAnexo, baixarAnexo, detalhe, devolver, aprovar, definirPagamento, gestao, historicoInscricao, inscricoesAprovadas, TAMANHO_MAX_ANEXO,
 } from './inscricao.js';
+import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocumento, painelDocumentos, baixarDocumento } from './documento.js';
 import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
 
 const ESTATICOS = {
@@ -23,6 +24,8 @@ const ESTATICOS = {
   '/fase3/ata.js': ['ata.js', 'text/javascript; charset=utf-8'],
   '/fase3/telao-ordem': ['telao-ordem.html', 'text/html; charset=utf-8'],
   '/fase3/telao-ordem.js': ['telao-ordem.js', 'text/javascript; charset=utf-8'],
+  '/fase3/documentos': ['documentos.html', 'text/html; charset=utf-8'],
+  '/fase3/documentos.js': ['documentos.js', 'text/javascript; charset=utf-8'],
   '/fase3/fase3.js': ['fase3.js', 'text/javascript; charset=utf-8'],
   '/fase3/fase3.css': ['fase3.css', 'text/css; charset=utf-8'],
 };
@@ -63,7 +66,22 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       const dl = path.match(/^\/api\/fase3\/anexos\/([^/]+)$/);
       const pin = path.match(/^\/api\/fase3\/entidades\/([^/]+)\/pin$/);
       const ord = path.match(/^\/api\/fase3\/ordens\/([^/]+)(\/sortear|\/desfazer|\/trocar|\/reiniciar|\/importar|\/publicar)?$/);
+      const docs = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/documentos(?:\/([a-z_]+)(\/devolver|\/aprovar)?)?$/);
+      const dldoc = path.match(/^\/api\/fase3\/documentos\/([^/]+)$/);
       const agora = relogio();
+      if (m === 'GET' && path === '/api/fase3/documentos') return enviar(res, 200, leitura(() => painelDocumentos(db, u))), true;
+      if (m === 'GET' && dldoc) {
+        const a = leitura(() => baixarDocumento(db, u, dldoc[1]));
+        res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="documento"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length });
+        res.end(a.conteudo); return true;
+      }
+      if (docs) {
+        const [, idIns, tipo, sub] = docs;
+        if (m === 'GET' && !tipo) return enviar(res, 200, leitura(() => documentosDaInscricao(db, u, idIns))), true;
+        if (m === 'POST' && tipo && !sub) { const b = await corpo(req, LIMITE_ANEXO); return enviar(res, 201, escrever(req, u, x => enviarDocumento(db, x, idIns, tipo, b))), true; }
+        if (m === 'POST' && sub === '/devolver') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => devolverDocumento(db, x, idIns, tipo, b))), true; }
+        if (m === 'POST' && sub === '/aprovar') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => aprovarDocumento(db, x, idIns, tipo, b))), true; }
+      }
       if (m === 'GET' && path === '/api/fase3/ordens') return enviar(res, 200, leitura(() => listarOrdens(db, u))), true;
       if (m === 'POST' && path === '/api/fase3/ordens') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => abrirOrdem(db, x, b))), true; }
       if (m === 'GET' && path === '/api/fase3/minha-ordem') return enviar(res, 200, leitura(() => minhaOrdem(db, u))), true;
