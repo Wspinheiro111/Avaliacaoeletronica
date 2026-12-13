@@ -233,3 +233,49 @@ jobs:
         with:
           name: w9-fase2-navegador
           path: ${{ runner.temp }}/w9-fase2-navegador
+
+  # Fase 3 (autorizado pelo Will em 13/12, reauditoria geral rodada 3): SQLite, PostgreSQL 16 descartável e Chromium.
+  fase3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: sistema/fase3
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: w9_test_fase3
+          POSTGRES_USER: w9_ci
+          POSTGRES_PASSWORD: disposable_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U w9_ci -d w9_test_fase3"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      W9_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: sha256sum -c MOTOR.sha256
+        working-directory: sistema/fase1
+      - run: npm ci --no-audit --no-fund
+        working-directory: sistema/fase1
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - run: npm test
+      - run: npm run test:postgres
+        env:
+          W9_PG_TEST_DISPOSABLE: '1'
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGDATABASE: w9_test_fase3
+          PGUSER: w9_ci
+          PGPASSWORD: disposable_ci_only
+      - run: npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+      - run: npm run test:navegador

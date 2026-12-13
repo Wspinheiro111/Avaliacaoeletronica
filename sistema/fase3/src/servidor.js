@@ -1,8 +1,8 @@
 // Ponto de entrada da fase 3 (etapa 3A): o servidor integrado das fases 1 e 2, exatamente como em
 // fase2/src/servidor-integrado.js, com as rotas da fase 3 montadas por cima. O servidor integrado da fase 2 NÃO muda
 // (é ele que roda na VPS); este é um ponto de entrada separado.
-// Fail-closed: qualquer falha antes de escutar encerra o processo sem abrir a porta. Em PostgreSQL a fase 3 é recusada
-// (W9_FASE3_PG_PENDENTE) até o schema da fase 3 ser alinhado e criado.
+// Fail-closed: qualquer falha antes de escutar encerra o processo sem abrir a porta. Em PostgreSQL a fase 3 exige o schema
+// w9_fase3 conforme o manifesto (sql/schema-fase3-postgres-v1.json); ausente ou divergente, o servidor não sobe.
 import { openConfiguredDb } from '../../fase1/src/fase1-db.js';
 import { configuracaoRede } from '../../fase1/src/rede-local.js';
 import { criarAppIntegrado } from '../../fase2/src/servidor-integrado.js';
@@ -11,7 +11,7 @@ import { montarFase3 } from './rotas.js';
 export function criarAppFase3({ db, secret, tls = null, intervaloMs, relogio } = {}) {
   const { app, f2 } = criarAppIntegrado({ db, secret, tls, ...(intervaloMs ? { intervaloMs } : {}) });
   try {
-    const f3 = montarFase3(app, { db, tls: !!tls, ...(relogio ? { relogio } : {}) });
+    const f3 = montarFase3(app, { db, tls: !!tls, segredo: secret, ...(relogio ? { relogio } : {}) });
     return { app, f2, f3 };
   } catch (e) {
     try { app.close(); } catch { /* ainda não escutava */ }

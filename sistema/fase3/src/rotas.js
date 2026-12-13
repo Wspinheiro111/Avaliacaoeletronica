@@ -13,8 +13,8 @@ import {
 import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocumento, painelDocumentos, baixarDocumento } from './documento.js';
 import { configSubstituicao, salvarConfigSubstituicao, substituicoesDaInscricao, painelSubstituicoes, pedirSubstituicao, cancelarSubstituicao,
   pedirAjuste, aprovarSubstituicao, baixarAnexoSubstituicao } from './substituicao.js';
-import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, registrarDivergencia, decidirDivergencia, liberarGrupo } from './portaria.js';
-import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens } from './ordem.js';
+import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, confirmarCracha, registrarDivergencia, decidirDivergencia, liberarGrupo, chaveCrachas } from './portaria.js';
+import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens, ACOES_DUPLA, conferirSegundo, recusaSegundo } from './ordem.js';
 
 const ESTATICOS = {
   '/fase3/inscricao': ['inscricao.html', 'text/html; charset=utf-8'],
@@ -39,10 +39,15 @@ const ESTATICOS = {
   '/fase3/fase3.css': ['fase3.css', 'text/css; charset=utf-8'],
 };
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// Mesmos códigos que as fases 1 e 2 tratam como banco PostgreSQL indisponível (fase1/src/server.js, fase2/src/rotas.js).
+const indisponivelPg = e => e instanceof AggregateError ? e.errors.some(indisponivelPg)
+  : /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|W9_PG_DURABILIDADE|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e?.code ?? '');
+const ESPERA_ESCRITOR_MS = 1500;
 const LIMITE_JSON = 64000, LIMITE_ANEXO = Math.ceil(TAMANHO_MAX_ANEXO / 3) * 4 + 4000;
 
 // relogio: só para teste (prazos). Em operação é Date.now.
-export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
+export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, segredo }) {
+  const chaveCracha = chaveCrachas(segredo);  // P3-GERAL-11: sem segredo, a fase 3 não sobe (fail-closed)
   const arquivos = Object.fromEntries(Object.entries(ESTATICOS).map(([k, [f, t]]) => [k, [readFileSync(new URL('../public/' + f, import.meta.url)), t]]));
   const cabecalhos = tipo => ({ 'Content-Type': tipo, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': CSP,
     'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', ...(tls ? { 'Strict-Transport-Security': 'max-age=63072000' } : {}) });
@@ -56,12 +61,22 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
     try { return JSON.parse(Buffer.concat(partes)); } catch { fail(400, 'JSON inválido'); }
   }
   // Escrita: a sessão é relida dentro da transação (sessão revogada ou alterada não grava), como nas fases 1 e 2.
-  function escrever(req, inicial, fn) {
-    return transaction(db, () => {
-      const u = usuarioDaSessao(db, req);
-      if (u.id !== inicial.id || u.evento_id !== inicial.evento_id || u.perfil !== inicial.perfil) fail(401, 'Sessão alterada');
-      return fn(u);
-    });
+  // Auditoria geral P2-GERAL-05: no PostgreSQL, escritor único ocupado (W9_PG_ESCRITOR_OCUPADO, recusado ANTES de executar
+  // a função) é aguardado por até 1,5 s, como nas fases 1 e 2; persistindo, a resposta é 503 controlado (abaixo).
+  async function escrever(req, inicial, fn) {
+    const prazo = performance.now() + ESPERA_ESCRITOR_MS;
+    for (;;) {
+      try {
+        return transaction(db, () => {
+          const u = usuarioDaSessao(db, req);
+          if (u.id !== inicial.id || u.evento_id !== inicial.evento_id || u.perfil !== inicial.perfil) fail(401, 'Sessão alterada');
+          return fn(u);
+        });
+      } catch (e) {
+        if (e.code !== 'W9_PG_ESCRITOR_OCUPADO' || performance.now() >= prazo) throw e;
+        await new Promise(r => setTimeout(r, 25));
+      }
+    }
   }
 
   async function tratar(req, res) {
@@ -81,31 +96,32 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       const subs = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/substituicoes$/);
       const sub1 = path.match(/^\/api\/fase3\/substituicoes\/([^/]+)\/(ajuste|aprovar|cancelar)$/);
       const dlsub = path.match(/^\/api\/fase3\/substituicoes\/anexos\/([^/]+)$/);
-      const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/divergencia|\/liberar|\/crachas)?$/);
+      const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/confirmar|\/divergencia|\/liberar|\/crachas)?$/);
       const div = path.match(/^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/([^/]+)\/decidir$/);
       const arquivo = a => { res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="anexo"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length }); res.end(a.conteudo); return true; };
       // Etapa 3D: substituição de dançarino (tela 22)
       if (m === 'GET' && path === '/api/fase3/substituicoes') return enviar(res, 200, leitura(() => painelSubstituicoes(db, u))), true;
       if (m === 'GET' && path === '/api/fase3/substituicoes/config') return enviar(res, 200, leitura(() => configSubstituicao(db, u.evento_id))), true;
-      if (m === 'PUT' && path === '/api/fase3/substituicoes/config') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfigSubstituicao(db, x, b))), true; }
+      if (m === 'PUT' && path === '/api/fase3/substituicoes/config') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => salvarConfigSubstituicao(db, x, b))), true; }
       if (m === 'GET' && dlsub) return arquivo(leitura(() => baixarAnexoSubstituicao(db, u, dlsub[1])));
       if (subs && m === 'GET') return enviar(res, 200, leitura(() => substituicoesDaInscricao(db, u, subs[1], agora))), true;
-      if (subs && m === 'POST') { const b = await corpo(req, LIMITE_ANEXO * 2); return enviar(res, 201, escrever(req, u, x => pedirSubstituicao(db, x, subs[1], b, agora))), true; }
+      if (subs && m === 'POST') { const b = await corpo(req, LIMITE_ANEXO * 2); return enviar(res, 201, await escrever(req, u, x => pedirSubstituicao(db, x, subs[1], b, agora))), true; }
       if (sub1 && m === 'POST') {
         const b = await corpo(req), acao = { ajuste: pedirAjuste, aprovar: aprovarSubstituicao, cancelar: cancelarSubstituicao }[sub1[2]];
-        return enviar(res, 200, escrever(req, u, x => acao(db, x, sub1[1], b))), true;
+        return enviar(res, 200, await escrever(req, u, x => acao(db, x, sub1[1], b))), true;
       }
       // Etapa 3D: portaria (tela 21)
       if (m === 'GET' && path === '/api/fase3/portaria') return enviar(res, 200, leitura(() => painelPortaria(db, u))), true;
-      if (m === 'POST' && path === '/api/fase3/portaria/crachas') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => emitirCrachas(db, x, b))), true; }
-      if (div && m === 'POST') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => decidirDivergencia(db, x, div[1], div[2], b))), true; }
+      if (m === 'POST' && path === '/api/fase3/portaria/crachas') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => emitirCrachas(db, x, b))), true; }
+      if (div && m === 'POST') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => decidirDivergencia(db, x, div[1], div[2], b))), true; }
       if (port) {
         const [, idIns, acao] = port;
         if (m === 'GET' && !acao) return enviar(res, 200, leitura(() => portariaDoGrupo(db, u, idIns))), true;
-        if (m === 'GET' && acao === '/crachas') return enviar(res, 200, leitura(() => crachasParaImprimir(db, u, idIns))), true;
-        if (m === 'POST' && acao === '/ler') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => lerCracha(db, x, idIns, b))), true; }
-        if (m === 'POST' && acao === '/divergencia') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => registrarDivergencia(db, x, idIns, b))), true; }
-        if (m === 'POST' && acao === '/liberar') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => liberarGrupo(db, x, idIns, b))), true; }
+        if (m === 'GET' && acao === '/crachas') return enviar(res, 200, leitura(() => crachasParaImprimir(db, u, idIns, chaveCracha))), true;
+        if (m === 'POST' && acao === '/ler') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => lerCracha(db, x, idIns, b, chaveCracha))), true; }
+        if (m === 'POST' && acao === '/confirmar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => confirmarCracha(db, x, idIns, b, chaveCracha))), true; }
+        if (m === 'POST' && acao === '/divergencia') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => registrarDivergencia(db, x, idIns, b))), true; }
+        if (m === 'POST' && acao === '/liberar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => liberarGrupo(db, x, idIns, b))), true; }
       }
       if (m === 'GET' && path === '/api/fase3/documentos') return enviar(res, 200, leitura(() => painelDocumentos(db, u))), true;
       if (m === 'GET' && dldoc) {
@@ -116,49 +132,63 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now }) {
       if (docs) {
         const [, idIns, tipo, sub] = docs;
         if (m === 'GET' && !tipo) return enviar(res, 200, leitura(() => documentosDaInscricao(db, u, idIns))), true;
-        if (m === 'POST' && tipo && !sub) { const b = await corpo(req, LIMITE_ANEXO); return enviar(res, 201, escrever(req, u, x => enviarDocumento(db, x, idIns, tipo, b))), true; }
-        if (m === 'POST' && sub === '/devolver') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => devolverDocumento(db, x, idIns, tipo, b))), true; }
-        if (m === 'POST' && sub === '/aprovar') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => aprovarDocumento(db, x, idIns, tipo, b))), true; }
+        if (m === 'POST' && tipo && !sub) { const b = await corpo(req, LIMITE_ANEXO); return enviar(res, 201, await escrever(req, u, x => enviarDocumento(db, x, idIns, tipo, b))), true; }
+        if (m === 'POST' && sub === '/devolver') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => devolverDocumento(db, x, idIns, tipo, b))), true; }
+        if (m === 'POST' && sub === '/aprovar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => aprovarDocumento(db, x, idIns, tipo, b))), true; }
       }
       if (m === 'GET' && path === '/api/fase3/ordens') return enviar(res, 200, leitura(() => listarOrdens(db, u))), true;
-      if (m === 'POST' && path === '/api/fase3/ordens') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => abrirOrdem(db, x, b))), true; }
+      if (m === 'POST' && path === '/api/fase3/ordens') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => abrirOrdem(db, x, b))), true; }
       if (m === 'GET' && path === '/api/fase3/minha-ordem') return enviar(res, 200, leitura(() => minhaOrdem(db, u))), true;
       if (m === 'GET' && path === '/api/fase3/telao/ordens') return enviar(res, 200, leitura(() => telaoOrdens(db, u))), true;
       if (ord) {
         const [, idOrd, sub] = ord, acoes = { '/sortear': sortearProximo, '/desfazer': desfazerUltimo, '/trocar': trocarPosicoes, '/reiniciar': reiniciarOrdem, '/importar': importarOrdem, '/publicar': publicarOrdem };
         if (m === 'GET' && !sub) return enviar(res, 200, leitura(() => detalheOrdem(db, u, idOrd))), true;
-        if (m === 'PUT' && !sub) { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => ajustarOrdem(db, x, idOrd, b))), true; }
-        if (m === 'POST' && sub) { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => acoes[sub](db, x, idOrd, b ?? {}))), true; }
+        if (m === 'PUT' && !sub) { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => ajustarOrdem(db, x, idOrd, b))), true; }
+        if (m === 'POST' && sub) {
+          const b = (await corpo(req)) ?? {};
+          // P2-GERAL-09: desfazer, trocar e reiniciar conferem o segundo responsável numa transação própria (a tentativa
+          // fica contada mesmo se o PIN errar) e só então executam a ação, que reconfere a conta dentro da sua transação.
+          let segundo = null;
+          if (ACOES_DUPLA.has(sub.slice(1))) { segundo = await escrever(req, u, x => conferirSegundo(db, x, b.segundo, agora)); if (!segundo.ok) recusaSegundo(segundo); }
+          return enviar(res, 200, await escrever(req, u, x => acoes[sub](db, x, idOrd, b, segundo))), true;
+        }
       }
       if (m === 'GET' && path === '/api/fase3/config') return enviar(res, 200, leitura(() => lerConfig(db, u))), true;
-      if (m === 'PUT' && path === '/api/fase3/config') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfig(db, x, b?.config, b?.versao))), true; }
+      if (m === 'PUT' && path === '/api/fase3/config') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => salvarConfig(db, x, b?.config, b?.versao))), true; }
       if (m === 'GET' && path === '/api/fase3/entidades') return enviar(res, 200, leitura(() => listarEntidades(db, u))), true;
-      if (m === 'POST' && path === '/api/fase3/entidades') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => criarEntidade(db, x, b))), true; }
-      if (m === 'POST' && pin) { await corpo(req); return enviar(res, 200, escrever(req, u, x => reemitirPinEntidade(db, x, pin[1]))), true; }
+      if (m === 'POST' && path === '/api/fase3/entidades') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => criarEntidade(db, x, b))), true; }
+      if (m === 'POST' && pin) { await corpo(req); return enviar(res, 200, await escrever(req, u, x => reemitirPinEntidade(db, x, pin[1]))), true; }
       if (m === 'GET' && path === '/api/fase3/gestao') return enviar(res, 200, leitura(() => gestao(db, u, agora))), true;
       if (m === 'GET' && path === '/api/fase3/aprovadas') return enviar(res, 200, leitura(() => inscricoesAprovadas(db, u))), true;
       if (m === 'GET' && path === '/api/fase3/portal') return enviar(res, 200, leitura(() => portal(db, u, agora))), true;
-      if (m === 'POST' && path === '/api/fase3/inscricoes') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => criarInscricao(db, x, b, agora))), true; }
+      if (m === 'POST' && path === '/api/fase3/inscricoes') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => criarInscricao(db, x, b, agora))), true; }
       if (m === 'GET' && dl) {
         const a = leitura(() => baixarAnexo(db, u, dl[1]));
         res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="anexo"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length });
         res.end(a.conteudo); return true;
       }
-      if (m === 'DELETE' && anx) { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => removerAnexo(db, x, anx[1], anx[2], b, agora))), true; }
+      if (m === 'DELETE' && anx) { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => removerAnexo(db, x, anx[1], anx[2], b, agora))), true; }
       if (ins) {
         const [, idIns, sub] = ins;
         if (m === 'GET' && !sub) return enviar(res, 200, leitura(() => detalhe(db, u, idIns))), true;
         if (m === 'GET' && sub === '/historico') return enviar(res, 200, leitura(() => historicoInscricao(db, u, idIns))), true;
-        if (m === 'PUT' && !sub) { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarDados(db, x, idIns, b, agora))), true; }
-        if (m === 'POST' && sub === '/enviar') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => enviarInscricao(db, x, idIns, b, agora))), true; }
-        if (m === 'POST' && sub === '/anexos') { const b = await corpo(req, LIMITE_ANEXO); return enviar(res, 201, escrever(req, u, x => anexar(db, x, idIns, b, agora))), true; }
-        if (m === 'POST' && sub === '/devolver') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => devolver(db, x, idIns, b))), true; }
-        if (m === 'POST' && sub === '/aprovar') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => aprovar(db, x, idIns, b))), true; }
-        if (m === 'POST' && sub === '/pagamento') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => definirPagamento(db, x, idIns, b))), true; }
+        if (m === 'PUT' && !sub) { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => salvarDados(db, x, idIns, b, agora))), true; }
+        if (m === 'POST' && sub === '/enviar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => enviarInscricao(db, x, idIns, b, agora))), true; }
+        if (m === 'POST' && sub === '/anexos') { const b = await corpo(req, LIMITE_ANEXO); return enviar(res, 201, await escrever(req, u, x => anexar(db, x, idIns, b, agora))), true; }
+        if (m === 'POST' && sub === '/devolver') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => devolver(db, x, idIns, b))), true; }
+        if (m === 'POST' && sub === '/aprovar') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => aprovar(db, x, idIns, b))), true; }
+        if (m === 'POST' && sub === '/pagamento') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => definirPagamento(db, x, idIns, b))), true; }
       }
       fail(404, 'Não encontrado');
     } catch (e) {
       if (res.headersSent) { res.end(); return true; }
+      if (db.backend === 'postgresql' && indisponivelPg(e)) {
+        const ocupado = e.code === 'W9_PG_ESCRITOR_OCUPADO';
+        res.setHeader('Retry-After', '2');
+        return enviar(res, 503, ocupado
+          ? { erro: 'Banco ocupado por outra gravação: nada foi gravado, tente de novo em instantes.', codigo: 'W9_FASE3_BANCO_OCUPADO' }
+          : { erro: 'Banco local indisponível. Preserve a cópia local e confirme o estado antes de reenviar.', codigo: 'W9_FASE3_BANCO_INDISPONIVEL' }), true;
+      }
       const status = Number.isInteger(e.status) ? e.status : 500;
       if (status === 500) console.error('fase3:', e);
       enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}), ...(e.conferencia ? { conferencia: e.conferencia } : {}), ...(Array.isArray(e.detalhes) ? { detalhes: e.detalhes } : {}), ...(Number.isInteger(e.versao) ? { versao: e.versao } : {}) });

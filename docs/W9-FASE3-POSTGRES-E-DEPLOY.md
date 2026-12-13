@@ -31,8 +31,10 @@ sintética da VPS. Motor, fórmulas, regulamentos, assinatura e o schema da fase
 
 ## Deploy (VPS, projeto `avaliacao-sistema`)
 `sistema/fase3/deploy/compose.vps.yml` = compose da fase 2 com:
-- `importar-fase3`: `pg_dump -Fc` do banco inteiro em `dados/backups/antes-fase3-*.dump` (conferido com `pg_restore -l`) e,
-  só se `w9_fase3` não existir, aplica schema e permissões;
+- `importar-fase3`: se `w9_fase3` não existir, `pg_dump -Fc` do banco inteiro em `dados/backups/antes-fase3-*.dump`
+  (conferido com `pg_restore -l`) e o schema (uma transação); depois, sempre, confere as permissões do runtime
+  (`sql/fase3-permissoes-conferir.sql`), reaplica-as se faltar alguma e só então grava o marcador `dados/schema-fase3-v1`.
+  Interrompido em qualquer etapa, a execução seguinte completa (auditoria geral P2-GERAL-04, `test/importar-fase3.e2e.mjs`);
 - `app`: `fase3/src/servidor.js` (servidor integrado das fases 1 e 2 + rotas da fase 3);
 - `verificar`: verificação da fase 2, sem mudanças, + páginas e rotas da fase 3.
 Reverter o deploy: voltar o projeto ao compose da fase 2 com o `W9_REF` anterior (89a63e6…).

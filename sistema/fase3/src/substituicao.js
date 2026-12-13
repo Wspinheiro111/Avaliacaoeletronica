@@ -62,15 +62,21 @@ function conferirPedido(db, r, s, config, revelar) {
   const outros = mapaConflitos(db, r).get(s.entra_ref) ?? [];
   add('outro_grupo', 'Não está inscrito em outro grupo da mesma categoria', outros.length ? 'bloqueio' : 'ok',
     outros.length ? (revelar ? 'também em ' + outros.map(x => x.entidade).join(', ') : 'consta em outro grupo') : null);
-  const idade = config.dataReferenciaIdade ? idadeEm(entra.nascimento, config.dataReferenciaIdade) : null;
+  // Auditoria geral P1-GERAL-02: sem data de referência válida a idade de quem entra não é determinável: bloqueia.
+  const idade = dataValida(config.dataReferenciaIdade) ? idadeEm(entra.nascimento, config.dataReferenciaIdade) : null;
   const menor = idade != null && idade < 18, autorizado = anexos.some(a => a.tipo === 'autorizacao_menor');
-  add('autorizacao_menor', 'Autorização do responsável (menor de 18)', menor && !autorizado ? 'bloqueio' : 'ok',
-    menor ? (autorizado ? 'anexada' : 'falta anexar') : (config.dataReferenciaIdade ? null : 'defina a data de referência da idade'));
+  add('autorizacao_menor', 'Autorização do responsável (menor de 18)', idade === null || (menor && !autorizado) ? 'bloqueio' : 'ok',
+    idade === null ? 'idade indeterminável: a organização precisa definir a data de referência da idade' : menor ? (autorizado ? 'anexada' : 'falta anexar') : null);
   add('prazo', 'Dentro do prazo de substituição', s.fora_do_prazo ? 'atencao' : 'ok',
     s.fora_do_prazo ? 'fora do prazo: só aprova com a justificativa aceita no parecer' : (config.prazos.substituicao ? null : 'sem prazo definido'));
   const { limite } = configSubstituicao(db, r.evento_id), feitas = aprovadasDe(db, r.id);
   const estouro = limite !== null && s.situacao !== 'aprovada' && feitas >= limite;
   add('limite', 'Substituições do grupo' + (limite === null ? ' (sem limite)' : ` (limite ${limite})`), estouro ? 'bloqueio' : 'ok', `${feitas} aprovada(s)`);
+  // Auditoria geral P1-GERAL-01: depois da liberação definitiva na portaria a composição do grupo não muda (reabertura
+  // formal da liberação não existe; depende de decisão do Will). O pedido pode ser registrado, mas não aprovado.
+  const liberado = grupoLiberado(db, r);
+  if (liberado || s.situacao === 'em_analise') add('grupo_liberado', 'Grupo ainda não liberado para o tablado na portaria', liberado ? 'bloqueio' : 'ok',
+    liberado ? 'liberado em ' + liberado.em + ': a lista do grupo não muda mais' : null);
   const bloqueios = itens.filter(i => i.estado === 'bloqueio').length;
   return { itens, bloqueios, podeAprovar: bloqueios === 0 };
 }
@@ -84,6 +90,8 @@ function apresentarPedido(db, r, s, config, perfil) {
     anexos: anexosDe(db, s.id), conferencia: aberto || perfil === 'coordenador' ? conferirPedido(db, r, s, config, perfil === 'coordenador') : null };
 }
 
+const grupoLiberado = (db, r) => get(db, 'SELECT em FROM f3_portaria_liberacao WHERE inscricao_id=?', r.id);
+export const CODIGO_GRUPO_LIBERADO = 'W9_FASE3_GRUPO_LIBERADO';
 const exigirAprovada = r => { if (r.situacao !== 'aprovada') fail(409, 'Substituição só em inscrição aprovada; antes disso corrija a própria lista', { code: CODIGO_SUBST }); };
 const pedido = (db, u, substId) => {
   const s = get(db, 'SELECT * FROM f3_substituicao WHERE id=? AND evento_id=?', substId, u.evento_id) ?? fail(404, 'Pedido não encontrado');
@@ -187,6 +195,7 @@ export function aprovarSubstituicao(db, u, substId, b) {
   const { s, r } = pedido(db, u, substId), { config } = exigirConfig(db, u.evento_id);
   exigirVersao(s, b.versao); exigirAprovada(r);
   if (s.situacao !== 'em_analise') fail(409, 'Só se aprova pedido em análise', { code: CODIGO_SUBST });
+  if (grupoLiberado(db, r)) fail(409, 'Grupo já liberado para o tablado na portaria: a substituição não pode mais ser aprovada (peça ajuste ou a entidade cancela)', { code: CODIGO_GRUPO_LIBERADO });
   const c = conferirPedido(db, r, s, config, true);
   if (!c.podeAprovar) fail(422, 'Há itens bloqueantes na conferência do pedido: peça ajuste à entidade', { code: CODIGO_SUBST, detalhes: c.itens.filter(i => i.estado === 'bloqueio') });
   const mensagem = b.mensagem?.trim() || null;

@@ -31,7 +31,8 @@ test('Servidor da fase 3: rotas das fases 1 e 2 continuam respondendo; páginas 
 
 // A fase 3 só consome contratos já públicos das fases 1 e 2. Esta lista é fechada: mudar exige revisão.
 const PERMITIDOS = new Map([
-  ['../../fase1/src/fase1-db.js', ['digest', 'id', 'now', 'passwordHash', 'transaction', 'openConfiguredDb']],
+  // passwordMatches (rodada 3, P2-GERAL-09): conferir o PIN do segundo responsável com a mesma função do login da fase 1.
+  ['../../fase1/src/fase1-db.js', ['digest', 'id', 'now', 'passwordHash', 'passwordMatches', 'transaction', 'openConfiguredDb']],
   ['../../fase1/src/calculo.js', ['CATEGORIAS']],
   ['../../fase1/src/rede-local.js', ['configuracaoRede']],
   ['../../fase2/src/rodeio.js', ['MODALIDADES']],
