@@ -75,7 +75,7 @@ test('Documentos: só depois de enviar a inscrição; envio, versões imutáveis
   // Aprovado fica travado (API e banco).
   r = await env.req(url + '/' + T, 'POST', envio('x.pdf', 4), e.token);
   assert.equal(r.status, 409); assert.equal(r.dados.codigo, 'W9_FASE3_DOCUMENTO_SITUACAO');
-  assert.throws(() => env.db.prepare("UPDATE f3_documento_situacao SET versao=versao+1, parecer='x' WHERE inscricao_id=? AND referencia=?").run(i.id, REF), /aprovado é imutável/);
+  assert.throws(() => env.db.prepare("UPDATE f3_documento_situacao SET versao=versao+1, parecer='x' WHERE inscricao_id=? AND referencia LIKE ?").run(i.id, REF + '~%'), /aprovado é imutável/);
   assert.throws(() => env.db.prepare('UPDATE f3_documento SET nome=? WHERE inscricao_id=?').run('x', i.id), /imutável/);
   assert.throws(() => env.db.prepare('DELETE FROM f3_documento WHERE inscricao_id=?').run(i.id), /não é apagado/);
 

@@ -174,7 +174,7 @@ async function enviarArquivo(i, tipo, referencia, input) {
 }
 const listaAnexos = (i, tipo) => i.anexos.filter(a => a.tipo === tipo).map(a => h('div', { class: 'linha' },
   h('button', { type: 'button', class: 'sec', onclick: () => baixar(a).catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ ' + a.nome),
-  h('span', { class: 'muted' }, Math.ceil(a.tamanho / 1024) + ' KB · ' + dataHora(a.criado_em)),
+  h('span', { class: 'muted' }, Math.ceil(a.tamanho / 1024) + ' KB · ' + dataHora(a.criado_em) + (a.identidade_atual === false ? ' · de dados anteriores do dançarino (não vale)' : '')),
   anexavel(i) && !form.sujo ? h('button', { type: 'button', class: 'sec', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/anexos/' + a.id, 'DELETE', { versao: i.versao }), 'Anexo removido.') }, 'Remover') : null));
 const seletor = (i, tipo, referencia, id) => anexavel(i) && !form.sujo
   ? h('input', { type: 'file', id, accept: 'application/pdf,image/jpeg,image/png', disabled: ocupado, onchange: e => enviarArquivo(i, tipo, referencia, e.target) }) : null;

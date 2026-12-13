@@ -64,7 +64,7 @@ function tabela() {
         h('td', {}, h('b', {}, it.dancarino), h('div', { class: 'muted' }, it.documento)),
         h('td', {}, it.numero_mtg ?? '—'),
         h('td', {}, it.envios[0] ? dataCurta(it.envios[0].criado_em) + ' · v' + it.envios[0].numero : '—'),
-        h('td', {}, etiquetaDocumento(it.situacao))))));
+        h('td', {}, etiquetaDocumento(it.situacao), it.reconferir && it.situacao !== 'aprovado' ? h('div', { class: 'muted' }, 'nome ou nascimento mudou: cartão anterior não vale') : null)))));
 }
 
 function lateral() {

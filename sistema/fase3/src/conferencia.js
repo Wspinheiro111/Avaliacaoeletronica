@@ -1,5 +1,7 @@
 // Conferência automática do regulamento da inscrição (tela 17) e cálculo da taxa. Funções puras: sem banco, sem relógio.
 //
+import { createHash } from 'node:crypto';
+//
 // Gravidade de cada item:
 //   ok        regra atendida
 //   bloqueio  impede ENVIAR a inscrição (estrutura do grupo fora do regulamento ou dados incompletos)
@@ -23,6 +25,19 @@ export function dataValida(s) {
 // Documento comparável: só letras e dígitos, maiúsculas. "12.345.678-9" e "123456789" são o mesmo documento.
 export const normalizarDocumento = d => typeof d === 'string' ? d.normalize('NFKD').replace(/[^0-9a-z]/gi, '').toUpperCase() : '';
 
+// Reauditoria P2-GERAL-08: IDENTIDADE do dançarino = documento normalizado + nome canônico + nascimento. Aprovação de cartão
+// e autorização de menor ficam presas a ela: mudou nome ou nascimento com o mesmo documento, é outra pessoa para efeito de
+// documentos. Formatação irrelevante não muda a chave: espaços nas pontas e repetidos, maiúsculas/minúsculas, pontuação
+// do documento e composição Unicode (NFC). Acento e qualquer outra letra mudam (é dado, não formatação).
+const nomeCanonico = n => typeof n === 'string' ? n.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR') : '';
+export function chaveIdentidade(d) {
+  const doc = normalizarDocumento(d?.documento);
+  if (!doc) return '';
+  const nasc = typeof d?.nascimento === 'string' ? d.nascimento.trim() : '';
+  return doc + '~' + createHash('sha256').update(['w9-identidade-v1', doc, nomeCanonico(d?.nome), nasc].join('\n')).digest('hex').slice(0, 16);
+}
+export const documentoDaChave = k => typeof k === 'string' ? k.split('~')[0] : '';
+
 // Idade completa em uma data (YYYY-MM-DD), sem fuso: compara ano, mês e dia.
 export function idadeEm(nascimento, referencia) {
   if (!dataValida(nascimento) || !dataValida(referencia)) return null;
@@ -40,7 +55,7 @@ export function calcularTaxa(taxas, dados) {
 const item = (id, rotulo, estado, detalhe = null, extra = {}) => ({ id, rotulo, estado, detalhe, ...extra });
 
 // regra: a modalidade da configuração ({ dancarinos:{min,max}, musicos:{max}, paresIguais })
-// contexto: { dataReferenciaIdade, autorizacoes: Set de documentos normalizados com autorização anexada,
+// contexto: { dataReferenciaIdade, autorizacoes: Set de chaves de identidade (chaveIdentidade) com autorização anexada,
 //             conflitos: Map documento normalizado -> [{ entidade, inscricao_id }] de OUTRAS inscrições da mesma categoria,
 //             pagamento: situação do pagamento, revelarConflitos: true só para a organização }
 export function conferir(dados, regra, contexto = {}) {
@@ -87,7 +102,7 @@ export function conferir(dados, regra, contexto = {}) {
   // como adulto: o item fica pendente (permite enviar, impede aprovar) até a organização definir a data.
   const ref = dataValida(contexto.dataReferenciaIdade) ? contexto.dataReferenciaIdade : null;
   const menores = ref ? dancarinos.filter(d => { const i = idadeEm(d?.nascimento, ref); return i != null && i < 18; }) : [];
-  const semAutorizacao = menores.filter(d => !contexto.autorizacoes?.has(normalizarDocumento(d.documento)));
+  const semAutorizacao = menores.filter(d => !contexto.autorizacoes?.has(chaveIdentidade(d)));
   const semReferencia = !ref && dancarinos.length > 0;
   itens.push(item('autorizacao_menor', 'Autorização do responsável (menor de 18)' + (ref ? '' : ' · defina a data de referência'),
     semAutorizacao.length || semReferencia ? 'pendencia' : 'ok',

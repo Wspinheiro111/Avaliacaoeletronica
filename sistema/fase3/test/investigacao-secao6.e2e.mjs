@@ -23,7 +23,7 @@ async function enviada(env, nome, dados = dadosValidos(4, 8000)) {
   return { ...e, inscricao: i };
 }
 
-test('OBS-1: cartão aprovado e autorização de menor continuam valendo depois de mudar nome e nascimento com o mesmo documento', async t => {
+test('OBS-1 (P2-GERAL-08, corrigido): cartão aprovado e autorização de menor deixam de valer depois de mudar nome e nascimento com o mesmo documento', async t => {
   const env = await iniciar(t); await env.abrir();
   const dados = dadosValidos(4, 8000); dados.dancarinos[0] = dancarino(8000, { nascimento: '2010-01-01', documento: 'OBS1-DOC' });
   const e = await enviada(env, 'CTG fictício OBS1', dados), id = e.inscricao.id, url = '/api/fase3/inscricoes/' + id + '/documentos';
@@ -42,11 +42,13 @@ test('OBS-1: cartão aprovado e autorização de menor continuam valendo depois 
   r = await env.req('/api/fase3/inscricoes/' + id, 'PUT', { dados: novo, versao: i.versao }, e.token);
   assert.equal(r.status, 200);
   const doc = (await env.req(url, 'GET', undefined, env.coord)).dados.itens.find(x => x.referencia === 'OBS1DOC');
-  t.diagnostic(`cartão depois da troca de nome/nascimento: situacao=${doc.situacao}, dancarino na tela=${doc.dancarino}, envio aprovado=${doc.envios[0].nome}`);
-  assert.equal(doc.situacao, 'aprovado', 'OBSERVADO: a aprovação do cartão é por documento, não pelos dados da pessoa');
-  assert.equal(doc.dancarino, 'Outra pessoa fictícia');
+  t.diagnostic(`cartão depois da troca de nome/nascimento: situacao=${doc.situacao}, reconferir=${doc.reconferir}, dancarino na tela=${doc.dancarino}`);
+  // Em 7e0f170 o cartão continuava 'aprovado' (virou P2-GERAL-08). Corrigido: a aprovação é da identidade (documento+nome+nascimento).
+  assert.equal(doc.situacao, 'faltando', 'cartão aprovado da pessoa anterior não vale para a pessoa nova');
+  assert.equal(doc.reconferir, true); assert.equal(doc.dancarino, 'Outra pessoa fictícia');
   const aut = r.dados.anexos.filter(a => a.tipo === 'autorizacao_menor');
-  t.diagnostic(`autorização de menor ainda anexada: ${aut.length} (a pessoa agora consta como adulta; a conferência a ignora)`);
+  t.diagnostic(`autorização de menor guardada: ${aut.length}, da identidade atual: ${aut.filter(a => a.identidade_atual).length}`);
+  assert.equal(aut.filter(a => a.identidade_atual).length, 0);
   const hist = (await env.req('/api/fase3/inscricoes/' + id + '/historico', 'GET', undefined, env.coord)).dados.map(h => h.acao);
   t.diagnostic('histórico: ' + hist.join(' → '));
   assert.ok(hist.includes('dados_salvos'), 'a mudança fica no histórico com hash dos dados');

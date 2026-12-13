@@ -6,7 +6,7 @@ import { digest, id, now, passwordHash } from '../../fase1/src/fase1-db.js';
 import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
-import { conferir, calcularTaxa, normalizarDocumento, dataValida, PARES, LIMITES_LISTA } from './conferencia.js';
+import { conferir, calcularTaxa, normalizarDocumento, dataValida, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
 import { dancarinosVigentes } from './vigente.js';
 import { criarContaEntidade } from './esquema.js';
 
@@ -175,16 +175,20 @@ export function mapaConflitos(db, r) {
   return mapa;
 }
 
+// Reauditoria P2-GERAL-08: a autorização de menor guarda a chave de IDENTIDADE do dançarino (chaveIdentidade). Na tela,
+// `referencia` mostra só o documento e `identidade_atual` diz se o anexo é da pessoa que está hoje na lista; anexo de dados
+// anteriores continua guardado (imutável) mas não vale na conferência.
 function avaliar(db, r, config, { revelarConflitos }) {
-  const dados = JSON.parse(r.dados), anexos = anexosAtivos(db, r.id);
+  const dados = JSON.parse(r.dados), chaves = new Set(dados.dancarinos.map(chaveIdentidade).filter(Boolean));
+  const anexos = anexosAtivos(db, r.id).map(a => a.tipo === 'autorizacao_menor' ? { ...a, chave: a.referencia, referencia: documentoDaChave(a.referencia), identidade_atual: chaves.has(a.referencia) } : a);
   const regra = config?.modalidades.find(m => m.id === r.modalidade && m.categorias.includes(r.categoria));
-  const autorizacoes = new Set(anexos.filter(a => a.tipo === 'autorizacao_menor').map(a => a.referencia));
+  const autorizacoes = new Set(anexos.filter(a => a.tipo === 'autorizacao_menor').map(a => a.chave));
   const c = conferir(dados, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, revelarConflitos });
   if (!regra) {
     c.itens.unshift({ id: 'modalidade', rotulo: 'Modalidade e categoria abertas pela organização', estado: 'bloqueio', detalhe: 'Fora da configuração vigente' });
     c.bloqueios++; c.podeEnviar = false; c.podeAprovar = false;
   }
-  return { dados, anexos, conferencia: c, taxa: calcularTaxa(config?.taxas, dados) };
+  return { dados, anexos: anexos.map(({ chave, ...a }) => a), conferencia: c, taxa: calcularTaxa(config?.taxas, dados) };
 }
 
 function apresentar(db, r, config, perfil) {
@@ -228,7 +232,24 @@ export function salvarDados(db, u, inscricaoId, b, agora = Date.now()) {
   const dados = canonizarDados(b.dados), json = JSON.stringify(dados);
   db.prepare('UPDATE f3_inscricao SET dados=?, versao=versao+1, atualizado_em=? WHERE id=?').run(json, now(), r.id);
   historico(db, u, r.id, 'dados_salvos', { hash: digest(json), dancarinos: dados.dancarinos.length, musicos: dados.musicos.length });
+  registrarTrocasDeIdentidade(db, u, r, JSON.parse(r.dados).dancarinos, dados.dancarinos);
   return apresentar(db, linha(db, u, r.id), config, u.perfil);
+}
+
+// Reauditoria P2-GERAL-08: mesmo documento com nome ou nascimento diferente = outra identidade. Nada é apagado nem
+// reescrito (cartões e autorizações anteriores ficam guardados com a chave antiga e deixam de valer sozinhos, porque a
+// conferência e a tela de documentos procuram a chave nova); aqui só se registra no histórico o que deixou de valer.
+function registrarTrocasDeIdentidade(db, u, r, antes, depois) {
+  const novos = new Map(depois.map(d => [normalizarDocumento(d.documento), d]));
+  for (const a of antes) {
+    const doc = normalizarDocumento(a.documento), d = doc && novos.get(doc);
+    if (!d || chaveIdentidade(a) === chaveIdentidade(d)) continue;
+    const chave = chaveIdentidade(a);
+    const campos = [chaveIdentidade({ ...a, nome: d.nome }) !== chave ? 'nome' : null, chaveIdentidade({ ...a, nascimento: d.nascimento }) !== chave ? 'nascimento' : null].filter(Boolean);
+    const cartoes = all(db, 'SELECT tipo, situacao, documento_id FROM f3_documento_situacao WHERE inscricao_id=? AND referencia=?', r.id, chave);
+    const autorizacoes = get(db, "SELECT COUNT(*) n FROM f3_anexo WHERE inscricao_id=? AND tipo='autorizacao_menor' AND referencia=? AND removido_em IS NULL", r.id, chave).n;
+    historico(db, u, r.id, 'identidade_alterada', { documento: doc, campos, chave_anterior: chave, chave_nova: chaveIdentidade(d), cartoes_anteriores: cartoes, autorizacoes_anteriores: autorizacoes });
+  }
 }
 
 export function enviarInscricao(db, u, inscricaoId, b, agora = Date.now()) {
@@ -270,15 +291,16 @@ export function anexar(db, u, inscricaoId, b, agora = Date.now()) {
   exigirVersao(r, b.versao); exigirAnexavel(r, config, agora);
   let referencia = null;
   if (b.tipo === 'autorizacao_menor') {
-    referencia = normalizarDocumento(b.referencia);
-    ensure(JSON.parse(r.dados).dancarinos.some(d => normalizarDocumento(d.documento) === referencia && referencia), 400, 'A autorização precisa indicar o documento de um dançarino desta inscrição');
+    const doc = normalizarDocumento(b.referencia), d = doc && JSON.parse(r.dados).dancarinos.find(x => normalizarDocumento(x.documento) === doc);
+    ensure(d, 400, 'A autorização precisa indicar o documento de um dançarino desta inscrição');
+    referencia = chaveIdentidade(d);
   } else ensure(b.referencia === null, 400, 'Comprovante não leva referência');
   const buf = decodificarArquivo(b.mime, b.conteudo), novo = id(), hash = digest(buf);
   db.prepare('INSERT INTO f3_anexo(id,evento_id,inscricao_id,tipo,referencia,nome,mime,tamanho,sha256,conteudo,usuario_id,criado_em) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(novo, u.evento_id, r.id, b.tipo, referencia, b.nome.trim(), b.mime, buf.length, hash, buf, u.id, now());
   const pagamento = b.tipo === 'comprovante_pagamento' && r.pagamento === 'pendente' ? 'comprovante_enviado' : r.pagamento;
   db.prepare('UPDATE f3_inscricao SET pagamento=?, versao=versao+1, atualizado_em=? WHERE id=?').run(pagamento, now(), r.id);
-  historico(db, u, r.id, 'anexo_incluido', { anexo_id: novo, tipo: b.tipo, sha256: hash, tamanho: buf.length });
+  historico(db, u, r.id, 'anexo_incluido', { anexo_id: novo, tipo: b.tipo, referencia, sha256: hash, tamanho: buf.length });
   return apresentar(db, linha(db, u, r.id), config, u.perfil);
 }
 
