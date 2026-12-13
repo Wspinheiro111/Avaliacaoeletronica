@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { iniciar, configExemplo, PIN_COORD } from './apoio.js';
+import { PDF_VALIDO, PNG_VALIDO } from './arquivos-sinteticos.js';
 
 const exigir = createRequire(import.meta.url);
 const { chromium } = (() => { try { return exigir('playwright'); } catch { return exigir('playwright-core'); } })();
@@ -65,10 +66,10 @@ test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, p
   await ent.p.reload(); await ent.p.click('[data-passo="6"]');
   assert.match(await ent.p.textContent('#mensagem-org'), /Prenda fictícia 4/);
   await ent.p.click('[data-passo="4"]');
-  await ent.p.setInputFiles('#aut-NAV004', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% sintético\n%%EOF\n') });
+  await ent.p.setInputFiles('#aut-NAV004', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: PDF_VALIDO });
   await ent.p.waitForFunction(() => document.body.textContent.includes('autorizacao.pdf'));
   await ent.p.click('[data-passo="5"]');
-  await ent.p.setInputFiles('#comprovante', { name: 'pix.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]) });
+  await ent.p.setInputFiles('#comprovante', { name: 'pix.png', mimeType: 'image/png', buffer: PNG_VALIDO });
   await ent.p.waitForFunction(() => document.querySelector('#mensagem')?.textContent.includes('anexado') && document.body.textContent.includes('pix.png'));
   await ent.p.click('[data-passo="6"]'); await ent.p.click('#enviar');
   await ent.p.waitForFunction(() => document.querySelector('#mensagem.sucesso')?.textContent.includes('enviada'));
@@ -162,7 +163,7 @@ test('Tela 23: entidade envia o cartão tradicionalista de um dançarino, organi
   await abrir();
   const e = await aprovada('CTG Documentos Tela fictício');
   const capturas = process.env.W9_CAPTURAS;
-  const pdf = nome => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n') });
+  const pdf = nome => ({ name: nome, mimeType: 'application/pdf', buffer: PDF_VALIDO });
   const ref = e.inscricao.dados.dancarinos[0].documento.replace(/[^0-9a-z]/gi, '').toUpperCase();
 
   const ent = await pagina(base, '/fase3/inscricao', e.conta, e.pin);
@@ -242,7 +243,7 @@ test('Tela 22: entidade pede substituição, organização pede ajuste, entidade
   await ent.p.waitForSelector('#substituicao tr[data-pedido] [data-situacao=ajuste]');
   assert.match(await ent.p.textContent('#substituicao tr[data-pedido]'), /Organização: Falta a autorização/);
   await preencher(ent.p);
-  await ent.p.setInputFiles('#sub-aut', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% sintético\n%%EOF\n') });
+  await ent.p.setInputFiles('#sub-aut', { name: 'autorizacao.pdf', mimeType: 'application/pdf', buffer: PDF_VALIDO });
   await ent.p.click('#sub-pedir');
   await ent.p.waitForSelector('#substituicao [data-situacao=em_analise]');
   assert.equal(await ent.p.locator('#substituicao [data-situacao=cancelada]').count(), 1, 'pedido em ajuste é substituído pelo novo');

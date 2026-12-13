@@ -9,6 +9,7 @@ import { fail, ensure } from './erros.js';
 import { conferir, calcularTaxa, normalizarDocumento, dataValida, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
 import { dancarinosVigentes } from './vigente.js';
 import { criarContaEntidade } from './esquema.js';
+import { validarArquivo, CODIGO_ARQUIVO_INVALIDO } from './arquivo.js';
 
 export const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
 export const CODIGO_PRAZO = 'W9_FASE3_PRAZO_ENCERRADO';
@@ -274,6 +275,9 @@ export function decodificarArquivo(mime, base64) {
   const buf = Buffer.from(base64, 'base64');
   ensure(buf.length > 0 && buf.length <= TAMANHO_MAX_ANEXO, 413, 'Arquivo maior que 1 MB');
   ensure(ASSINATURAS[mime].every((x, i) => buf[i] === x), 415, 'O conteúdo do arquivo não corresponde ao formato informado');
+  // Reauditoria P2-GERAL-10: além do prefixo, a estrutura inteira do arquivo (src/arquivo.js).
+  const motivo = validarArquivo(mime, buf);
+  if (motivo) fail(415, 'Arquivo recusado: ' + motivo, { code: CODIGO_ARQUIVO_INVALIDO });
   return buf;
 }
 

@@ -8,6 +8,7 @@ import { criarBanco, SEGREDO, pins } from '../../fase2/test/apoio.js';
 import { criarAppFase3 } from '../src/servidor.js';
 import { instalarFase3, TABELAS } from '../src/esquema.js';
 import { adaptadorPg } from '../src/esquema-pg.js';
+import { PDF_VALIDO, PNG_VALIDO, JPEG_VALIDO } from './arquivos-sinteticos.js';
 
 // W9_FASE3_PG=1 (com W9_PG_TEST_DISPOSABLE=1 e PG* de um banco w9_test_*): os MESMOS testes rodam sobre o runtime
 // PostgreSQL da fase 1 com o schema w9_fase3 (npm run test:postgres). Cada teste ganha um banco recém-importado.
@@ -65,8 +66,10 @@ export const dadosValidos = (qtd = 4, base = 1) => ({
   patrao: { nome: 'Patrão fictício' }, instrutor: { nome: 'Instrutor fictício' },
   dancarinos: Array.from({ length: qtd }, (_, i) => dancarino(base + i)), musicos: [{ nome: 'Gaiteiro fictício', instrumento: 'gaita' }],
 });
-export const PDF = Buffer.from('%PDF-1.4\n% arquivo sintético de teste\n%%EOF\n').toString('base64');
-export const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
+// Reauditoria P2-GERAL-10: arquivos estruturalmente válidos (o servidor agora confere a estrutura, não só o prefixo).
+export const PDF = PDF_VALIDO.toString('base64');
+export const PNG = PNG_VALIDO.toString('base64');
+export const JPEG = JPEG_VALIDO.toString('base64');
 
 export async function iniciar(t) {
   const { db: bruto, dir, amb } = await abrirBanco(t);

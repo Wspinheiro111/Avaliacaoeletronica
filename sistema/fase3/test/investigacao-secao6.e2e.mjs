@@ -81,14 +81,18 @@ test('OBS-2: sorteio reiniciado ou desfeito repetidamente: cada vez fica na ata 
   assert.equal((await env.req('/api/fase3/ordens/' + o.id, 'GET', undefined, ent.token)).status, 403);
 });
 
-test('OBS-3: upload validado pelo prefixo: PDF com HTML/script depois de "%PDF-" é aceito; o download é anexo, nosniff e CSP', async t => {
+test('OBS-3 (P2-GERAL-10, corrigido): "%PDF-" + HTML é recusado pela validação estrutural; o download segue anexo, nosniff e CSP', async t => {
   const env = await iniciar(t); await env.abrir();
   const e = await enviada(env, 'CTG fictício OBS3'), id = e.inscricao.id;
   const poliglota = Buffer.from('%PDF-1.4\n<html><script>alert(1)</script></html>\n').toString('base64');
   let r = await env.req('/api/fase3/inscricoes/' + id, 'GET', undefined, e.token);
   r = await env.req('/api/fase3/inscricoes/' + id + '/anexos', 'POST', { tipo: 'comprovante_pagamento', referencia: null, nome: 'x.pdf', mime: 'application/pdf', conteudo: poliglota, versao: r.dados.versao }, e.token);
-  t.diagnostic('upload de "%PDF-" + HTML: HTTP ' + r.status);
-  assert.equal(r.status, 201, 'OBSERVADO: só o início do arquivo é conferido');
+  t.diagnostic('upload de "%PDF-" + HTML: HTTP ' + r.status + ' ' + (r.dados.erro ?? ''));
+  // Em 7e0f170 era aceito (201): virou P2-GERAL-10.
+  assert.equal(r.status, 415); assert.equal(r.dados.codigo, 'W9_FASE3_ARQUIVO_INVALIDO');
+  r = await env.req('/api/fase3/inscricoes/' + id, 'GET', undefined, e.token);
+  r = await env.req('/api/fase3/inscricoes/' + id + '/anexos', 'POST', { tipo: 'comprovante_pagamento', referencia: null, nome: 'x.pdf', mime: 'application/pdf', conteudo: PDF, versao: r.dados.versao }, e.token);
+  assert.equal(r.status, 201);
   const a = r.dados.anexos.at(-1);
   r = await env.req('/api/fase3/anexos/' + a.id, 'GET', undefined, env.coord);
   const h = Object.fromEntries(['content-type', 'content-disposition', 'x-content-type-options', 'content-security-policy'].map(k => [k, r.headers.get(k)]));

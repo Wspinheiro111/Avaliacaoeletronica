@@ -1,0 +1,53 @@
+// Arquivos SINTÉTICOS e estruturalmente válidos para os testes (reauditoria P2-GERAL-10): PDF mínimo com xref correta,
+// PNG com CRC e IDAT reais, JPEG sequencial pequeno. Nenhum dado real. Também monta variações inválidas.
+import { deflateSync } from 'node:zlib';
+
+// ---------------------------------------------------------------- PDF
+// objetos: corpo de cada objeto (string ou Buffer), numerados a partir de 1. O 1 é o catálogo.
+export function montarPdf(objetos, { versao = '1.4', depois = '' } = {}) {
+  const partes = [Buffer.from(`%PDF-${versao}\n%\xe2\xe3\xcf\xd3\n`, 'latin1')], offs = [];
+  let tam = partes[0].length;
+  objetos.forEach((o, i) => {
+    const b = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`), Buffer.isBuffer(o) ? o : Buffer.from(o, 'latin1'), Buffer.from('\nendobj\n')]);
+    offs.push(tam); partes.push(b); tam += b.length;
+  });
+  const xref = `xref\n0 ${objetos.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')
+    + `trailer\n<< /Size ${objetos.length + 1} /Root 1 0 R >>\nstartxref\n${tam}\n%%EOF\n` + depois;
+  partes.push(Buffer.from(xref, 'latin1'));
+  return Buffer.concat(partes);
+}
+const fluxo = (dic, dados) => Buffer.concat([Buffer.from(`<< ${dic} /Length ${dados.length} >>\nstream\n`, 'latin1'), dados, Buffer.from('\nendstream')]);
+const conteudo = fluxo('', Buffer.from('BT 20 100 Td (Documento sintetico de teste) Tj ET'));
+const paginas = ['<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>', conteudo];
+export const pdfValido = (extraCatalogo = '', extras = []) => montarPdf([`<< /Type /Catalog /Pages 2 0 R ${extraCatalogo}>>`, ...paginas, ...extras]);
+// JavaScript escondido: nome com escape #xx, e dentro de um fluxo de objetos comprimido (ObjStm).
+export const pdfJsEscapado = () => pdfValido('/OpenAction 5 0 R ', ['<< /S /J#61vaScript /J#53 (app.alert(1)) >>']);
+export function pdfJsEmObjStm() {
+  const corpo = Buffer.from('6 0 << /S /JavaScript /JS (app.alert(1)) >>'), dados = deflateSync(corpo);
+  return pdfValido('/OpenAction 6 0 R ', [fluxo('/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode', dados)]);
+}
+export const pdfAnexoEmbutido = () => pdfValido('/Names << /EmbeddedFiles 5 0 R >> ', ['<< /Names [(x.exe) 6 0 R] >>', '<< /Type /Filespec /F (x.exe) >>']);
+export const pdfCriptografado = () => { const b = pdfValido().toString('latin1').replace('/Root 1 0 R', '/Root 1 0 R /Encrypt << /Filter /Standard /V 1 >>'); return Buffer.from(b, 'latin1'); };
+export const pdfSemPaginas = () => montarPdf(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [] /Count 0 >>']);
+
+// ---------------------------------------------------------------- PNG
+const TAB = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc = b => { let c = 0xffffffff; for (const x of b) c = TAB[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+export function blocoPng(tipo, dados) {
+  const t = Buffer.concat([Buffer.from(tipo, 'latin1'), dados]), b = Buffer.alloc(12 + dados.length);
+  b.writeUInt32BE(dados.length, 0); t.copy(b, 4); b.writeUInt32BE(crc(t), 8 + dados.length);
+  return b;
+}
+const ASS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// Imagem w x h RGB 8 bits; linhas com filtro 0. `brutos` substitui os dados descomprimidos (para montar bombas e erros).
+export function montarPng(w = 4, h = 3, { brutos, extras = [] } = {}) {
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const px = brutos ?? Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, 40 + y * 30)])));
+  return Buffer.concat([ASS, blocoPng('IHDR', ihdr), ...extras, blocoPng('IDAT', deflateSync(px)), blocoPng('IEND', Buffer.alloc(0))]);
+}
+
+// ---------------------------------------------------------------- JPEG
+// 16x16, sequencial (baseline), 4:2:0, gerado uma vez com Pillow a partir de um desenho sintético (dois retângulos).
+export const JPEG_VALIDO = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAP/xAAeEAAABAcAAAAAAAAAAAAAAAAFERITAAEVI0JRYf/EABUBAQEAAAAAAAAAAAAAAAAAAAMF/8QAIBEAAAILAAAAAAAAAAAAAAAAABETFCMkMVFiY4GR8P/aAAwDAQACEQMRAD8AuMi1LZsOuqzSRFye4AwtVHrDTSc1GZ8lqAyE1Rm+00rBRmXZagDBNLevuupwSRH2e4kuSldzPUOMM0SUj//Z', 'base64');
+
+export const PDF_VALIDO = pdfValido(), PNG_VALIDO = montarPng();
