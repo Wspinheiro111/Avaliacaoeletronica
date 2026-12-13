@@ -50,18 +50,19 @@ caminhos. Esse procedimento NÃO foi implementado: depende das decisões abaixo.
 - Testes: `test/dados-pessoais.test.js` (SQLite e PG16).
 
 ## Proposta de política (rodada 3): retenção, acesso, downloads, descarte e backups
-Diretrizes do auditor, com a sugestão de prazos dada ao Will em 13/12/2026. **Nada disto está ativo** e nenhum dado foi
-apagado: os prazos são sugestão, dependem da confirmação do Will, e a base legal (LGPD) precisa ser validada por
-advogado. Nenhum gatilho foi alterado.
+Diretrizes do auditor. **Prazo decidido pelo Will em 13/12/2026: guardar tudo até 31/12 do ano corrente** (o ano do
+evento); depois dessa data, descarte ou anonimização com registro. Esse prazo substitui a sugestão de 90 dias que
+tinha sido dada. **Nada disto está ativo** e nenhum dado foi apagado: não há descarte automático, nenhum gatilho foi
+alterado, e a base legal (LGPD) continua pendente de validação por advogado antes de ativar.
 
-| Categoria | Diretriz | Sugestão (a confirmar) |
+| Categoria | Diretriz | Prazo e regra (prazo decidido pelo Will; implementação pendente) |
 |---|---|---|
 | Resultados (fichas assinadas, classificações, manifestos, ordem publicada, ata, históricos) | preservados | guardar sem prazo: são o registro oficial e não dependem dos arquivos pessoais |
-| Documentos pessoais (cartões, comprovantes, listas com nascimento e documento) | limitados à finalidade | guardar até o fim do evento mais o prazo de recurso (sugestão: 90 dias); depois, descarte autorizado |
-| Dados e autorizações de menores | acesso restrito | só a coordenação abre (nem portaria, nem outros perfis); mesmo prazo, descarte prioritário |
-| Downloads de documento pessoal | registrados | gravar quem baixou, quando e para quê (finalidade escolhida numa lista curta); hoje a leitura não grava nada |
+| Documentos pessoais (cartões, comprovantes, listas com nascimento e documento) | limitados à finalidade | guardar até 31/12 do ano corrente; depois, descarte ou anonimização autorizada e registrada |
+| Dados e autorizações de menores | acesso restrito | só a coordenação abre (sugestão, a confirmar); guardar até 31/12 do ano corrente, depois descarte ou anonimização registrada |
+| Downloads de documento pessoal | registrados | gravar quem baixou, quando e para quê (finalidade numa lista curta); o próprio registro de downloads, por conter dados pessoais, segue até 31/12 do ano corrente; hoje a leitura não grava nada |
 | Descarte | autorizado e auditado | procedimento administrativo do proprietário do banco, com autorização do responsável, que troca o conteúdo por um marcador e grava quem, quando, por quê e o sha256 do que saiu; nunca desligando os gatilhos para os demais caminhos |
-| Backups | com expiração | manter os dos últimos 30 dias e um por evento encerrado; backups com dados pessoais seguem o mesmo prazo de descarte (expiram junto) |
+| Backups | com expiração | backups com dados pessoais valem até 31/12 do ano corrente e expiram junto (descarte registrado); a rotina diária de 30 dias continua sugestão |
 | Base legal | validada juridicamente | finalidade e base legal declaradas à entidade e aos responsáveis, revistas por advogado antes de ativar |
 
 Implementação prevista depois da confirmação (cada item com teste, em PR próprio): registro de download (tabela
@@ -69,8 +70,8 @@ append-only `f3_download` e rota que exige finalidade), restrição dos document
 descarte do proprietário com registro, e rotina de expiração de backups em `deploy/`.
 
 ## Decisões pendentes do Will (nada disso foi escolhido por conta própria)
-1. Prazo de retenção de cada categoria: listas de dançarinos, autorizações de menor, comprovantes, cartões, crachás e
-   leituras da portaria, histórico.
+1. ~~Prazo de retenção~~ **decidido em 13/12: tudo com dado pessoal até 31/12 do ano corrente** (listas de dançarinos,
+   autorizações de menor, comprovantes, cartões, crachás e leituras da portaria, downloads e backups). Falta só implementar.
 2. Base legal e finalidade a declarar para a entidade e responsáveis (LGPD), incluindo dados de menores.
 3. Ao fim do prazo: descartar (apagar conteúdo) ou anonimizar (trocar nome e documento por pseudônimo estável)?
    O que fica de cada pessoa para a trilha de auditoria (por exemplo, só o hash da identidade)?
