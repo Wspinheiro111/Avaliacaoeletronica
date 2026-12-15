@@ -258,3 +258,68 @@ test('P2-GERAL-12 (rodada 4): DSN do runtime noutra instância, com banco de mes
   const ok = restaurar(b.dump);
   assert.equal(ok.status, 0, ok.saida); assert.match(ok.stdout, /OK +runtime conectado ao banco restaurado nesta instância/);
 });
+
+// Reauditoria do PR #20, P2-020-02: reversão DEPOIS do uso da portaria. Com leitura, confirmação, divergência, decisão e
+// liberação gravadas por uma conta de portaria: o relatório de uso acusa o estado B, a reversão da v9 é recusada sem
+// efeito, nenhuma conta é apagada e todo registro continua identificando o operador. Caminhos documentados:
+// correção progressiva (novo PIN não entregue tira o acesso, registros intactos) e restauração integral controlada do
+// backup anterior ao uso, com a perda posterior ao backup explícita e o estado atual guardado antes como evidência.
+test('P2-020-02: reversão depois do uso da portaria preserva os operadores; restauração integral explicita a perda', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
+  const { env, a, dir, origem, backup, restaurar } = await cenario(t, { assinadas: false });
+  const USO = fileURLToPath(new URL('../sql/portaria-uso-operacional.sql', import.meta.url));
+  const REVERTER_V9 = fileURLToPath(new URL('../../fase1/sql/migracao-v9-reverter.sql', import.meta.url));
+  const uso = db => execFileSync('psql', ['-X', '-qAt', '-F', '|', '-v', 'ON_ERROR_STOP=1', '-d', db, '-f', USO], { encoding: 'utf8' }).trim().split('\n').map(l => l.split('|'));
+  const pasta = n => { const p = join(dir, n); execFileSync('mkdir', [p]); return p; };
+  // Estado A: nenhuma conta de portaria. Backup "antes do uso".
+  assert.deepEqual(uso(origem).map(l => l.slice(0, 4)), [['resumo', '0', '0', 'A: nenhuma conta de portaria; reversão estrutural permitida']]);
+  const antes = backup(pasta('antes-do-uso'));
+  // Uso operacional real pela conta de portaria (dados fictícios).
+  const ia = a.inscricao.id, P = '/api/fase3/portaria/' + ia;
+  const nova = (await env.req('/api/fase3/portaria/contas', 'POST', { nome: 'Portão fictício 1', login: 'portao1' }, env.coord)).dados;
+  const port = await env.login('portao1', nova.pin);
+  const g = (await env.req(P, 'GET', undefined, port)).dados;
+  assert.equal((await env.req(P + '/ler', 'POST', { codigo: g.crachas[0].codigo }, port)).dados.resultado, 'identificar');
+  assert.equal((await env.req(P + '/confirmar', 'POST', { codigo: g.crachas[0].codigo, identidade: 'confere' }, port)).dados.resultado, 'conferido');
+  const d = (await env.req(P + '/divergencia', 'POST', { nome: 'Pessoa fictícia', detalhe: 'sem crachá na entrada' }, port)).dados.divergencias[0];
+  assert.equal((await env.req(P + '/divergencias/' + d.id + '/decidir', 'POST', { acao: 'liberar', justificativa: 'conferida pelo documento' }, port)).status, 200);
+  assert.equal((await env.req(P + '/liberar', 'POST', { observacao: 'demais crachás conferidos por lista' }, port)).status, 200);
+  // Relatório: estado B, com cada registro contado.
+  const r1 = uso(origem), conta = r1.find(l => l[0] === 'conta'), resumo = r1.find(l => l[0] === 'resumo');
+  t.diagnostic('uso: ' + JSON.stringify(r1));
+  assert.deepEqual(conta.slice(1, 5), [nova.id, 'demo', 'Portão fictício 1', 'portao1']);
+  const [leituras, divReg, divDec, lib, autor, alvo, aud] = conta.slice(5, 12).map(Number);
+  assert.deepEqual([leituras, divReg, divDec, lib], [1, 1, 1, 1]);
+  assert.ok(autor >= 4, 'histórico como autor'); assert.equal(alvo, 1, 'criação da conta no histórico'); assert.ok(aud >= 1, 'login na auditoria da fase 1');
+  assert.equal(resumo[1], '1'); assert.match(resumo[3], /^B: /);
+  // A reversão da v9 é recusada e não muda nada; a conta continua lá.
+  const operadores = () => psql(origem, `SELECT string_agg(x, ',' ORDER BY x) FROM (
+      SELECT 'leitura:' || coalesce(u.nome, '?') x FROM w9_fase3.f3_portaria_leitura l LEFT JOIN w9_avaliacao.usuario u ON u.id = l.usuario_id
+      UNION ALL SELECT 'div:' || coalesce(u.nome, '?') || '/' || coalesce(v.nome, '?') FROM w9_fase3.f3_portaria_divergencia d
+        LEFT JOIN w9_avaliacao.usuario u ON u.id = d.criado_por LEFT JOIN w9_avaliacao.usuario v ON v.id = d.decidido_por
+      UNION ALL SELECT 'lib:' || coalesce(u.nome, '?') FROM w9_fase3.f3_portaria_liberacao l LEFT JOIN w9_avaliacao.usuario u ON u.id = l.usuario_id
+      UNION ALL SELECT 'hist:' || count(*) FILTER (WHERE u.id IS NULL) FROM w9_fase3.f3_historico h LEFT JOIN w9_avaliacao.usuario u ON u.id = h.usuario_id) s`);
+  const esperado = 'div:Portão fictício 1/Portão fictício 1,hist:0,leitura:Portão fictício 1,lib:Portão fictício 1';
+  assert.equal(operadores(), esperado);
+  assert.throws(() => execFileSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', origem, '-f', REVERTER_V9], { stdio: 'pipe' }), /há contas de portaria; não as apague/);
+  assert.equal(psql(origem, "SELECT count(*) FROM w9_avaliacao.usuario WHERE perfil='portaria'"), '1');
+  assert.equal(operadores(), esperado);
+  // Correção progressiva: a organização gera um PIN novo e não o entrega; a sessão cai, os registros ficam intactos.
+  assert.equal((await env.req('/api/fase3/portaria/contas/' + nova.id + '/pin', 'POST', {}, env.coord)).status, 200);
+  assert.equal((await env.req('/api/fase3/portaria', 'GET', undefined, port)).status, 401);
+  assert.equal(operadores(), esperado);
+  // Restauração integral controlada: primeiro o estado atual vira evidência; depois o backup anterior ao uso é restaurado
+  // em banco NOVO. A perda (tudo o que foi gravado depois do backup) aparece explicitamente na comparação.
+  const evidencia = backup(pasta('evidencia-antes-de-restaurar'));
+  const contar = db => psql(db, `SELECT (SELECT count(*) FROM w9_avaliacao.usuario WHERE perfil='portaria') || ',' ||
+    (SELECT count(*) FROM w9_fase3.f3_portaria_leitura) || ',' || (SELECT count(*) FROM w9_fase3.f3_portaria_divergencia) || ',' ||
+    (SELECT count(*) FROM w9_fase3.f3_portaria_liberacao) || ',' || (SELECT count(*) FROM w9_fase3.f3_historico)`);
+  const atual = contar(origem);
+  const rAntes = restaurar(antes.dump), rEvid = restaurar(evidencia.dump);
+  assert.equal(rAntes.status, 0, rAntes.saida); assert.equal(rEvid.status, 0, rEvid.saida);
+  const [cA, cE] = [contar(rAntes.banco), contar(rEvid.banco)];
+  t.diagnostic(`portaria,leituras,divergencias,liberacoes,historico — atual ${atual} | backup anterior ao uso ${cA} | evidência ${cE}`);
+  assert.equal(cE, atual, 'a evidência guarda o estado atual inteiro');
+  assert.deepEqual(cA.split(',').slice(0, 4), ['0', '0', '0', '0'], 'restaurar o backup anterior perde todo o uso da portaria');
+  assert.ok(Number(cA.split(',')[4]) < Number(atual.split(',')[4]), 'e o histórico posterior ao backup');
+  assert.deepEqual(uso(rAntes.banco).map(l => l[0] + ':' + l[1]), ['resumo:0']);
+});

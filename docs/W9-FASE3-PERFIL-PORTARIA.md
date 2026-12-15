@@ -48,8 +48,38 @@ permissões. Com tudo aplicado, não faz nada. Ensaio local no mesmo estado da V
 permissões; segunda execução sem efeito; servidor sobe e a verificação passa 9/9 + 15/15; conta de portaria criada, entra,
 vê a portaria e recebe 403 na avaliação e na gestão.
 
-Reverter na VPS: `fase3-postgres-v2-reverter.sql`, apagar contas de portaria (com backup) e `migracao-v9-reverter.sql`, ou
-`pg_restore` do backup; e voltar o projeto ao `W9_REF` anterior.
+### Reversão (reauditoria do PR #20, P2-020-02)
+**Contas de portaria nunca são apagadas nem trocadas de perfil.** Desde a criação, a conta é citada no histórico
+(`f3_historico.detalhe.usuario_id`) e, com o uso, em `f3_portaria_leitura`, `f3_portaria_divergencia` (`criado_por`,
+`decidido_por`), `f3_portaria_liberacao`, `f3_historico.usuario_id` e na auditoria da fase 1 (login/logout). No PostgreSQL
+parte dessas referências é conferida só na inclusão (gatilho), então apagar a conta deixaria registros sem operador.
+
+Primeiro passo, sempre: o relatório só de leitura `sistema/fase3/sql/portaria-uso-operacional.sql`
+(`psql -X -v ON_ERROR_STOP=1 -qAt -F '|' -f ...`). Ele lista cada conta de portaria com quantos registros a citam e
+termina com o estado:
+
+- **Estado A — nenhuma conta de portaria criada** (`resumo|0|0|A: ...`). Reversão estrutural permitida, nesta ordem:
+  `sistema/fase3/sql/fase3-postgres-v2-reverter.sql`, `sistema/fase1/sql/migracao-v9-reverter.sql` e
+  o projeto de volta ao `W9_REF` anterior. A reversão da v9 confere isso sozinha: recusa se existir conta de portaria.
+- **Estado B — existe conta de portaria, usada ou não.** Não há reversão estrutural (a da v9 recusa, sem efeito). Dois
+  caminhos, decididos pelo Will:
+  1. **Correção progressiva (preferida).** O banco fica na v9 + v2; o problema é corrigido numa versão nova do código.
+     Para tirar o acesso de uma conta enquanto isso: "Gerar novo PIN" pela organização e não entregar o PIN (as sessões
+     abertas caem na hora). Leituras, divergências, decisões, liberações e histórico ficam intactos e continuam
+     identificando o operador.
+  2. **Restauração integral controlada** do backup feito antes do uso (o `importar-fase3.sh` faz um antes de aplicar a
+     v9). Antes, guardar o estado atual como evidência com `deploy/fazer-backup.sh` e o relatório de uso; restaurar com
+     `deploy/restaurar-backup.sh` num banco NOVO. **Perde tudo o que foi gravado depois do backup, em todas as fases**
+     (não só a portaria): a perda tem de ser comparada e registrada antes de liberar, e o backup de evidência é preservado.
+
+Nenhum caminho apaga registro de auditoria nem desliga gatilho de imutabilidade. SQLite (uso local) não tem reversão da
+v9: vale o mesmo critério, com cópia do arquivo do banco no lugar do backup.
+
+Demonstração em PostgreSQL 16 com registros de teste reais (leitura, confirmação, divergência, decisão e liberação feitas
+pela conta de portaria): `test/restauracao.e2e.mjs`, teste "P2-020-02". O relatório acusa o estado B com as contagens; a
+reversão da v9 é recusada e nada muda; os operadores continuam identificados; novo PIN derruba a sessão sem tocar nos
+registros; restaurar o backup anterior ao uso perde explicitamente o uso da portaria e o histórico posterior, enquanto a
+evidência restaurada guarda o estado completo.
 
 ## Testes
 - Fase 1: `npm test` 167/167 (4 novos); `scripts/validar-postgres.mjs` passa; `scripts/validar-migracao-v9-postgres.mjs`
