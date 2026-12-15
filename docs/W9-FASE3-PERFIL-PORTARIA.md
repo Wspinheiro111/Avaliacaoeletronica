@@ -25,7 +25,12 @@ final esperada do schema (`user_version,8)` → `user_version,9)`); qualquer out
 ## Fase 3 — tela 21 com o perfil novo
 - A conta `portaria` opera a tela 21: painel, grupo, ler e confirmar crachá, registrar divergência, **decidir divergência** (impedir ou
   liberar com justificativa) e liberar o grupo. A organização (`coordenador`) continua podendo fazer tudo isso.
-- Só a organização: emitir crachás, imprimir crachás, criar conta de portaria e gerar novo PIN.
+- Só a organização: emitir crachás, criar conta de portaria e gerar novo PIN.
+- **Imprimir crachás** (`GET /api/fase3/portaria/:grupo/crachas`, página `/fase3/crachas`): organização **e entidade dona
+  do grupo**, como na etapa 3D (`docs/W9-FASE3-ETAPA-3D-SUBSTITUICAO-PORTARIA.md`); a conta de portaria e as outras
+  entidades não imprimem. Este PR não mudou essa regra (reauditoria do PR #20, P3-020-02: a versão anterior deste texto
+  dizia "só a organização", o que não corresponde ao código). Se o Will quiser impressão só pela organização, é uma regra
+  de negócio nova, que tira uma permissão que a entidade já tem: precisa da decisão dele antes de mudar.
 - **Lista fechada de rotas** (reauditoria do PR #20, P2-020-01): antes de qualquer rota da fase 3, `src/rotas.js`
   (`rotaDaPortaria`) confere se a conta `portaria` está numa das rotas da tela 21: `GET /api/fase3/portaria`,
   `GET /api/fase3/portaria/:grupo`, `POST .../:grupo/ler|confirmar|divergencia|liberar` e
@@ -107,7 +112,8 @@ a main foi mesclada neste PR (merge `d508d44`, sem reescrever o histórico) e os
   pessoa e documento (`POST .../confirmar` com `identidade: "confere"`). A conta `portaria` faz as duas coisas, como a
   organização. QR com etiqueta HMAC e origem (`qr`, `digitado`, `legado_nao_identificado`) valem igual para os dois perfis.
 - `operaPortaria` (portaria ou coordenador) protege painel, grupo, ler, confirmar, divergência, decidir e liberar; emitir e
-  imprimir crachás, contas e PIN seguem só com a organização.
+  imprimir crachás seguem fora da portaria (emitir, contas e PIN só com a organização; imprimir com a organização e a
+  entidade dona, regra da etapa 3D).
 - `deploy/importar-fase3.sh`: estrutura recuperável da main (P2-GERAL-04: backup antes de qualquer mudança, cada etapa só
   se faltar, permissões conferidas antes de gravar os marcadores) com as etapas deste PR (fase 1 v9 e `w9_fase3` v2).
   `sql/fase3-permissoes-conferir.sql` passou a conferir também `EXECUTE` em `f3_criar_conta_portaria`.

@@ -174,3 +174,21 @@ test('Portaria: dentro da tela 21, IDs de outro evento ou inexistentes não most
   }
   assert.deepEqual(contagem(), antes);
 });
+
+// Reauditoria do PR #20, P3-020-02: a regra de impressão de crachás da etapa 3D continua a mesma (organização e entidade
+// dona do grupo); a conta de portaria e outra entidade não imprimem. Este teste fixa a regra que a documentação descreve.
+test('Imprimir crachás: organização e entidade dona sim; portaria e outra entidade não (regra da etapa 3D, inalterada)', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG fictício A'), b = await env.aprovada('CTG fictício B');
+  const C = '/api/fase3/portaria/' + a.inscricao.id + '/crachas';
+  assert.equal((await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: null }, env.coord)).status, 200);
+  const nova = (await env.req('/api/fase3/portaria/contas', 'POST', { nome: 'Portão 1', login: 'portao1' }, env.coord)).dados;
+  const port = await env.login('portao1', nova.pin);
+  let r = await env.req(C, 'GET', undefined, env.coord);
+  assert.equal(r.status, 200); assert.ok(r.dados.crachas.length > 0);
+  r = await env.req(C, 'GET', undefined, a.token);
+  assert.equal(r.status, 200); assert.equal(r.dados.crachas.length, (await env.req(C, 'GET', undefined, env.coord)).dados.crachas.length);
+  assert.ok([403, 404].includes((await env.req(C, 'GET', undefined, b.token)).status), 'outra entidade não imprime');
+  r = await env.req(C, 'GET', undefined, port);
+  assert.equal(r.status, 403); assert.equal(r.dados.codigo, 'W9_FASE3_PORTARIA_FORA_DA_TELA');
+});
