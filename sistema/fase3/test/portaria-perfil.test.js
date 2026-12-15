@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { iniciar } from './apoio.js';
+import { passwordHash } from '../../fase1/src/fase1-db.js';
 
 test('Contas de portaria: só a organização cria, lista e reemite PIN; login repetido e dados inválidos recusados', async t => {
   const env = await iniciar(t); await env.abrir();
@@ -83,4 +84,93 @@ test('Conta de portaria opera a tela 21 (conferir, divergência, decidir, libera
     const x = await env.req(c, m, b, port);
     assert.ok([403, 404].includes(x.status), `${m} ${c} devolveu ${x.status}`);
   }
+});
+
+// Reauditoria do PR #20, P2-020-01: lista fechada. Toda rota da fase 3 fora da tela 21 é recusada para a portaria ANTES de
+// executar (403 W9_FASE3_PORTARIA_FORA_DA_TELA), por URL direta e com IDs reais; nada é gravado. Roda em SQLite e em PG.
+test('Portaria: lista fechada de rotas; tudo da fase 3 fora da tela 21 é recusado antes de executar', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG fictício A');
+  const ia = a.inscricao.id, P = '/api/fase3/portaria/' + ia;
+  const nova = (await env.req('/api/fase3/portaria/contas', 'POST', { nome: 'Portão 1', login: 'portao1' }, env.coord)).dados;
+  const port = await env.login('portao1', nova.pin);
+  assert.equal((await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: null }, env.coord)).status, 200);
+  const ordem = (await env.req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio' }, env.coord)).dados;
+  const idOrd = ordem?.id ?? 'ordem-inexistente';
+  const contagem = () => ['f3_historico', 'f3_portaria_leitura', 'f3_portaria_divergencia', 'f3_portaria_liberacao', 'f3_substituicao_config',
+    'f3_documento', 'f3_substituicao', 'f3_ordem', 'f3_inscricao', 'f3_cracha'].map(x => Number(env.db.prepare('SELECT count(*) AS n FROM ' + x).get().n));
+  const antes = contagem();
+  const fora = [
+    ['GET', '/api/fase3/substituicoes'], ['GET', '/api/fase3/substituicoes/config'], ['PUT', '/api/fase3/substituicoes/config', { limite: 9, versao: 0 }],
+    ['GET', '/api/fase3/substituicoes/anexos/x'], ['GET', '/api/fase3/inscricoes/' + ia + '/substituicoes'],
+    ['POST', '/api/fase3/inscricoes/' + ia + '/substituicoes', {}], ['POST', '/api/fase3/substituicoes/x/ajuste', {}],
+    ['POST', '/api/fase3/substituicoes/x/aprovar', {}], ['POST', '/api/fase3/substituicoes/x/cancelar', {}],
+    ['POST', '/api/fase3/portaria/crachas', { inscricao_id: ia }], ['GET', P + '/crachas'],
+    ['GET', '/api/fase3/portaria/contas'], ['POST', '/api/fase3/portaria/contas', { nome: 'X', login: 'xport' }],
+    ['POST', '/api/fase3/portaria/contas/' + nova.id + '/pin', {}], ['GET', '/api/fase3/portaria/crachas'], ['GET', '/api/fase3/portaria/divergencias'],
+    ['GET', '/api/fase3/documentos'], ['GET', '/api/fase3/documentos/x'], ['GET', '/api/fase3/inscricoes/' + ia + '/documentos'],
+    ['POST', '/api/fase3/inscricoes/' + ia + '/documentos/cartao_tradicionalista', {}],
+    ['POST', '/api/fase3/inscricoes/' + ia + '/documentos/cartao_tradicionalista/devolver', {}],
+    ['POST', '/api/fase3/inscricoes/' + ia + '/documentos/cartao_tradicionalista/aprovar', {}],
+    ['GET', '/api/fase3/ordens'], ['POST', '/api/fase3/ordens', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio' }],
+    ['GET', '/api/fase3/minha-ordem'], ['GET', '/api/fase3/telao/ordens'], ['GET', '/api/fase3/ordens/' + idOrd], ['PUT', '/api/fase3/ordens/' + idOrd, {}],
+    ...['sortear', 'desfazer', 'trocar', 'reiniciar', 'importar', 'publicar'].map(x => ['POST', '/api/fase3/ordens/' + idOrd + '/' + x, {}]),
+    ['GET', '/api/fase3/config'], ['PUT', '/api/fase3/config', { versao: 1, config: {} }],
+    ['GET', '/api/fase3/entidades'], ['POST', '/api/fase3/entidades', { nome: 'X', cidade: 'X', regiao: 'X', estado: 'RS', login: 'xxx1' }],
+    ['POST', '/api/fase3/entidades/' + a.id + '/pin', {}], ['GET', '/api/fase3/gestao'], ['GET', '/api/fase3/aprovadas'], ['GET', '/api/fase3/portal'],
+    ['POST', '/api/fase3/inscricoes', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }], ['GET', '/api/fase3/anexos/x'],
+    ['DELETE', '/api/fase3/inscricoes/' + ia + '/anexos/x', {}], ['GET', '/api/fase3/inscricoes/' + ia], ['GET', '/api/fase3/inscricoes/' + ia + '/historico'],
+    ['PUT', '/api/fase3/inscricoes/' + ia, {}], ...['enviar', 'anexos', 'devolver', 'aprovar', 'pagamento'].map(x => ['POST', '/api/fase3/inscricoes/' + ia + '/' + x, {}]),
+    // Caminhos da tela 21 com método errado e rotas inexistentes também ficam fora.
+    ['PUT', P, {}], ['DELETE', '/api/fase3/portaria'], ['POST', '/api/fase3/portaria', {}], ['GET', P + '/ler'], ['POST', P + '/outra', {}],
+    ['GET', '/api/fase3/nao-existe'],
+  ];
+  for (const [m, c, b] of fora) {
+    const r = await env.req(c, m, b, port);
+    assert.equal(r.status, 403, `${m} ${c} devolveu ${r.status}`);
+    assert.equal(r.dados.codigo, 'W9_FASE3_PORTARIA_FORA_DA_TELA', `${m} ${c}`);
+  }
+  assert.deepEqual(contagem(), antes, 'nenhuma rota recusada gravou nada');
+  // A sessão da portaria continua valendo e a tela 21 segue funcionando.
+  assert.equal((await env.req('/api/fase3/portaria', 'GET', undefined, port)).status, 200);
+  assert.equal((await env.req(P, 'GET', undefined, port)).status, 200);
+  // Os demais perfis não mudam: organização e entidade continuam lendo a configuração de substituições.
+  assert.equal((await env.req('/api/fase3/substituicoes/config', 'GET', undefined, env.coord)).status, 200);
+  assert.equal((await env.req('/api/fase3/substituicoes/config', 'GET', undefined, a.token)).status, 200);
+  assert.equal((await env.req('/api/fase3/portaria/contas', 'GET', undefined, env.coord)).status, 200);
+  // Login e logout da fase 1 continuam para a portaria.
+  assert.equal((await env.req('/api/logout', 'POST', {}, port)).status, 200);
+  assert.equal((await env.req('/api/fase3/portaria', 'GET', undefined, port)).status, 401);
+});
+
+test('Portaria: dentro da tela 21, IDs de outro evento ou inexistentes não mostram nem gravam nada', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG fictício A');
+  const ia = a.inscricao.id;
+  assert.equal((await env.req('/api/fase3/portaria/crachas', 'POST', { inscricao_id: null }, env.coord)).status, 200);
+  const g = (await env.req('/api/fase3/portaria/' + ia, 'GET', undefined, env.coord)).dados;
+  // Segundo evento fictício, com uma conta de portaria própria (inserida direto no banco, como o provisionamento faria).
+  env.db.prepare("INSERT INTO org VALUES('org-b','Organização fictícia B','SC')").run();
+  env.db.prepare("INSERT INTO regulamento VALUES('reg-b','org-b','2026','{}')").run();
+  env.db.prepare("INSERT INTO evento VALUES('evento-b','org-b','reg-b','Evento fictício B','Promotora B','Cidade B','Região B','SC','truncar')").run();
+  env.db.prepare('INSERT INTO usuario(id,evento_id,nome,login,hash,perfil,quesito) VALUES(?,?,?,?,?,?,NULL)')
+    .run('port-b', 'evento-b', 'Portão do evento B', 'portb', passwordHash('482913'), 'portaria');
+  const r0 = await env.req('/api/login', 'POST', { evento: 'evento-b', login: 'portb', pin: '482913' });
+  assert.equal(r0.status, 200); const portB = r0.dados.token;
+  const contagem = () => ['f3_historico', 'f3_portaria_leitura', 'f3_portaria_divergencia', 'f3_portaria_liberacao']
+    .map(x => Number(env.db.prepare('SELECT count(*) AS n FROM ' + x).get().n));
+  const antes = contagem();
+  assert.deepEqual((await env.req('/api/fase3/portaria', 'GET', undefined, portB)).dados.grupos, []);
+  for (const id of [ia, 'inscricao-inexistente']) {
+    const P = '/api/fase3/portaria/' + id;
+    for (const [m, c, b] of [['GET', P], ['POST', P + '/ler', { codigo: g.crachas[0].codigo }],
+      ['POST', P + '/confirmar', { codigo: g.crachas[0].codigo, identidade: 'confere' }],
+      ['POST', P + '/divergencia', { nome: 'Pessoa fictícia', detalhe: 'sem crachá na entrada' }], ['POST', P + '/liberar', { observacao: 'demais crachás conferidos por lista' }],
+      ['POST', P + '/divergencias/d-x/decidir', { acao: 'liberar', justificativa: 'conferida pelo documento' }]]) {
+      const r = await env.req(c, m, b, portB);
+      assert.ok([403, 404].includes(r.status), `${m} ${c} devolveu ${r.status}`);
+      assert.notEqual(r.dados.codigo, 'W9_FASE3_PORTARIA_FORA_DA_TELA', 'rota da tela 21: recusa vem da verificação interna');
+    }
+  }
+  assert.deepEqual(contagem(), antes);
 });

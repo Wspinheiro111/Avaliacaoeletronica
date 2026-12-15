@@ -46,6 +46,20 @@ const indisponivelPg = e => e instanceof AggregateError ? e.errors.some(indispon
 const ESPERA_ESCRITOR_MS = 1500;
 const LIMITE_JSON = 64000, LIMITE_ANEXO = Math.ceil(TAMANHO_MAX_ANEXO / 3) * 4 + 4000;
 
+// Reauditoria do PR #20, P2-020-01: a conta 'portaria' só alcança a tela 21. Lista FECHADA, conferida antes de qualquer
+// rota da fase 3; o que não está aqui recebe 403 sem executar nada. As verificações internas de cada função continuam
+// valendo (evento da sessão, perfil, situação do grupo). Emitir e imprimir crachás e as contas da portaria ficam de fora.
+const RESERVADOS_PORTARIA = new Set(['contas', 'crachas', 'divergencias']);
+const ROTAS_PORTARIA = [
+  ['GET', /^\/api\/fase3\/portaria$/],
+  ['GET', /^\/api\/fase3\/portaria\/([^/]+)$/],
+  ['POST', /^\/api\/fase3\/portaria\/([^/]+)\/(?:ler|confirmar|divergencia|liberar)$/],
+  ['POST', /^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/[^/]+\/decidir$/],
+];
+export function rotaDaPortaria(metodo, caminho) {
+  return ROTAS_PORTARIA.some(([m, re]) => { const x = m === metodo && caminho.match(re); return !!x && !RESERVADOS_PORTARIA.has(x[1] ?? ''); });
+}
+
 // relogio: só para teste (prazos). Em operação é Date.now.
 export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, segredo }) {
   const chaveCracha = chaveCrachas(segredo);  // P3-GERAL-11: sem segredo, a fase 3 não sobe (fail-closed)
@@ -86,6 +100,7 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, seg
     if (!path.startsWith('/api/fase3/')) return false;
     try {
       const u = leitura(() => usuarioDaSessao(db, req));
+      if (u.perfil === 'portaria' && !rotaDaPortaria(m, path)) fail(403, 'A conta da portaria só opera a tela 21', { code: 'W9_FASE3_PORTARIA_FORA_DA_TELA' });
       const ins = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)(\/enviar|\/devolver|\/aprovar|\/pagamento|\/historico|\/anexos)?$/);
       const anx = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/anexos\/([^/]+)$/);
       const dl = path.match(/^\/api\/fase3\/anexos\/([^/]+)$/);

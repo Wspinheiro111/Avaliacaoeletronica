@@ -26,6 +26,13 @@ final esperada do schema (`user_version,8)` → `user_version,9)`); qualquer out
 - A conta `portaria` opera a tela 21: painel, grupo, ler e confirmar crachá, registrar divergência, **decidir divergência** (impedir ou
   liberar com justificativa) e liberar o grupo. A organização (`coordenador`) continua podendo fazer tudo isso.
 - Só a organização: emitir crachás, imprimir crachás, criar conta de portaria e gerar novo PIN.
+- **Lista fechada de rotas** (reauditoria do PR #20, P2-020-01): antes de qualquer rota da fase 3, `src/rotas.js`
+  (`rotaDaPortaria`) confere se a conta `portaria` está numa das rotas da tela 21: `GET /api/fase3/portaria`,
+  `GET /api/fase3/portaria/:grupo`, `POST .../:grupo/ler|confirmar|divergencia|liberar` e
+  `POST .../:grupo/divergencias/:id/decidir`. Qualquer outra rota da fase 3 (inclusive `GET /api/fase3/substituicoes/config`,
+  URLs diretas, métodos trocados e rotas inexistentes) devolve 403 `W9_FASE3_PORTARIA_FORA_DA_TELA` sem executar nada.
+  As verificações internas continuam: grupo de outro evento ou inexistente segue recusado pela própria função (404).
+  Os demais perfis não mudam. Testes em SQLite e PostgreSQL: `test/portaria-perfil.test.js`.
 - Contas: `GET/POST /api/fase3/portaria/contas` (`nome`, `login`) e `POST /api/fase3/portaria/contas/:id/pin`. O PIN volta uma
   vez e não é guardado; o novo PIN derruba as sessões abertas da conta. Criação e novo PIN vão para o histórico.
 - Tela: a organização vê o cartão "Contas da portaria"; a conta de portaria não vê emitir/imprimir crachás, contas nem os
