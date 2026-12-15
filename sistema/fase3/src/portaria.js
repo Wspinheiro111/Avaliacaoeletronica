@@ -1,6 +1,7 @@
 // Etapa 3D: portaria (tela 21). Conferência dos crachás do grupo contra a lista VIGENTE aprovada (inscrição + substituições).
-// Não há perfil de portaria na fase 1: quem opera a portaria é a organização (perfil 'coordenador'). Criar um perfil
-// próprio exige alterar a fase 1 e fica para alinhamento.
+// Quem opera a portaria: a conta de perfil 'portaria' (fase 1 v9, autorizado pelo Will em 13/12/2026) ou a organização
+// (perfil 'coordenador'). A portaria lê e confirma crachás, registra e decide divergências e libera o grupo. Emitir
+// crachás e criar/reemitir PIN das contas de portaria continua só com a organização.
 // Crachá: um por pessoa da lista (patrão, instrutor, dançarinos, músicos), número sequencial no evento, código
 // "W9-CRACHA:0412" impresso em QR. Quem sai numa substituição tem o crachá INATIVADO (nunca apagado) e quem entra ganha outro.
 // Leituras, divergências e a liberação do grupo ficam registradas; decisão de divergência e liberação são imutáveis.
@@ -14,13 +15,15 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import QRCode from '../../fase1/vendor/qr/index.js';
 import niveisQR from '../../fase1/vendor/qr/QRErrorCorrectLevel.js';
-import { id, now } from '../../fase1/src/fase1-db.js';
+import { id, now, passwordHash } from '../../fase1/src/fase1-db.js';
 import { fail, ensure } from './erros.js';
 import { normalizarDocumento } from './conferencia.js';
-import { linha, historico, coordenacao } from './inscricao.js';
+import { linha, historico, coordenacao, LOGIN, novoPin } from './inscricao.js';
+import { criarContaPortaria } from './esquema.js';
 import { dancarinosVigentes } from './vigente.js';
 
 export const CODIGO_PORTARIA = 'W9_FASE3_PORTARIA', CODIGO_QR = 'W9_FASE3_CRACHA_QR';
+export const operaPortaria = u => { if (!['portaria', 'coordenador'].includes(u.perfil)) fail(403, 'Somente a portaria ou a organização'); };
 export const FUNCOES = { peao: 'Peão', prenda: 'Prenda', musico: 'Músico', patrao: 'Patrão', instrutor: 'Instrutor' };
 const get = (db, sql, ...a) => db.prepare(sql).get(...a);
 const all = (db, sql, ...a) => db.prepare(sql).all(...a);
@@ -77,8 +80,9 @@ export function sincronizarCrachas(db, u, r, motivo, criar = false) {
   return { emitidos, inativados };
 }
 
+// Quem chama já conferiu o perfil (operaPortaria ou coordenacao): aqui só o evento e a situação.
 const aprovadaDoEvento = (db, u, inscricaoId) => {
-  const r = linha(db, u, inscricaoId);
+  const r = get(db, 'SELECT * FROM f3_inscricao WHERE id=? AND evento_id=?', inscricaoId, u.evento_id) ?? fail(404, 'Inscrição não encontrada');
   if (r.situacao !== 'aprovada') fail(409, 'Portaria só para inscrição aprovada', { code: CODIGO_PORTARIA });
   return r;
 };
@@ -109,7 +113,7 @@ const origensDasLeituras = (db, r) => new Map(all(db, "SELECT detalhe FROM f3_hi
   .map(h => JSON.parse(h.detalhe)).map(d => [d.codigo, d.origem === 'qr' || d.origem === 'digitado' ? d.origem : ORIGEM_LEGADA]));
 
 export function portariaDoGrupo(db, u, inscricaoId) {
-  coordenacao(u);
+  operaPortaria(u);
   const r = aprovadaDoEvento(db, u, inscricaoId);
   const e = get(db, 'SELECT nome,cidade,regiao FROM f3_entidade WHERE id=?', r.entidade_id);
   const origens = origensDasLeituras(db, r);
@@ -129,7 +133,7 @@ export function portariaDoGrupo(db, u, inscricaoId) {
 }
 
 export function painelPortaria(db, u) {
-  coordenacao(u);
+  operaPortaria(u);
   const linhas = all(db, `SELECT i.id,i.modalidade,i.categoria,e.nome entidade,e.cidade,e.regiao,
       (SELECT COUNT(*) FROM f3_cracha c WHERE c.inscricao_id=i.id AND c.ativo=1) total,
       (SELECT COUNT(*) FROM f3_cracha c JOIN f3_portaria_leitura l ON l.evento_id=c.evento_id AND l.cracha_numero=c.numero WHERE c.inscricao_id=i.id AND c.ativo=1) conferidos,
@@ -172,7 +176,7 @@ function crachaLido(db, u, r, codigoLido, chave) {
 }
 
 export function lerCracha(db, u, inscricaoId, b, chave) {
-  coordenacao(u);
+  operaPortaria(u);
   ensure(chavesExatas(b, ['codigo']), 400, 'Informe o código do crachá');
   const r = aprovadaDoEvento(db, u, inscricaoId); exigirNaoLiberado(db, r);
   const { c, cracha } = crachaLido(db, u, r, b.codigo, chave), codigo = cracha.codigo;
@@ -192,7 +196,7 @@ export function lerCracha(db, u, inscricaoId, b, chave) {
 // O operador olhou a pessoa e o documento e confirma que é quem está no crachá. Só então a conferência é gravada,
 // com a origem (QR autenticado ou número digitado).
 export function confirmarCracha(db, u, inscricaoId, b, chave) {
-  coordenacao(u);
+  operaPortaria(u);
   ensure(chavesExatas(b, ['codigo', 'identidade']), 400, 'Informe o código do crachá e identidade: "confere"');
   ensure(b.identidade === 'confere', 400, 'Confirme que conferiu a pessoa e o documento (identidade: "confere"); se não confere, registre divergência');
   const r = aprovadaDoEvento(db, u, inscricaoId); exigirNaoLiberado(db, r);
@@ -206,7 +210,7 @@ export function confirmarCracha(db, u, inscricaoId, b, chave) {
 
 // Divergência registrada à mão: pessoa sem crachá, nome que não confere, etc.
 export function registrarDivergencia(db, u, inscricaoId, b) {
-  coordenacao(u);
+  operaPortaria(u);
   ensure(chavesExatas(b, ['nome', 'detalhe']), 400, 'Informe nome e detalhe');
   ensure(texto(b.nome, 120) && texto(b.detalhe, 500, 5), 400, 'Nome (até 120) e detalhe (5 a 500 caracteres)');
   const r = aprovadaDoEvento(db, u, inscricaoId); exigirNaoLiberado(db, r);
@@ -219,7 +223,7 @@ export function registrarDivergencia(db, u, inscricaoId, b) {
 
 // Impedir entrada, ou liberar com justificativa. Decisão imutável.
 export function decidirDivergencia(db, u, inscricaoId, divergenciaId, b) {
-  coordenacao(u);
+  operaPortaria(u);
   ensure(chavesExatas(b, ['acao', 'justificativa']), 400, 'Informe acao e justificativa');
   ensure(['impedir', 'liberar'].includes(b.acao), 400, 'Ação: impedir ou liberar');
   ensure(b.acao === 'impedir' ? (b.justificativa === null || texto(b.justificativa, 500)) : texto(b.justificativa, 500, 5), 400,
@@ -235,7 +239,7 @@ export function decidirDivergencia(db, u, inscricaoId, divergenciaId, b) {
 
 // Libera o grupo para o tablado: sem divergência aberta; quem faltou conferir exige observação. Uma vez só.
 export function liberarGrupo(db, u, inscricaoId, b) {
-  coordenacao(u);
+  operaPortaria(u);
   ensure(chavesExatas(b, ['observacao']), 400, 'Informe observacao (ou vazio)');
   ensure(b.observacao === null || texto(b.observacao, 1000), 400, 'Observação com até 1000 caracteres');
   const r = aprovadaDoEvento(db, u, inscricaoId); exigirNaoLiberado(db, r);
@@ -249,4 +253,36 @@ export function liberarGrupo(db, u, inscricaoId, b) {
   db.prepare('INSERT INTO f3_portaria_liberacao VALUES(?,?,?,?,?,?)').run(r.id, u.evento_id, JSON.stringify(resumo), obs, u.id, now());
   historico(db, u, r.id, 'portaria_grupo_liberado', { ...resumo, observacao: obs });
   return portariaDoGrupo(db, u, r.id);
+}
+
+// ---------------------------------------------------------------- contas da portaria (só a organização)
+
+const texto120 = v => texto(v, 120);
+export function listarContasPortaria(db, u) {
+  coordenacao(u);
+  return all(db, "SELECT id,nome,login FROM usuario WHERE evento_id=? AND perfil='portaria' ORDER BY nome,id", u.evento_id);
+}
+
+// Cria a conta de perfil 'portaria' (login da fase 1). O PIN volta UMA vez e não é guardado.
+export function criarContaDaPortaria(db, u, b) {
+  coordenacao(u);
+  ensure(chavesExatas(b, ['nome', 'login']), 400, 'Informe nome e login');
+  ensure(texto120(b.nome), 400, 'Nome obrigatório (até 120 caracteres)');
+  ensure(typeof b.login === 'string' && LOGIN.test(b.login), 400, 'Login: 3 a 40 caracteres, letras minúsculas, números, ponto, hífen ou sublinhado');
+  if (get(db, 'SELECT 1 FROM usuario WHERE evento_id=? AND login=?', u.evento_id, b.login)) fail(409, 'Login já usado neste evento');
+  const pin = novoPin(), usuarioId = id();
+  criarContaPortaria(db, { id: usuarioId, eventoId: u.evento_id, nome: b.nome.trim(), login: b.login, hash: passwordHash(pin) });
+  historico(db, u, null, 'portaria_conta_criada', { usuario_id: usuarioId, login: b.login });
+  return { id: usuarioId, nome: b.nome.trim(), login: b.login, pin, aviso: 'Entregue o PIN à pessoa da portaria. Ele não é mostrado de novo.' };
+}
+
+// Novo PIN para a conta de portaria (perdeu o anterior, ou troca de pessoa). Encerra as sessões abertas dessa conta.
+export function reemitirPinPortaria(db, u, usuarioId) {
+  coordenacao(u);
+  const c = get(db, "SELECT id FROM usuario WHERE id=? AND evento_id=? AND perfil='portaria'", usuarioId, u.evento_id) ?? fail(404, 'Conta de portaria não encontrada');
+  const pin = novoPin();
+  db.prepare('UPDATE usuario SET hash=? WHERE id=? AND evento_id=? AND perfil=?').run(passwordHash(pin), c.id, u.evento_id, 'portaria');
+  db.prepare('DELETE FROM sessao WHERE usuario_id=?').run(c.id);
+  historico(db, u, null, 'portaria_pin_reemitido', { usuario_id: c.id });
+  return { id: c.id, pin, aviso: 'PIN anterior e sessões abertas dessa conta foram invalidados.' };
 }

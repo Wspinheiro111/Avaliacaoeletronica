@@ -24,7 +24,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   after(() => amb.limpar());
   const abrir = () => openPostgres(amb.dsn);
 
-  test('Schema w9_fase2 confere com o manifesto e a fase 1 continua íntegra (manifesto v8 intacto)', t => {
+  test('Schema w9_fase2 confere com o manifesto e a fase 1 continua íntegra (manifesto v9 intacto)', t => {
     const db = abrir(); // a fase 1 mede w9_avaliacao ao abrir: falharia se w9_fase2 alterasse o schema dela
     t.after(() => db.close());
     const info = verificarSchemaFase2(db);

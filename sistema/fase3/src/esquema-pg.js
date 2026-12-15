@@ -1,13 +1,13 @@
 // Fase 3 no runtime PostgreSQL da fase 1 (schema próprio w9_fase3, sql/fase3-postgres.sql). Mesmo modelo da fase 2:
 // o runtime só executa DML; ao montar, a fase 3 MEDE o schema aplicado contra o manifesto versionado
-// (sql/schema-fase3-postgres-v1.json) e recusa o banco se divergir. As consultas de medição são as da fase 2, apontadas
+// (sql/schema-fase3-postgres-v2.json) e recusa o banco se divergir. As consultas de medição são as da fase 2, apontadas
 // para w9_fase3.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { CONSULTAS as CONSULTAS_F2 } from '../../fase2/src/esquema-pg.js';
 
 export const SCHEMA = 'w9_fase3';
-export const MANIFESTO = JSON.parse(readFileSync(new URL('../sql/schema-fase3-postgres-v1.json', import.meta.url), 'utf8'));
+export const MANIFESTO = JSON.parse(readFileSync(new URL('../sql/schema-fase3-postgres-v2.json', import.meta.url), 'utf8'));
 export const CONSULTAS = Object.fromEntries(Object.entries(CONSULTAS_F2).map(([k, v]) => {
   const sql = v.replaceAll("'w9_fase2'", "'" + SCHEMA + "'");
   if (sql === v) throw Error('Consulta de medição da fase 2 sem o nome do schema: ' + k);
@@ -44,7 +44,7 @@ export function verificarSchemaFase3(db) {
 //  * arquivo (Buffer) vai como texto base64 e a coluna conteudo volta como Buffer.
 export function adaptadorPg(tabelas) {
   const nomes = new RegExp('\\b(' + [...tabelas].sort((a, b) => b.length - a.length).join('|') + ')\\b', 'g');
-  const qualificar = sql => sql.replace(nomes, SCHEMA + '.$1').replace(/\bf3_criar_conta_entidade\b/g, SCHEMA + '.f3_criar_conta_entidade').replace(/\browid\b/g, 'seq');
+  const qualificar = sql => sql.replace(nomes, SCHEMA + '.$1').replace(/\bf3_criar_conta_(entidade|portaria)\b/g, SCHEMA + '.f3_criar_conta_$1').replace(/\browid\b/g, 'seq');
   const param = v => (v instanceof Uint8Array ? Buffer.from(v).toString('base64') : v);
   const linha = r => (r && typeof r.conteudo === 'string' ? { ...r, conteudo: Buffer.from(r.conteudo, 'base64') } : r);
   return { qualificar, preparar: (alvo, sql) => {

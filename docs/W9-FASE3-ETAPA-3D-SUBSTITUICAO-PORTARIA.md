@@ -7,7 +7,7 @@ muda a lista de quem precisa de cartão tradicionalista e a portaria confere ess
 
 - Will (04/12/2026): a categoria **não** é validada pela idade. A idade só exige a **autorização do responsável** de quem tem menos de 18 anos na data de referência. A substituição segue a mesma regra.
 - Will (12/12/2026): o único documento do grupo é o cartão tradicionalista, um por dançarino, com o nº no MTG (3C). Quem entra numa substituição passa a precisar do cartão dele.
-- Não há perfil de portaria (nem de fiscal) na fase 1. A portaria é operada pela **organização** (perfil `coordenador`). Um perfil próprio exige mexer na fase 1 e fica para alinhamento.
+- **Atualizado em 13/12/2026:** a fase 1 ganhou o perfil `portaria` (schema v9, escolha do Will). A tela 21 é operada pela conta de portaria ou pela organização; emitir crachás e cuidar das contas segue só com a organização. Detalhes em `docs/W9-FASE3-PERFIL-PORTARIA.md`. (Texto original: não havia perfil de portaria; a organização operava a portaria.)
 
 ## Lista vigente do grupo
 
@@ -62,14 +62,14 @@ Ao aprovar: a lista vigente muda, o cartão de quem entrou passa a ser pedido na
 | GET | `/api/fase3/substituicoes` | coordenador (painel) |
 | GET/PUT | `/api/fase3/substituicoes/config` (`limite` ou `null`, `versao`) | coordenador |
 | GET | `/api/fase3/substituicoes/anexos/:anexoId` | entidade dona, coordenador |
-| GET | `/api/fase3/portaria` | coordenador (painel) |
+| GET | `/api/fase3/portaria` | portaria, coordenador (painel) |
 | POST | `/api/fase3/portaria/crachas` (`inscricao_id` ou `null` para todas) | coordenador |
-| GET | `/api/fase3/portaria/:inscricaoId` | coordenador |
+| GET | `/api/fase3/portaria/:inscricaoId` | portaria, coordenador |
 | GET | `/api/fase3/portaria/:inscricaoId/crachas` | entidade dona, coordenador (impressão) |
-| POST | `/api/fase3/portaria/:inscricaoId/ler` (`codigo`) | coordenador |
-| POST | `/api/fase3/portaria/:inscricaoId/divergencia` (`nome`, `detalhe`) | coordenador |
-| POST | `/api/fase3/portaria/:inscricaoId/divergencias/:id/decidir` (`acao` impedir/liberar, `justificativa`) | coordenador |
-| POST | `/api/fase3/portaria/:inscricaoId/liberar` (`observacao` ou `null`) | coordenador |
+| POST | `/api/fase3/portaria/:inscricaoId/ler` (`codigo`) | portaria, coordenador |
+| POST | `/api/fase3/portaria/:inscricaoId/divergencia` (`nome`, `detalhe`) | portaria, coordenador |
+| POST | `/api/fase3/portaria/:inscricaoId/divergencias/:id/decidir` (`acao` impedir/liberar, `justificativa`) | portaria, coordenador |
+| POST | `/api/fase3/portaria/:inscricaoId/liberar` (`observacao` ou `null`) | portaria, coordenador |
 
 Conflito de versão: 409 `W9_FASE3_CONFLITO`. Regra da substituição: 409/422 `W9_FASE3_SUBSTITUICAO` (422 traz os itens bloqueantes em `detalhes`). Regra da portaria: 409/422 `W9_FASE3_PORTARIA`.
 

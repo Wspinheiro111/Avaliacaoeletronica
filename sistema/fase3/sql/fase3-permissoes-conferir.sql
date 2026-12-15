@@ -25,4 +25,5 @@ SELECT (
   AND has_sequence_privilege(:'runtime_role', 'w9_fase3.f3_substituicao_seq_seq', 'USAGE')
   AND has_sequence_privilege(:'runtime_role', 'w9_fase3.f3_portaria_divergencia_seq_seq', 'USAGE')
   AND has_function_privilege(:'runtime_role', 'w9_fase3.f3_criar_conta_entidade(text, text, text, text, text)', 'EXECUTE')
+  AND has_function_privilege(:'runtime_role', 'w9_fase3.f3_criar_conta_portaria(text, text, text, text, text)', 'EXECUTE') -- v2 (perfil portaria)
 );

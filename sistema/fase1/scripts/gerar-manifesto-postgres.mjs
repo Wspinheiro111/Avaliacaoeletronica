@@ -28,7 +28,7 @@ try{
   options:'-c search_path=pg_catalog,w9_avaliacao,pg_temp -c standard_conforming_strings=on'});
  await client.connect();
  const hashes=await medirSchema(client);
- console.log(JSON.stringify({schema:8,postgresql:{[major]:hashes}},null,2));
+ console.log(JSON.stringify({schema:9,postgresql:{[major]:hashes}},null,2));
 }finally{
  await client?.end();
  papel?.close();

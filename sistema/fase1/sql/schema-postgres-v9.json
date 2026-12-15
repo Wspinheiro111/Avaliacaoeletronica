@@ -1,10 +1,10 @@
 {
-  "schema": 8,
+  "schema": 9,
   "postgresql": {
     "16": {
       "tabelas": "c7b102e3bdf0287cb73a9be409e54dacefb506e57631e7dd57c519ede909a16f",
       "colunas": "669bf1a15bdc77a4907d3d46ea2dee325b807b2b4cc96855dce430391066119f",
-      "restricoes": "3f72ebb44db2bae859b9c1459f7f9db2ad9f7209929dcededddf576be3a2c9b0",
+      "restricoes": "f9201fb5498c59c03961612e5189664b760e31ce22e2525722367c13d31266b7",
       "indices": "ba3cf2692cb07b112f1a33a494352c6c286850f64a0f046a532c565104c20da6",
       "gatilhos": "90242049421d04d6be7665684787de3a6450174fcba24cb953b093c18677ea48",
       "gatilhos_internos": "33989ece9ee5d7368cc0dd1bc563edc8ac8eff12d154157498ae2745a620a6a2",

@@ -4,20 +4,26 @@
 import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, dataHora, ROTULO_CATEGORIA } from './fase3.js';
 
 const MODALIDADE = { dancas_tradicionais: 'Danças tradicionais', entrada_saida: 'Entrada e saída', dancas_salao: 'Danças de salão' };
-let painel = null, sel = null, grupo = null, mensagem = null, ocupado = false, geracao = 0, codigo = '', justificativas = {}, observacao = '', manual = { nome: '', detalhe: '' };
+let painel = null, contas = null, pinNovo = null, contaForm = { nome: '', login: '' }, perfil = '', sel = null, grupo = null, mensagem = null, ocupado = false, geracao = 0, codigo = '', justificativas = {}, observacao = '', manual = { nome: '', detalhe: '' };
 // Reauditoria P3-GERAL-11: ler identifica; a entrada só é registrada quando o operador confirma a pessoa e o documento.
 let identificando = null;
 
 $('#sair').addEventListener('click', sair);
-document.addEventListener('w9-sessao-perdida', () => { painel = null; grupo = null; geracao++; });
-exigirLogin(['coordenador'], s => { $('#usuario').textContent = 'Portaria · ' + s.nome; carregar(); });
+document.addEventListener('w9-sessao-perdida', () => { painel = null; grupo = null; contas = null; pinNovo = null; geracao++; });
+// Perfil 'portaria' (fase 1 v9) opera a conferência; a organização também, e só ela emite crachás e cuida das contas.
+exigirLogin(['portaria', 'coordenador'], s => {
+  perfil = s.perfil;
+  $('#usuario').textContent = 'Portaria · ' + s.nome;
+  for (const a of document.querySelectorAll('[data-so-organizacao]')) a.hidden = perfil !== 'coordenador';
+  carregar();
+});
 
 async function carregar() {
   const minha = ++geracao;
   try {
-    const p = await api('fase3/portaria');
+    const [p, c] = await Promise.all([api('fase3/portaria'), perfil === 'coordenador' ? api('fase3/portaria/contas') : null]);
     if (minha !== geracao) return;
-    painel = p; $('#conexao').textContent = '● sincronizado';
+    painel = p; contas = c; $('#conexao').textContent = '● sincronizado';
     if (sel && p.grupos.some(g => g.id === sel)) { const g = await api('fase3/portaria/' + sel); if (minha !== geracao) return; grupo = g; }
     else { sel = null; grupo = null; }
     desenhar();
@@ -33,7 +39,7 @@ async function abrir(id) {
 async function acao(fn, texto, depois) {
   if (ocupado) return;
   ocupado = true; desenhar();
-  try { const r = await fn(); mensagem = { tipo: r?.resultado === 'divergencia' ? 'erro' : 'sucesso', texto: typeof texto === 'function' ? texto(r) : texto }; depois?.(); }
+  try { const r = await fn(); mensagem = { tipo: r?.resultado === 'divergencia' ? 'erro' : 'sucesso', texto: typeof texto === 'function' ? texto(r) : texto }; depois?.(r); }
   catch (e) { if (e.descartada) return; mensagem = { tipo: 'erro', texto: e.message }; }
   finally { ocupado = false; }
   await carregar();
@@ -46,7 +52,7 @@ function desenhar() {
   if (!painel || !sessao()) return;
   const msg = mensagem ? h('div', { class: mensagem.tipo, id: 'mensagem' }, mensagem.texto) : null; mensagem = null;
   const grupos = h('div', { class: 'card' }, h('div', { class: 'linha' }, h('h2', {}, 'Grupos aprovados'), h('span', { class: 'grow' }),
-      h('button', { type: 'button', class: 'sec', id: 'emitir-todos', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: null }), r => r.emitidos + ' crachá(s) emitido(s), ' + r.inativados + ' inativado(s).') }, 'Emitir crachás')),
+      perfil !== 'coordenador' ? null : h('button', { type: 'button', class: 'sec', id: 'emitir-todos', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: null }), r => r.emitidos + ' crachá(s) emitido(s), ' + r.inativados + ' inativado(s).') }, 'Emitir crachás')),
     h('div', { class: 'muted' }, painel.liberados + ' de ' + painel.grupos.length + ' liberado(s) para o tablado' + (painel.semCrachas ? ' · ' + painel.semCrachas + ' sem crachás' : '')),
     painel.grupos.length ? h('table', { id: 'grupos' }, h('tr', {}, ['Grupo', 'Conferidos', 'Divergências', 'Situação'].map(t => h('th', {}, t))),
       painel.grupos.map(g => h('tr', { class: 'clicavel' + (g.id === sel ? ' sel' : ''), 'data-inscricao': g.id, onclick: () => abrir(g.id) },
@@ -55,7 +61,23 @@ function desenhar() {
         h('td', { class: 'num' }, g.abertas ? String(g.abertas) : '—'),
         h('td', {}, g.liberado_em ? h('span', { class: 'tag t-ok' }, 'liberado') : h('span', { class: 'tag t-conferir' }, 'na portaria')))))
       : h('div', { class: 'muted' }, 'Nenhuma inscrição aprovada.'));
-  limpar($('#conteudo'), msg, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, grupos, conferencia()), lateral()));
+  limpar($('#conteudo'), msg, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, grupos, conferencia(), telaContas()), lateral()));
+}
+
+// Contas de perfil 'portaria': só a organização vê. O PIN aparece uma vez.
+function telaContas() {
+  if (perfil !== 'coordenador' || !contas) return null;
+  const campo = (k, t) => { const i = h('input', { name: k, placeholder: t, maxlength: k === 'login' ? 40 : 120, disabled: ocupado, oninput: e => { contaForm[k] = e.target.value; } }); i.value = contaForm[k]; return i; };
+  return h('div', { class: 'card', id: 'contas-portaria' }, h('h2', {}, 'Contas da portaria'),
+    h('div', { class: 'muted' }, 'Quem trabalha na portaria entra com essas contas e só vê esta tela: conferir crachás, decidir divergências e liberar o grupo.'),
+    pinNovo ? h('div', { class: 'card', id: 'pin-portaria' }, h('b', {}, 'Acesso de ' + pinNovo.nome), h('p', {}, `Evento ${sessao()?.evento ?? ''} · login ${pinNovo.login} · PIN:`), h('div', { class: 'pin' }, pinNovo.pin),
+      h('p', { class: 'muted' }, 'Entregue com o endereço /fase3/portaria. O PIN não aparece de novo.'), h('button', { type: 'button', class: 'sec', onclick: () => { pinNovo = null; desenhar(); } }, 'Já anotei')) : null,
+    contas.length ? h('table', { id: 'contas' }, h('tr', {}, ['Nome', 'Login', ''].map(t => h('th', {}, t))),
+      contas.map(c => h('tr', { 'data-conta': c.id }, h('td', {}, c.nome), h('td', {}, c.login),
+        h('td', {}, h('button', { type: 'button', class: 'sec', disabled: ocupado, onclick: () => { if (confirm('Gerar novo PIN para ' + c.nome + '? O anterior deixa de valer.')) acao(() => api('fase3/portaria/contas/' + c.id + '/pin', 'POST', {}), 'Novo PIN gerado.', r => { pinNovo = { nome: c.nome, login: c.login, pin: r.pin }; }); } }, 'Novo PIN')))))
+      : h('div', { class: 'muted' }, 'Nenhuma conta de portaria.'),
+    h('div', { class: 'linha', style: 'margin-top:8px;gap:6px' }, campo('nome', 'Nome'), campo('login', 'Login'),
+      h('button', { type: 'button', id: 'criar-conta-portaria', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/contas', 'POST', { nome: contaForm.nome, login: contaForm.login.trim() }), 'Conta de portaria criada.', r => { pinNovo = { nome: r.nome, login: r.login, pin: r.pin }; contaForm = { nome: '', login: '' }; }) }, 'Criar conta')));
 }
 
 function conferencia() {
@@ -70,8 +92,11 @@ function conferencia() {
   const naoConfere = () => { manual = { nome: idt.cracha.nome, detalhe: 'Pessoa ou documento não confere com o crachá ' + idt.cracha.codigo + (idt.cracha.origem === 'digitado' ? ' (número digitado)' : '') }; identificando = null; desenhar(); $('#div-detalhe')?.focus(); };
   return h('div', { class: 'card', id: 'conferencia' },
     h('div', { class: 'linha' }, h('h2', {}, g.inscricao.entidade + ' · ' + (MODALIDADE[g.inscricao.modalidade] ?? g.inscricao.modalidade) + ' · ' + (ROTULO_CATEGORIA[g.inscricao.categoria] ?? g.inscricao.categoria)),
-      h('span', { class: 'grow' }), h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Imprimir crachás')),
-    g.total ? null : h('div', { class: 'aviso' }, 'Grupo sem crachás. ', h('button', { type: 'button', class: 'sec', id: 'emitir-grupo', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: g.inscricao.id }), r => r.emitidos + ' crachá(s) emitido(s).') }, 'Emitir crachás deste grupo')),
+      h('span', { class: 'grow' }), perfil !== 'coordenador' ? null : h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Imprimir crachás')),
+    // Reauditoria do PR #20, P3-020-01: emitir crachás é só da organização; a portaria vê o aviso para pedir a emissão.
+    g.total ? null : perfil === 'coordenador'
+      ? h('div', { class: 'aviso', id: 'grupo-sem-crachas' }, 'Grupo sem crachás. ', h('button', { type: 'button', class: 'sec', id: 'emitir-grupo', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: g.inscricao.id }), r => r.emitidos + ' crachá(s) emitido(s).') }, 'Emitir crachás deste grupo'))
+      : h('div', { class: 'aviso', id: 'grupo-sem-crachas' }, 'Grupo sem crachás. Peça à organização do evento que emita os crachás deste grupo antes de conferir.'),
     liberado ? null : h('form', { class: 'linha', id: 'form-ler', onsubmit: ler, style: 'margin:8px 0' }, campo, h('button', { type: 'submit', id: 'ler', disabled: ocupado }, 'Ler')),
     idt && !liberado ? h('div', { class: idt.cracha.origem === 'digitado' ? 'aviso' : 'card', id: 'identificar', style: 'border:2px solid #1f4d3a' },
       h('div', {}, h('b', { style: 'font-size:1.2em' }, idt.cracha.nome), ' · ' + idt.cracha.funcaoNome + ' · crachá ' + idt.cracha.codigo),
@@ -110,7 +135,7 @@ function lateral() {
       h('div', { class: 'muted' }, (d.codigo ? d.codigo + ' · ' : '') + d.detalhe + ' · ' + dataHora(d.criado_em)),
       d.situacao === 'aberta' ? h('div', { style: 'display:grid;gap:8px;margin-top:8px' },
         h('div', { class: 'acoes' },
-          g.substituicoes ? h('a', { class: 'pill', href: '/fase3/substituicoes?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, 'Ver substituição') : null,
+          g.substituicoes && perfil === 'coordenador' ? h('a', { class: 'pill', href: '/fase3/substituicoes?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, 'Ver substituição') : null,
           h('button', { type: 'button', class: 'sec', 'data-impedir': d.id, disabled: ocupado, onclick: () => decidir(d, 'impedir') }, 'Impedir entrada')),
         just(d),
         h('button', { type: 'button', 'data-liberar': d.id, disabled: ocupado, onclick: () => decidir(d, 'liberar') }, 'Liberar com justificativa'))

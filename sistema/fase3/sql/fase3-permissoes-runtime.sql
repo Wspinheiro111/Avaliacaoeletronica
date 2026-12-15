@@ -1,4 +1,4 @@
--- Executar como proprietário do schema, com -v runtime_role=<papel existente>, depois de fase3-postgres.sql e das permissões
+-- Executar como proprietário do schema, com -v runtime_role=<papel existente>, depois de fase3-postgres.sql, fase3-postgres-v2.sql e das permissões
 -- da fase 1 (o papel precisa de SELECT em w9_avaliacao para os gatilhos). Nada em w9_avaliacao nem em w9_fase2 muda.
 -- O papel de runtime recebe SELECT e INSERT; UPDATE só onde a fase 3 atualiza estado (as regras de imutabilidade continuam
 -- nos gatilhos); DELETE só nas posições de uma ordem ainda aberta. Nunca TRUNCATE nem DDL.
@@ -13,4 +13,5 @@ GRANT DELETE ON w9_fase3.f3_ordem_posicao TO :"runtime_role";
 GRANT USAGE ON SEQUENCE w9_fase3.f3_historico_seq_seq, w9_fase3.f3_ordem_registro_seq_seq,
     w9_fase3.f3_substituicao_seq_seq, w9_fase3.f3_portaria_divergencia_seq_seq TO :"runtime_role";
 GRANT EXECUTE ON FUNCTION w9_fase3.f3_criar_conta_entidade(text, text, text, text, text) TO :"runtime_role";
+GRANT EXECUTE ON FUNCTION w9_fase3.f3_criar_conta_portaria(text, text, text, text, text) TO :"runtime_role"; -- v2
 COMMIT;

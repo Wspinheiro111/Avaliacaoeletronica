@@ -68,7 +68,13 @@ ficha ou descartada mediante confirmação. Feche as abas antigas ao atualizar o
 
 ### Identidade do schema e indisponibilidade
 
-O runtime verifica o manifesto v8 para PostgreSQL 16 no início do processo.
+O runtime verifica o manifesto v9 (`sql/schema-postgres-v9.json`) para PostgreSQL 16 no início do processo.
+
+Schema v9 (13/12/2026): perfil `portaria` em `usuario`, usado só pela portaria da fase 3 (tela 21); na fase 1
+essa conta entra mas não acessa nenhuma rota. No SQLite a migração roda ao abrir o banco (recria `usuario` com o
+mesmo texto e o CHECK ampliado; recusa tabela diferente da v8). No PostgreSQL já publicado, aplique com backup
+`sql/migracao-v9-perfil-portaria.sql` (reversão: `sql/migracao-v9-reverter.sql`, recusada se houver conta de
+portaria). Ensaio em banco descartável: `node scripts/validar-migracao-v9-postgres.mjs` (v9 → v8 → v9 exatos).
 O manifesto inclui definições de tabelas, colunas, constraints, índices, gatilhos, funções,
 sequências, políticas e o estado dos gatilhos internos ligados a restrições, além dos privilégios
 efetivos do usuário. Gere uma nova referência

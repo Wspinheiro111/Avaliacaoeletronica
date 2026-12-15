@@ -5,6 +5,7 @@ import { prepararPostgres as prepararFase2 } from '../../fase2/scripts/fixture-p
 import { pg } from '../../fase1/scripts/postgres-fixture.mjs';
 
 export const SQL_FASE3 = fileURLToPath(new URL('../sql/fase3-postgres.sql', import.meta.url));
+export const SQL_FASE3_V2 = fileURLToPath(new URL('../sql/fase3-postgres-v2.sql', import.meta.url));
 export const SQL_PERMISSOES = fileURLToPath(new URL('../sql/fase3-permissoes-runtime.sql', import.meta.url));
 export const SQL_REVERTER = fileURLToPath(new URL('../sql/fase3-postgres-reverter.sql', import.meta.url));
 
@@ -13,6 +14,7 @@ export function prepararPostgres({ aplicarFase3 = true } = {}) {
   try {
     if (aplicarFase3) {
       pg('-f', SQL_FASE3);
+      pg('-f', SQL_FASE3_V2);
       pg('-v', 'runtime_role=' + amb.papel.user, '-f', SQL_PERMISSOES);
     }
   } catch (e) { amb.limpar(); throw e; }

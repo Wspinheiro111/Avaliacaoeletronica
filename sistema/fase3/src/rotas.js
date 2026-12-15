@@ -13,7 +13,8 @@ import {
 import { documentosDaInscricao, enviarDocumento, devolverDocumento, aprovarDocumento, painelDocumentos, baixarDocumento } from './documento.js';
 import { configSubstituicao, salvarConfigSubstituicao, substituicoesDaInscricao, painelSubstituicoes, pedirSubstituicao, cancelarSubstituicao,
   pedirAjuste, aprovarSubstituicao, baixarAnexoSubstituicao } from './substituicao.js';
-import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, confirmarCracha, registrarDivergencia, decidirDivergencia, liberarGrupo, chaveCrachas } from './portaria.js';
+import { emitirCrachas, portariaDoGrupo, painelPortaria, crachasParaImprimir, lerCracha, confirmarCracha, registrarDivergencia, decidirDivergencia, liberarGrupo, chaveCrachas,
+  listarContasPortaria, criarContaDaPortaria, reemitirPinPortaria } from './portaria.js';
 import { listarOrdens, detalheOrdem, abrirOrdem, ajustarOrdem, sortearProximo, desfazerUltimo, trocarPosicoes, reiniciarOrdem, importarOrdem, publicarOrdem, minhaOrdem, telaoOrdens, ACOES_DUPLA, conferirSegundo, recusaSegundo } from './ordem.js';
 
 const ESTATICOS = {
@@ -44,6 +45,20 @@ const indisponivelPg = e => e instanceof AggregateError ? e.errors.some(indispon
   : /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|W9_PG_DURABILIDADE|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e?.code ?? '');
 const ESPERA_ESCRITOR_MS = 1500;
 const LIMITE_JSON = 64000, LIMITE_ANEXO = Math.ceil(TAMANHO_MAX_ANEXO / 3) * 4 + 4000;
+
+// Reauditoria do PR #20, P2-020-01: a conta 'portaria' só alcança a tela 21. Lista FECHADA, conferida antes de qualquer
+// rota da fase 3; o que não está aqui recebe 403 sem executar nada. As verificações internas de cada função continuam
+// valendo (evento da sessão, perfil, situação do grupo). Emitir e imprimir crachás e as contas da portaria ficam de fora.
+const RESERVADOS_PORTARIA = new Set(['contas', 'crachas', 'divergencias']);
+const ROTAS_PORTARIA = [
+  ['GET', /^\/api\/fase3\/portaria$/],
+  ['GET', /^\/api\/fase3\/portaria\/([^/]+)$/],
+  ['POST', /^\/api\/fase3\/portaria\/([^/]+)\/(?:ler|confirmar|divergencia|liberar)$/],
+  ['POST', /^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/[^/]+\/decidir$/],
+];
+export function rotaDaPortaria(metodo, caminho) {
+  return ROTAS_PORTARIA.some(([m, re]) => { const x = m === metodo && caminho.match(re); return !!x && !RESERVADOS_PORTARIA.has(x[1] ?? ''); });
+}
 
 // relogio: só para teste (prazos). Em operação é Date.now.
 export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, segredo }) {
@@ -85,6 +100,7 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, seg
     if (!path.startsWith('/api/fase3/')) return false;
     try {
       const u = leitura(() => usuarioDaSessao(db, req));
+      if (u.perfil === 'portaria' && !rotaDaPortaria(m, path)) fail(403, 'A conta da portaria só opera a tela 21', { code: 'W9_FASE3_PORTARIA_FORA_DA_TELA' });
       const ins = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)(\/enviar|\/devolver|\/aprovar|\/pagamento|\/historico|\/anexos)?$/);
       const anx = path.match(/^\/api\/fase3\/inscricoes\/([^/]+)\/anexos\/([^/]+)$/);
       const dl = path.match(/^\/api\/fase3\/anexos\/([^/]+)$/);
@@ -98,6 +114,7 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, seg
       const dlsub = path.match(/^\/api\/fase3\/substituicoes\/anexos\/([^/]+)$/);
       const port = path.match(/^\/api\/fase3\/portaria\/([^/]+)(\/ler|\/confirmar|\/divergencia|\/liberar|\/crachas)?$/);
       const div = path.match(/^\/api\/fase3\/portaria\/([^/]+)\/divergencias\/([^/]+)\/decidir$/);
+      const pinPort = path.match(/^\/api\/fase3\/portaria\/contas\/([^/]+)\/pin$/);
       const arquivo = a => { res.writeHead(200, { ...cabecalhos(a.mime), 'Content-Disposition': 'attachment; filename="anexo"; filename*=UTF-8\'\'' + encodeURIComponent(a.nome), 'Content-Length': a.conteudo.length }); res.end(a.conteudo); return true; };
       // Etapa 3D: substituição de dançarino (tela 22)
       if (m === 'GET' && path === '/api/fase3/substituicoes') return enviar(res, 200, leitura(() => painelSubstituicoes(db, u))), true;
@@ -113,6 +130,10 @@ export function criarManipuladorFase3({ db, tls = false, relogio = Date.now, seg
       // Etapa 3D: portaria (tela 21)
       if (m === 'GET' && path === '/api/fase3/portaria') return enviar(res, 200, leitura(() => painelPortaria(db, u))), true;
       if (m === 'POST' && path === '/api/fase3/portaria/crachas') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => emitirCrachas(db, x, b))), true; }
+      // Contas de perfil 'portaria' (fase 1 v9): só a organização cria e reemite PIN. Antes da rota genérica do grupo.
+      if (m === 'GET' && path === '/api/fase3/portaria/contas') return enviar(res, 200, leitura(() => listarContasPortaria(db, u))), true;
+      if (m === 'POST' && path === '/api/fase3/portaria/contas') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => criarContaDaPortaria(db, x, b))), true; }
+      if (m === 'POST' && pinPort) { await corpo(req); return enviar(res, 200, await escrever(req, u, x => reemitirPinPortaria(db, x, pinPort[1]))), true; }
       if (div && m === 'POST') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => decidirDivergencia(db, x, div[1], div[2], b))), true; }
       if (port) {
         const [, idIns, acao] = port;
