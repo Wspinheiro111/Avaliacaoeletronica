@@ -1,0 +1,16 @@
+# Projeto Docker descartável: cria o login `coord2` (coordenador sintético) na demonstração e imprime o PIN no log.
+# Monta o volume `dados` do projeto avaliacao-sistema e usa o código já baixado em W9_REF. Não altera o app.
+name: w9-criar-coord2
+services:
+  criar:
+    image: node:22-bookworm-slim
+    network_mode: host
+    restart: "no"
+    working_dir: /w9/src/${W9_REF:?informe o SHA}/sistema/fase3/deploy/util
+    volumes:
+      - avaliacao-sistema_codigo:/w9/src:ro
+      - avaliacao-sistema_dados:/w9/dados
+    command: ["node", "criar-coordenador-extra.mjs", "/w9/dados", "38418", "coord2"]
+volumes:
+  avaliacao-sistema_codigo: { external: true }
+  avaliacao-sistema_dados: { external: true }
