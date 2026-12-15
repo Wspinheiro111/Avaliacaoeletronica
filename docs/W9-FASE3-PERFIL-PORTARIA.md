@@ -37,6 +37,9 @@ final esperada do schema (`user_version,8)` → `user_version,9)`); qualquer out
   vez e não é guardado; o novo PIN derruba as sessões abertas da conta. Criação e novo PIN vão para o histórico.
 - Tela: a organização vê o cartão "Contas da portaria"; a conta de portaria não vê emitir/imprimir crachás, contas nem os
   atalhos de inscrições e substituições.
+  Grupo sem crachás (reauditoria do PR #20, P3-020-01): a organização vê "Emitir crachás deste grupo"; a portaria não vê
+  o botão e recebe o aviso "Peça à organização do evento que emita os crachás deste grupo antes de conferir"
+  (teste Chromium "Tela 21, grupo sem crachás").
 - PostgreSQL: o papel de runtime não tem INSERT em `w9_avaliacao.usuario`. A conta é criada por
   `w9_fase3.f3_criar_conta_portaria` (SECURITY DEFINER, `search_path=pg_catalog`, só perfil `portaria`, sem quesito, evento
   existente), em `sql/fase3-postgres-v2.sql`, que exige a fase 1 v9. Manifesto `sql/schema-fase3-postgres-v2.json`

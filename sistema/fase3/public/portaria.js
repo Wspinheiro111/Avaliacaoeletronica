@@ -93,7 +93,10 @@ function conferencia() {
   return h('div', { class: 'card', id: 'conferencia' },
     h('div', { class: 'linha' }, h('h2', {}, g.inscricao.entidade + ' · ' + (MODALIDADE[g.inscricao.modalidade] ?? g.inscricao.modalidade) + ' · ' + (ROTULO_CATEGORIA[g.inscricao.categoria] ?? g.inscricao.categoria)),
       h('span', { class: 'grow' }), perfil !== 'coordenador' ? null : h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Imprimir crachás')),
-    g.total ? null : h('div', { class: 'aviso' }, 'Grupo sem crachás. ', h('button', { type: 'button', class: 'sec', id: 'emitir-grupo', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: g.inscricao.id }), r => r.emitidos + ' crachá(s) emitido(s).') }, 'Emitir crachás deste grupo')),
+    // Reauditoria do PR #20, P3-020-01: emitir crachás é só da organização; a portaria vê o aviso para pedir a emissão.
+    g.total ? null : perfil === 'coordenador'
+      ? h('div', { class: 'aviso', id: 'grupo-sem-crachas' }, 'Grupo sem crachás. ', h('button', { type: 'button', class: 'sec', id: 'emitir-grupo', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: g.inscricao.id }), r => r.emitidos + ' crachá(s) emitido(s).') }, 'Emitir crachás deste grupo'))
+      : h('div', { class: 'aviso', id: 'grupo-sem-crachas' }, 'Grupo sem crachás. Peça à organização do evento que emita os crachás deste grupo antes de conferir.'),
     liberado ? null : h('form', { class: 'linha', id: 'form-ler', onsubmit: ler, style: 'margin:8px 0' }, campo, h('button', { type: 'submit', id: 'ler', disabled: ocupado }, 'Ler')),
     idt && !liberado ? h('div', { class: idt.cracha.origem === 'digitado' ? 'aviso' : 'card', id: 'identificar', style: 'border:2px solid #1f4d3a' },
       h('div', {}, h('b', { style: 'font-size:1.2em' }, idt.cracha.nome), ' · ' + idt.cracha.funcaoNome + ' · crachá ' + idt.cracha.codigo),

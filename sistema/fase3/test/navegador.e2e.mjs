@@ -404,3 +404,30 @@ test('Tela 21 com o perfil portaria: a organização cria a conta pela tela, o P
   assert.deepEqual(org.erros, []); assert.deepEqual(port.erros, []);
   await org.ctx.close(); await port.ctx.close();
 });
+
+// Reauditoria do PR #20, P3-020-01: grupo sem crachás. A organização vê "Emitir crachás deste grupo"; a portaria não vê o
+// botão e recebe o aviso para pedir a emissão à organização.
+test('Tela 21, grupo sem crachás: só a organização vê o botão de emitir; a portaria vê o aviso para pedir à organização', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, aprovada } = await iniciar(t);
+  await abrir();
+  await aprovada('CTG sem crachás fictício');
+  const conta = (await req('/api/fase3/portaria/contas', 'POST', { nome: 'Portão 2 fictício', login: 'portao2' }, coord)).dados;
+  const capturas = process.env.W9_CAPTURAS;
+
+  const org = await pagina(base, '/fase3/portaria', 'coord', PIN_COORD);
+  await org.p.waitForSelector('#grupos tr[data-inscricao]');
+  await org.p.click('#grupos tr[data-inscricao]');
+  await org.p.waitForSelector('#grupo-sem-crachas');
+  assert.equal(await org.p.locator('#emitir-grupo').count(), 1, 'a organização emite');
+
+  const port = await pagina(base, '/fase3/portaria', 'portao2', conta.pin);
+  await port.p.waitForSelector('#grupos tr[data-inscricao]');
+  await port.p.click('#grupos tr[data-inscricao]');
+  await port.p.waitForSelector('#grupo-sem-crachas');
+  assert.equal(await port.p.locator('#emitir-grupo').count(), 0, 'a portaria não vê o botão');
+  assert.equal(await port.p.locator('#emitir-todos').count(), 0);
+  assert.match(await port.p.textContent('#grupo-sem-crachas'), /Peça à organização do evento que emita os crachás/);
+  if (capturas) await port.p.screenshot({ path: capturas + '/21-portaria-grupo-sem-crachas.png' });
+  assert.deepEqual(org.erros, []); assert.deepEqual(port.erros, []);
+  await org.ctx.close(); await port.ctx.close();
+});
