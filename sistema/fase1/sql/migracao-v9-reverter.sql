@@ -5,6 +5,10 @@
 -- for exatamente o da v9. Depois dela o schema volta a conferir com o manifesto v8 (código anterior à v9).
 BEGIN;
 SET LOCAL search_path TO pg_catalog;
+-- Verificação e troca do CHECK na mesma transação, com a tabela travada contra escritas concorrentes (a criação de conta de
+-- portaria não pode entrar entre a conferência e o ALTER). Pare as escritas do sistema antes de rodar.
+SET LOCAL lock_timeout = '15s';
+LOCK TABLE w9_avaliacao.usuario IN SHARE ROW EXCLUSIVE MODE;
 DO $w9$
 BEGIN
   IF (SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k
@@ -15,6 +19,9 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM w9_avaliacao.usuario WHERE perfil = 'portaria') THEN
     RAISE EXCEPTION 'W9 fase 1: há contas de portaria; não as apague (histórico); veja a seção Reversão de docs/W9-FASE3-PERFIL-PORTARIA.md';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'relation' AND relation = 'w9_avaliacao.usuario'::regclass AND NOT granted) THEN
+    RAISE EXCEPTION 'W9 fase 1: há escrita pendente em w9_avaliacao.usuario; pare as escritas do sistema e repita';
   END IF;
 END $w9$;
 ALTER TABLE w9_avaliacao.usuario DROP CONSTRAINT usuario_perfil_check;

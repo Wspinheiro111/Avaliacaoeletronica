@@ -93,15 +93,27 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     db = openPostgres(amb.dsn); // confere o manifesto v9 da fase 1
     assert.equal(verificarSchemaFase2(db).major, 16);
     assert.equal(verificarSchemaFase3(db).major, 16); // manifesto v2
-    const f3 = instalarFase3(db);
-    transaction(f3, () => criarContaPortaria(f3, { id: 'u-port', eventoId: 'demo', nome: 'Portão', login: 'portao', hash: 'x' }));
     db.close();
     assert.throws(() => pg('-f', SQL_FASE3_V2)); // repetir é recusado (função já existe)
-    // Reversão da v2: volta exatamente à v1; a reversão da fase 1 recusa enquanto houver conta de portaria.
-    pg('-f', fileURLToPath(new URL('../sql/fase3-postgres-v2-reverter.sql', import.meta.url)));
+    // Estado A (nenhuma conta de portaria): a reversão da v2 é permitida e volta EXATAMENTE à v1; a v2 se reaplica.
+    const REV_V2 = fileURLToPath(new URL('../sql/fase3-postgres-v2-reverter.sql', import.meta.url));
+    pg('-f', REV_V2);
+    db = openPostgres(amb.dsn);
+    assert.deepEqual(medirSchemaFase3(db), v1);
+    db.close();
+    pg('-f', SQL_FASE3_V2); pg('-v', 'runtime_role=' + amb.papel.user, '-f', SQL_PERMISSOES);
+    db = openPostgres(amb.dsn);
+    const f3 = instalarFase3(db);
+    const antes = medirSchemaFase3(db);
+    assert.deepEqual(Object.keys(antes).filter(k => antes[k] !== esperado[k]), [], 'v2 reaplicada confere com o manifesto v2');
+    transaction(f3, () => criarContaPortaria(f3, { id: 'u-port', eventoId: 'demo', nome: 'Portão', login: 'portao', hash: 'x' }));
+    db.close();
+    // Estado B (existe conta de portaria): as DUAS reversões são recusadas, sem nenhuma alteração (reauditoria PR #20, P2-020-R2-01).
+    assert.throws(() => pg('-f', REV_V2), /há contas de portaria/);
+    assert.throws(() => pg('-f', fase1Sql('migracao-v9-reverter.sql')), /há contas de portaria/);
     db = openPostgres(amb.dsn);
     t.after(() => db.close());
-    assert.deepEqual(medirSchemaFase3(db), v1);
-    assert.throws(() => pg('-f', fase1Sql('migracao-v9-reverter.sql')), /contas de portaria/);
+    assert.deepEqual(medirSchemaFase3(db), antes, 'reversões recusadas não mudam o schema (função e privilégios incluídos)');
+    assert.equal(pg('-c', "SELECT count(*) FROM w9_avaliacao.usuario WHERE perfil='portaria'"), '1');
   });
 }

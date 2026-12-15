@@ -68,8 +68,13 @@ termina com o estado:
 
 - **Estado A — nenhuma conta de portaria criada** (`resumo|0|0|A: ...`). Reversão estrutural permitida, nesta ordem:
   `sistema/fase3/sql/fase3-postgres-v2-reverter.sql`, `sistema/fase1/sql/migracao-v9-reverter.sql` e
-  o projeto de volta ao `W9_REF` anterior. A reversão da v9 confere isso sozinha: recusa se existir conta de portaria.
-- **Estado B — existe conta de portaria, usada ou não.** Não há reversão estrutural (a da v9 recusa, sem efeito). Dois
+  o projeto de volta ao `W9_REF` anterior. **As duas reversões conferem isso sozinhas**: ambas recusam se existir qualquer
+  conta de portaria, usada ou não, e a da v2 recusa ANTES de remover a função (rodada 3, P2-020-R2-01). Cada uma faz a
+  verificação e a alteração na mesma transação, depois de `LOCK TABLE w9_avaliacao.usuario IN SHARE ROW EXCLUSIVE MODE`
+  (espera as escritas em andamento e bloqueia novas, com `lock_timeout` de 15 s); se houver uma escrita pendente na fila
+  desse lock, também recusam. Mesmo assim, **a reversão conjunta das fases exige parar o servidor (as escritas) antes**: o
+  lock protege a verificação, não substitui a parada.
+- **Estado B — existe conta de portaria, usada ou não.** Não há reversão estrutural (as reversões da v2 e da v9 recusam, sem efeito). Dois
   caminhos, decididos pelo Will:
   1. **Correção progressiva (preferida).** O banco fica na v9 + v2; o problema é corrigido numa versão nova do código.
      Para tirar o acesso de uma conta enquanto isso: "Gerar novo PIN" pela organização e não entregar o PIN (as sessões
