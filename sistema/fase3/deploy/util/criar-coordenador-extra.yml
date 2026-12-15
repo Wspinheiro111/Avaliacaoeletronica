@@ -1,16 +1,27 @@
 # Projeto Docker descartável: cria o login `coord2` (coordenador sintético) na demonstração e imprime o PIN no log.
-# Monta o volume `dados` do projeto avaliacao-sistema e usa o código já baixado em W9_REF. Não altera o app.
+# Monta os volumes `codigo` e `dados` do projeto avaliacao-sistema (W9_REF = SHA já implantado) e baixa só o script
+# deste arquivo (UTIL_REF = SHA que contém o util) para dentro da árvore de W9_REF, onde ele acha fase1/node_modules.
+# Não altera o app, o banco além de UMA linha em usuario, nem a fase 1.
 name: w9-criar-coord2
 services:
   criar:
     image: node:22-bookworm-slim
     network_mode: host
     restart: "no"
-    working_dir: /w9/src/${W9_REF:?informe o SHA}/sistema/fase3/deploy/util
+    environment:
+      W9_REF: ${W9_REF:?informe o SHA implantado}
+      UTIL_REF: ${UTIL_REF:?informe o SHA do util}
     volumes:
-      - avaliacao-sistema_codigo:/w9/src:ro
+      - avaliacao-sistema_codigo:/w9/src
       - avaliacao-sistema_dados:/w9/dados
-    command: ["node", "criar-coordenador-extra.mjs", "/w9/dados", "38418", "coord2"]
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        set -eu;
+        U=/w9/src/$${W9_REF}/sistema/fase3/deploy/util; mkdir -p "$$U";
+        node -e "fetch('https://raw.githubusercontent.com/wspinheiro111/avaliacaoeletronica/'+process.env.UTIL_REF+'/sistema/fase3/deploy/util/criar-coordenador-extra.mjs').then(r=>{if(!r.ok)throw Error('download '+r.status);return r.text()}).then(t=>require('fs').writeFileSync(process.argv[1],t))" "$$U/criar-coordenador-extra.mjs";
+        cd "$$U" && node criar-coordenador-extra.mjs /w9/dados 38418 coord2
 volumes:
   avaliacao-sistema_codigo: { external: true }
   avaliacao-sistema_dados: { external: true }
