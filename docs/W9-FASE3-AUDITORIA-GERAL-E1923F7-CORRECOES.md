@@ -23,6 +23,13 @@ Nada aqui foi mesclado na main nem implantado na VPS.
 | P3-E19-05 (residual) janela de corrida da porta e papéis sem conferência | `0c3531d` | `test/instancia-pg.js` passa a subir a segunda instância com retentativa limitada (3 tentativas): só repete quando o log do servidor mostra colisão de porta, troca de porta a cada tentativa e anota cada falha no diagnóstico. A carga dos papéis roda com `ON_ERROR_STOP=1` e `--single-transaction` (erro de SQL derruba a carga inteira e aparece no código de saída) e o conjunto de papéis da origem é comparado com o da cópia. `restauracao.e2e.mjs` usa esse auxiliar. | 4 testes no mesmo arquivo (1 sempre; 3 no PostgreSQL: porta tomada entre a consulta e o `pg_ctl start` sobe na 2ª tentativa; colisão em todas para no limite; erro de SQL na carga é detectado e nada fica aplicado) |
 | P3-E19-07 precisão do horário da ordem | `15c9b59` | O horário da ordem é uma **previsão** em minutos (Will, 19/12: "o horário é só uma estimativa"). Abrir e ajustar recusam início com segundos diferentes de `:00` (400); `19:00` e `19:00:00` seguem aceitos, então a configuração gravada e o horário publicado de cada posição coincidem. A tela diz "início previsto … (hora e minuto)" e que os horários são previsão, não hora exata. O cálculo (`sorteio.js`) não mudou. | 2 testes no mesmo arquivo (ambos falham em `9e14e2b`) |
 
+### 1.2 Rodada 3 (auditoria final de `08dbcdd`: 9,8, aprovado com ressalvas)
+
+| Achado | Commit | O que mudou | Regressão |
+|---|---|---|---|
+| P3-E19-05 (residual) causa da falha pelo log acumulado | `c2b022f` | O `pg_ctl` acrescenta ao mesmo log a cada tentativa; a colisão era procurada no log inteiro, então uma falha de outra natureza depois de uma colisão era repetida e, no limite, chamada de colisão. Agora só o trecho escrito na tentativa atual decide (`colisaoNaTentativa`); o log inteiro segue no diagnóstico. | 2 testes (um sem PG; um no PG16: colisão seguida de porta inválida para na 2ª tentativa com `colisao=false`) |
+| P3-E19-08 ordem legada com segundos no início | `9151b2b` | Ajuste que repete exatamente início, tempos e regras gravados (só presentes mudam) não passa pela regra de minutos, então uma ordem gravada antes dela registra presentes mesmo com o sorteio começado. Início novo ou alterado segue em minutos. O bloqueio do sorteio iniciado (409 `W9_FASE3_SORTEIO_INICIADO`) é conferido antes da validação do horário e continua valendo para horário, tempos e regras. | 2 testes |
+
 ## 2. P2-E19-03: frações de segundo no TPO (decidido pelo Will)
 
 **Decisão do Will (19/12/2026): opção A, segundos inteiros truncados, como hoje.** Código não alterado; falta só registrar
