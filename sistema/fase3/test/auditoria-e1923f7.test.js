@@ -4,7 +4,7 @@
 // rodam em SQLite (npm test) e no PostgreSQL 16 (npm run test:postgres).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { iniciar, configExemplo } from './apoio.js';
+import { iniciar, configExemplo, PDF } from './apoio.js';
 
 // ------------------------------------------------------------------ P2-E19-01
 
@@ -47,4 +47,65 @@ test('P2-E19-01: início da ordem de apresentação com data inexistente é recu
   assert.equal(r.status, 400);
   r = await env.req('/api/fase3/ordens/' + o.id, 'GET', undefined, env.coord);
   assert.equal(r.dados.inicio, '2027-01-08T19:00-03:00', 'horário não foi deslocado para março');
+});
+
+// ------------------------------------------------------------------ P2-E19-02
+
+const enviar = async (env, e, dados, categoria = 'adulta') => {
+  let r = await env.req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria }, e.token); let i = r.dados;
+  r = await env.req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados, versao: i.versao }, e.token); i = r.dados;
+  return { i, r: await env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token) };
+};
+const comNascimento = (nascimento, n = 4) => ({
+  patrao: { nome: 'Patrão fictício' }, instrutor: { nome: 'Instrutor fictício' }, musicos: [{ nome: 'Gaiteiro fictício', instrumento: 'gaita' }],
+  dancarinos: Array.from({ length: n }, (_, k) => ({ nome: 'Dançarino fictício N' + k, par: k % 2 ? 'peao' : 'prenda', nascimento: k === 1 ? nascimento : '1998-03-12', documento: 'NASC' + String(k).padStart(4, '0') })),
+});
+
+test('P2-E19-02: nascimento depois da data de referência da idade bloqueia o envio (não vira menor com idade negativa)', async t => {
+  const env = await iniciar(t); await env.abrir(); // referência 2026-01-01
+  const e = await env.novaEntidade('CTG fictício Nascimento', 'nasc1x');
+  const { i, r } = await enviar(env, e, comNascimento('2026-06-15'));
+  assert.notEqual(r.status, 200, 'envio recusado');
+  const c = (await env.req('/api/fase3/inscricoes/' + i.id, 'GET', undefined, e.token)).dados.conferencia;
+  const dados = c.itens.find(x => x.id === 'dados_dancarinos');
+  assert.equal(dados.estado, 'bloqueio'); assert.deepEqual(dados.linhas, [2]);
+  assert.match(dados.detalhe, /Nascimento depois da data de referência da idade \(2026-01-01\): 2/);
+  assert.equal(c.podeEnviar, false); assert.equal(c.podeAprovar, false);
+  // Nascido NA data de referência tem 0 ano completo: é menor válido, não bloqueio de dados.
+  const e2 = await env.novaEntidade('CTG fictício Nascimento no dia', 'nasc2x');
+  const { i: i2 } = await enviar(env, e2, comNascimento('2026-01-01'));
+  const c2 = (await env.req('/api/fase3/inscricoes/' + i2.id, 'GET', undefined, e2.token)).dados.conferencia;
+  assert.equal(c2.itens.find(x => x.id === 'dados_dancarinos').estado, 'ok');
+  assert.equal(c2.itens.find(x => x.id === 'autorizacao_menor').estado, 'pendencia');
+});
+
+test('P2-E19-02: data de referência alterada depois do envio impede a aprovação, mesmo com a autorização de menor anexada', async t => {
+  const env = await iniciar(t);
+  const cfg = await env.abrir(configExemplo({ dataReferenciaIdade: '2027-01-01' }));
+  const e = await env.novaEntidade('CTG fictício Referência', 'nasc3x'), dados = comNascimento('2026-09-01');
+  let r = await env.req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token); let i = r.dados;
+  i = (await env.req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados, versao: i.versao }, e.token)).dados;
+  // Com referência 2027-01-01 o dançarino tem 0 ano: é menor e a entidade anexa a autorização do responsável.
+  r = await env.req('/api/fase3/inscricoes/' + i.id + '/anexos', 'POST', { tipo: 'autorizacao_menor', referencia: dados.dancarinos[1].documento, nome: 'aut.pdf', mime: 'application/pdf', conteudo: PDF, versao: i.versao }, e.token);
+  assert.equal(r.status, 201); i = r.dados;
+  i = (await env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
+  i = (await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, env.coord)).dados;
+  assert.equal(i.conferencia.podeAprovar, true, 'premissa: antes da troca da referência a inscrição pode ser aprovada');
+  // A organização corrige a data de referência para 2026-01-01: o nascimento de 2026-09-01 fica depois dela (idade −1).
+  assert.equal((await env.req('/api/fase3/config', 'PUT', { versao: cfg.versao, config: configExemplo({ dataReferenciaIdade: '2026-01-01' }) }, env.coord)).status, 200);
+  const ap = await env.req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, env.coord);
+  assert.notEqual(ap.status, 200, 'aprovação recusada (em e1923f7 a idade −1 conta como menor autorizado e aprova)');
+  const atual = (await env.req('/api/fase3/inscricoes/' + i.id, 'GET', undefined, env.coord)).dados;
+  assert.notEqual(atual.situacao, 'aprovada');
+  assert.equal(atual.conferencia.itens.find(x => x.id === 'dados_dancarinos').estado, 'bloqueio'); assert.equal(atual.conferencia.podeAprovar, false);
+});
+
+test('P2-E19-02: substituição com quem entra nascido depois da data de referência é recusada', async t => {
+  const env = await iniciar(t); await env.abrir(); // referência 2026-01-01
+  const a = await env.aprovada('CTG fictício Substituição Nascimento'), url = '/api/fase3/inscricoes/' + a.inscricao.id + '/substituicoes';
+  const sai = a.inscricao.dados.dancarinos[0].documento;
+  const pedido = nascimento => ({ sai, entra: { nome: 'Substituta fictícia', par: 'prenda', nascimento, documento: 'SUBNASC1' }, motivo: 'Lesão no joelho (fictício)', anexos: [] });
+  const r = await env.req(url, 'POST', pedido('2026-03-10'), a.token);
+  assert.equal(r.status, 400); assert.match(r.dados.erro ?? JSON.stringify(r.dados), /nascimento depois da data de referência/);
+  assert.equal((await env.req(url, 'GET', undefined, a.token)).dados.pedidos.length, 0, 'nada registrado');
 });

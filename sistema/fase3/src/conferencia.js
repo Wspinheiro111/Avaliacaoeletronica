@@ -59,6 +59,9 @@ export function idadeEm(nascimento, referencia) {
   return ar - an - (mr < mn || (mr === mn && dr < dn) ? 1 : 0);
 }
 
+// Nascimento depois da data de referência (as duas já válidas, AAAA-MM-DD: a comparação de texto é a de datas).
+export const nascimentoPosterior = (nascimento, referencia) => nascimento > referencia;
+
 // Taxa em centavos: inscrição do grupo + valor por dançarino.
 export function calcularTaxa(taxas, dados) {
   const n = Array.isArray(dados?.dancarinos) ? dados.dancarinos.length : 0;
@@ -80,9 +83,16 @@ export function conferir(dados, regra, contexto = {}) {
   const responsaveis = texto(dados?.patrao?.nome, 120) && texto(dados?.instrutor?.nome, 120);
   itens.push(item('responsaveis', 'Patrão e instrutor informados', responsaveis ? 'ok' : 'bloqueio', responsaveis ? null : 'Informe o nome do patrão e do instrutor'));
 
-  const incompletos = dancarinos.map((d, i) => (texto(d?.nome, 120) && PARES.includes(d?.par) && dataValida(d?.nascimento) && normalizarDocumento(d?.documento).length >= 3) ? null : i + 1).filter(Boolean);
+  // Auditoria geral P2-E19-02: nascimento posterior à data de referência da idade daria idade negativa; é dado errado,
+  // não menor de idade. Bloqueia como linha incompleta (impede enviar e, por consequência, aprovar).
+  const refIdade = dataValida(contexto.dataReferenciaIdade) ? contexto.dataReferenciaIdade : null;
+  const posteriores = refIdade ? dancarinos.map((d, i) => dataValida(d?.nascimento) && nascimentoPosterior(d.nascimento, refIdade) ? i + 1 : null).filter(Boolean) : [];
+  const faltando = dancarinos.map((d, i) => (texto(d?.nome, 120) && PARES.includes(d?.par) && dataValida(d?.nascimento) && normalizarDocumento(d?.documento).length >= 3) ? null : i + 1).filter(Boolean);
+  const incompletos = [...new Set([...faltando, ...posteriores])].sort((a, b) => a - b);
   itens.push(item('dados_dancarinos', 'Dados de cada dançarino (nome, par, nascimento, documento)', incompletos.length ? 'bloqueio' : 'ok',
-    incompletos.length ? 'Linhas incompletas: ' + incompletos.join(', ') : null, { linhas: incompletos }));
+    incompletos.length ? [faltando.length ? 'Linhas incompletas: ' + faltando.join(', ') : null,
+      posteriores.length ? 'Nascimento depois da data de referência da idade (' + refIdade + '): ' + posteriores.join(', ') : null].filter(Boolean).join(' · ') : null,
+    { linhas: incompletos }));
 
   const { min, max } = regra?.dancarinos ?? { min: 1, max: LIMITES_LISTA.dancarinos };
   itens.push(item('qtd_dancarinos', `Nº de dançarinos (mín. ${min} · máx. ${max})`, dancarinos.length >= min && dancarinos.length <= max ? 'ok' : 'bloqueio', String(dancarinos.length)));

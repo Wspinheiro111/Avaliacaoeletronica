@@ -8,7 +8,7 @@
 // aprovado com a justificativa aceita registrada pela coordenação no parecer.
 import { digest, id, now } from '../../fase1/src/fase1-db.js';
 import { fail, ensure } from './erros.js';
-import { normalizarDocumento, dataValida, idadeEm, PARES } from './conferencia.js';
+import { normalizarDocumento, dataValida, idadeEm, nascimentoPosterior, PARES } from './conferencia.js';
 import { decodificarArquivo, linha, historico, exigirConfig, coordenacao, somenteEntidade, mapaConflitos, CODIGO_CONFLITO } from './inscricao.js';
 import { dancarinosVigentes } from './vigente.js';
 import { sincronizarCrachas } from './portaria.js';
@@ -52,8 +52,11 @@ function conferirPedido(db, r, s, config, revelar) {
   const add = (idItem, rotulo, estado, detalhe = null) => itens.push({ id: idItem, rotulo, estado, detalhe });
   const sai = vigentes.find(d => normalizarDocumento(d.documento) === s.sai_ref);
   add('sai_no_grupo', 'Quem sai está na lista atual do grupo', sai ? 'ok' : 'bloqueio', sai ? null : 'Já não consta na lista (outra substituição aprovada)');
-  const docOk = texto(entra.nome, 120) && PARES.includes(entra.par) && dataValida(entra.nascimento) && s.entra_ref.length >= 3;
-  add('documento', 'Dados e documento de quem entra', docOk ? 'ok' : 'bloqueio', docOk ? entra.documento : 'Nome, par, nascimento e documento');
+  // Auditoria geral P2-E19-02: nascimento depois da data de referência (idade negativa) é dado errado e bloqueia.
+  const posterior = dataValida(entra.nascimento) && dataValida(config.dataReferenciaIdade) && nascimentoPosterior(entra.nascimento, config.dataReferenciaIdade);
+  const docOk = texto(entra.nome, 120) && PARES.includes(entra.par) && dataValida(entra.nascimento) && !posterior && s.entra_ref.length >= 3;
+  add('documento', 'Dados e documento de quem entra', docOk ? 'ok' : 'bloqueio', docOk ? entra.documento
+    : posterior ? 'Nascimento depois da data de referência da idade (' + config.dataReferenciaIdade + ')' : 'Nome, par, nascimento e documento');
   const jaNoGrupo = vigentes.some(d => normalizarDocumento(d.documento) === s.entra_ref);
   add('ja_no_grupo', 'Quem entra ainda não está neste grupo', jaNoGrupo ? 'bloqueio' : 'ok');
   const mesma = !sai || sai.par === entra.par;
@@ -143,6 +146,8 @@ export function pedirSubstituicao(db, u, inscricaoId, b, agora = Date.now()) {
   });
   const r = linha(db, u, inscricaoId), { config } = exigirConfig(db, u.evento_id);
   exigirAprovada(r);
+  ensure(!(dataValida(config.dataReferenciaIdade) && nascimentoPosterior(entra.nascimento, config.dataReferenciaIdade)), 400,
+    'Quem entra: nascimento depois da data de referência da idade (' + config.dataReferenciaIdade + ')');
   const saiRef = normalizarDocumento(b.sai), entraRef = normalizarDocumento(entra.documento);
   const sai = dancarinosVigentes(db, r).find(d => normalizarDocumento(d.documento) === saiRef) ?? fail(400, 'Quem sai precisa estar na lista atual do grupo');
   ensure(saiRef !== entraRef, 400, 'Quem entra precisa ser outra pessoa');
