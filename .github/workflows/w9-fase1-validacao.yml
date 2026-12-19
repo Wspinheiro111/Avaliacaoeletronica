@@ -2,8 +2,9 @@ name: W9 validação de infraestrutura
 on:
   workflow_dispatch:
   pull_request:
+  # Auditoria geral P3-E19-06: o próprio commit mesclado na main também roda a validação completa (antes só os ramos w9/fase1-*).
   push:
-    branches: ["w9/fase1-integracao", "w9/fase1-infra", "w9/fase1-regulamentos", "w9/fase1-qualidade"]
+    branches: ["main", "w9/fase1-integracao", "w9/fase1-infra", "w9/fase1-regulamentos", "w9/fase1-qualidade"]
 permissions:
   contents: read
 defaults:

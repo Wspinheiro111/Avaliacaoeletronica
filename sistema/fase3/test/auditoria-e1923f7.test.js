@@ -130,3 +130,17 @@ test('P3-E19-05: falha da segunda instância PostgreSQL traz comando, status, st
   const porta = Number(await portaLivre());
   assert.ok(Number.isInteger(porta) && porta > 0 && porta < 65536);
 });
+
+// ------------------------------------------------------------------ P3-E19-06
+
+test('P3-E19-06: o workflow de validação roda no push da main (o commit mesclado tem CI próprio), além de PR e disparo manual', async () => {
+  const { readFileSync } = await import('node:fs');
+  const yml = readFileSync(new URL('../../../.github/workflows/w9-fase1-validacao.yml', import.meta.url), 'utf8');
+  const on = /^on:\n((?:[ #].*\n)+)/m.exec(yml)?.[1] ?? '';
+  assert.match(on, /^  workflow_dispatch:/m); assert.match(on, /^  pull_request:/m);
+  const ramos = /^  push:\n(?:\s*#.*\n)*    branches: \[(.*)\]/m.exec(on)?.[1];
+  assert.ok(ramos, 'gatilho push com lista de ramos');
+  assert.ok(ramos.split(',').map(x => x.trim().replace(/^"|"$/g, '')).includes('main'), 'push na main dispara o workflow: ' + ramos);
+  // Sem filtro de caminhos: qualquer mudança mesclada na main é validada.
+  assert.doesNotMatch(on, /paths(-ignore)?:/);
+});
