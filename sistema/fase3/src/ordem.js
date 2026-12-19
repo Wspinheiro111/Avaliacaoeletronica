@@ -15,13 +15,13 @@ import { id, now, digest, passwordMatches } from '../../fase1/src/fase1-db.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { coordenacao, configVigente } from './inscricao.js';
+import { instanteValido } from './conferencia.js';
 import { sha256, compromissoCurto, horarioPrevisto, validarRegras, proximaPosicao, lerOrdemImportada, REGRAS_PADRAO } from './sorteio.js';
 
 export const CODIGO_PARTICIPANTES = 'W9_FASE3_PARTICIPANTES_MUDARAM';
 const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
 const get = (db, sql, ...a) => db.prepare(sql).get(...a);
 const all = (db, sql, ...a) => db.prepare(sql).all(...a);
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/;
 const motivoValido = m => typeof m === 'string' && m.trim().length >= 3 && m.length <= 500;
 const novaSemente = () => randomBytes(16).toString('hex');
 
@@ -121,7 +121,7 @@ function participantesConferidos(db, o) {
 }
 
 function validarTempo(b) {
-  ensure(typeof b.inicio === 'string' && ISO.test(b.inicio) && Number.isFinite(Date.parse(b.inicio)), 400, 'Início: data e hora com fuso (ex.: 2027-01-08T19:00-03:00)');
+  ensure(instanteValido(b.inicio, { fracao: false }), 400, 'Início: data e hora com fuso (ex.: 2027-01-08T19:00-03:00)');
   ensure(Number.isInteger(b.tempoMin) && b.tempoMin >= 1 && b.tempoMin <= 180, 400, 'Tempo de cada grupo: 1 a 180 minutos');
   ensure(Number.isInteger(b.trocaMin) && b.trocaMin >= 0 && b.trocaMin <= 120, 400, 'Troca de grupo: 0 a 120 minutos');
 }

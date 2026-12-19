@@ -22,6 +22,20 @@ export function dataValida(s) {
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] && +m[1] >= 1900;
 }
 
+// Auditoria geral P2-E19-01: instante com data e hora e fuso obrigatório (prazos e início da ordem). O Date.parse do V8 aceita
+// datas inexistentes e as desloca (2026-02-31 vira 03/03), então cada componente é conferido antes: mês 1..12, dia existente
+// no mês (inclusive 29/02 só em ano bissexto), hora 00..23, minuto e segundo 00..59 e minutos do fuso 00..59.
+// fracao: false recusa fração de segundo (o início da ordem nunca aceitou).
+const INSTANTE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/;
+export function instanteValido(v, { fracao = true } = {}) {
+  const m = typeof v === 'string' && INSTANTE.exec(v);
+  if (!m || (!fracao && m[7] !== undefined)) return false;
+  if (!dataValida(m[1] + '-' + m[2] + '-' + m[3])) return false;
+  if (+m[4] > 23 || +m[5] > 59 || (m[6] !== undefined && +m[6] > 59)) return false;
+  if (m[8] !== 'Z' && (+m[10] > 23 || +m[11] > 59)) return false;
+  return Number.isFinite(Date.parse(v));
+}
+
 // Documento comparável: só letras e dígitos, maiúsculas. "12.345.678-9" e "123456789" são o mesmo documento.
 export const normalizarDocumento = d => typeof d === 'string' ? d.normalize('NFKD').replace(/[^0-9a-z]/gi, '').toUpperCase() : '';
 
