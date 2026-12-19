@@ -192,3 +192,38 @@ test('P3-E19-06: o workflow de validação roda no push da main (o commit mescla
   // Sem filtro de caminhos: qualquer mudança mesclada na main é validada.
   assert.doesNotMatch(on, /paths(-ignore)?:/);
 });
+
+// ------------------------------------------------------------------ P3-E19-07 (reauditoria do PR #23)
+// O horário da ordem é uma previsão em minutos (decisão do Will, 19/12): o início com segundos diferentes de :00 é
+// recusado ao abrir e ao ajustar, e o horário publicado da 1ª posição é igual ao início configurado.
+
+test('P3-E19-07: regra de precisão do início da ordem (minutos; segundos só :00)', async () => {
+  const { inicioEmMinutos } = await import('../src/ordem.js');
+  assert.equal(typeof inicioEmMinutos, 'function', 'regra de precisão em minutos');
+  for (const v of ['2027-01-08T19:00-03:00', '2027-01-08T19:00:00-03:00', '2027-01-08T19:00Z']) assert.equal(inicioEmMinutos(v), true, v);
+  for (const v of ['2027-01-08T19:00:59-03:00', '2027-01-08T19:00:01Z']) assert.equal(inicioEmMinutos(v), false, v);
+});
+
+test('P3-E19-07: início com segundos é recusado ao abrir e ao ajustar; o horário da 1ª posição é o próprio início configurado', async t => {
+  const env = await iniciar(t); await env.abrir();
+  await env.aprovada('CTG fictício Minuto A'); await env.aprovada('CTG fictício Minuto B');
+  const abrir = inicio => env.req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio', inicio, tempoMin: 25, trocaMin: 5 }, env.coord);
+  for (const inicio of ['2027-01-08T19:00:59-03:00', '2027-01-08T19:00:01-03:00']) {
+    const r = await abrir(inicio);
+    assert.equal(r.status, 400, inicio); assert.match(r.dados.erro ?? JSON.stringify(r.dados), /previsão em minutos/);
+  }
+  let r = await abrir('2027-01-08T19:00:00-03:00');
+  assert.equal(r.status, 201, 'segundos :00 são a mesma precisão em minutos'); let o = r.dados;
+  assert.equal(o.proximaHora.hhmm, '19:00'); assert.equal(o.proximaHora.iso, '2027-01-08T19:00-03:00');
+
+  r = await env.req('/api/fase3/ordens/' + o.id, 'PUT', { versao: o.versao, inicio: '2027-01-08T20:00:30-03:00', tempoMin: 20, trocaMin: 10, regras: o.regras, presentes: o.presentes }, env.coord);
+  assert.equal(r.status, 400, 'ajuste com segundos recusado');
+  o = (await env.req('/api/fase3/ordens/' + o.id, 'GET', undefined, env.coord)).dados;
+  assert.equal(o.inicio, '2027-01-08T19:00:00-03:00', 'configuração não mudou');
+
+  r = await env.req('/api/fase3/ordens/' + o.id, 'PUT', { versao: o.versao, inicio: '2027-01-08T20:00-03:00', tempoMin: 20, trocaMin: 10, regras: o.regras, presentes: o.presentes }, env.coord);
+  assert.equal(r.status, 200); o = r.dados;
+  for (let k = 0; k < 2; k++) { r = await env.req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, env.coord); assert.equal(r.status, 200); o = r.dados; }
+  assert.deepEqual(o.posicoes.map(p => p.horario.hhmm), ['20:00', '20:30'], 'configuração e programação mostram o mesmo horário');
+  assert.equal(o.posicoes[0].horario.iso, '2027-01-08T20:00-03:00');
+});

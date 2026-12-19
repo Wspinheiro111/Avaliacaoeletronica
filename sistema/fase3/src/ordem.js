@@ -120,8 +120,14 @@ function participantesConferidos(db, o) {
   return atuais;
 }
 
+// O horário da ordem é uma previsão (estimativa) em minutos: o início não leva segundos (ou leva :00),
+// para que a configuração gravada e a programação publicada mostrem o mesmo horário (P3-E19-07).
+const SEGUNDOS_DO_INICIO = /T\d{2}:\d{2}:(\d{2})/;
+export const inicioEmMinutos = v => (SEGUNDOS_DO_INICIO.exec(v)?.[1] ?? '00') === '00';
+
 function validarTempo(b) {
   ensure(instanteValido(b.inicio, { fracao: false }), 400, 'Início: data e hora com fuso (ex.: 2027-01-08T19:00-03:00)');
+  ensure(inicioEmMinutos(b.inicio), 400, 'Início: o horário da ordem é uma previsão em minutos, sem segundos (ex.: 2027-01-08T19:00-03:00)');
   ensure(Number.isInteger(b.tempoMin) && b.tempoMin >= 1 && b.tempoMin <= 180, 400, 'Tempo de cada grupo: 1 a 180 minutos');
   ensure(Number.isInteger(b.trocaMin) && b.trocaMin >= 0 && b.trocaMin <= 120, 400, 'Troca de grupo: 0 a 120 minutos');
 }
