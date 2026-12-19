@@ -4,7 +4,8 @@
 // rodam em SQLite (npm test) e no PostgreSQL 16 (npm run test:postgres).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { iniciar, configExemplo, PDF } from './apoio.js';
+import { execFileSync } from 'node:child_process';
+import { iniciar, configExemplo, PDF, EM_PG } from './apoio.js';
 
 // ------------------------------------------------------------------ P2-E19-01
 
@@ -129,6 +130,53 @@ test('P3-E19-05: falha da segunda instância PostgreSQL traz comando, status, st
   assert.match(falhaInstancia('initdb', [], { status: 1 }, join(dir, 'nao-existe')).message, /log do servidor ainda não existe/);
   const porta = Number(await portaLivre());
   assert.ok(Number.isInteger(porta) && porta > 0 && porta < 65536);
+});
+
+// ------------------------------------------------------------------ P3-E19-05, rodada 2 (reauditoria de 9e14e2b)
+
+test('P3-E19-05 (rodada 2): colisão de porta reconhecida no log; só o CREATE ROLE do superusuário de bootstrap sai da carga', async () => {
+  const { COLISAO_PORTA, papeisParaNovaInstancia } = await import('./instancia-pg.js');
+  assert.match('LOG:  could not bind IPv4 address "127.0.0.1": Address already in use', COLISAO_PORTA);
+  assert.match('WARNING:  could not create any TCP/IP sockets', COLISAO_PORTA);
+  assert.doesNotMatch('FATAL:  data directory "/x" has invalid permissions', COLISAO_PORTA, 'outra falha não é colisão');
+  const dump = 'SET x = 1;\nCREATE ROLE postgres;\nALTER ROLE postgres WITH SUPERUSER;\nCREATE ROLE w9_runtime;\nCREATE ROLE postgres_extra;\n';
+  assert.equal(papeisParaNovaInstancia(dump, 'postgres'), 'SET x = 1;\nALTER ROLE postgres WITH SUPERUSER;\nCREATE ROLE w9_runtime;\nCREATE ROLE postgres_extra;\n');
+});
+
+const SEM_INSTANCIA = !EM_PG ? 'só com PostgreSQL 16 (W9_FASE3_PG=1)' : false;
+const ocupar = async () => {
+  const { createServer } = await import('node:net'); const srv = createServer();
+  await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
+  return { porta: String(srv.address().port), fechar: () => new Promise(ok => srv.close(ok)) };
+};
+const responde = (porta, su = process.env.PGUSER || 'postgres') => execFileSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', porta, '-U', su, '-d', 'postgres', '-c', 'SELECT 1'], { encoding: 'utf8' }).trim();
+
+test('P3-E19-05 (rodada 2): porta tomada entre a consulta e o pg_ctl start: nova tentativa com outra porta sobe a instância', { skip: SEM_INSTANCIA, timeout: 180000 }, async t => {
+  const { iniciarSegundaInstancia, portaLivre } = await import('./instancia-pg.js');
+  const ocupada = await ocupar(); t.after(ocupada.fechar);
+  const dadas = [], diag = [];
+  const inst = await iniciarSegundaInstancia(t, { porta: async () => { const p = dadas.length ? await portaLivre() : ocupada.porta; dadas.push(p); return p; }, papeis: '', diagnostico: m => diag.push(m) });
+  assert.equal(inst.tentativas, 2); assert.notEqual(inst.porta, ocupada.porta); assert.equal(inst.porta, dadas[1]);
+  assert.equal(responde(inst.porta), '1');
+  assert.equal(diag.length, 1); assert.match(diag[0], /pg_ctl .*start falhou/); assert.match(diag[0], /Address already in use|could not create any TCP\/IP sockets/);
+});
+
+test('P3-E19-05 (rodada 2): colisão em todas as tentativas para no limite, com o diagnóstico de cada uma', { skip: SEM_INSTANCIA, timeout: 180000 }, async t => {
+  const { iniciarSegundaInstancia } = await import('./instancia-pg.js');
+  const ocupada = await ocupar(); t.after(ocupada.fechar);
+  const diag = []; let pedidas = 0;
+  await assert.rejects(iniciarSegundaInstancia(t, { tentativas: 2, porta: async () => { pedidas++; return ocupada.porta; }, papeis: '', diagnostico: m => diag.push(m) }),
+    e => e.tentativas === 2 && e.colisao === true && /Address already in use|could not create any TCP\/IP sockets/.test(e.message) && /tentativa 1 falhou por colisão/.test(e.message));
+  assert.equal(pedidas, 2); assert.equal(diag.length, 2);
+});
+
+test('P3-E19-05 (rodada 2): erro de SQL na carga dos papéis é detectado (ON_ERROR_STOP) e nada da carga fica aplicado', { skip: SEM_INSTANCIA, timeout: 180000 }, async t => {
+  const { iniciarSegundaInstancia, portaLivre } = await import('./instancia-pg.js');
+  const porta = await portaLivre(), diag = [];
+  await assert.rejects(iniciarSegundaInstancia(t, { porta: async () => porta, papeis: 'CREATE ROLE w9_p3e1905_parcial;\nSELECT * FROM tabela_que_nao_existe_p3e1905;\n', diagnostico: m => diag.push(m) }),
+    e => /psql .*\(papéis\) falhou \(status 3/.test(e.message) && /tabela_que_nao_existe_p3e1905/.test(e.message));
+  // A instância continua de pé até o t.after: a carga foi numa transação, então o papel criado antes do erro não existe.
+  assert.equal(execFileSync('psql', ['-X', '-qAt', '-h', '127.0.0.1', '-p', porta, '-U', process.env.PGUSER || 'postgres', '-d', 'postgres', '-c', "SELECT count(*) FROM pg_roles WHERE rolname='w9_p3e1905_parcial'"], { encoding: 'utf8' }).trim(), '0');
 });
 
 // ------------------------------------------------------------------ P3-E19-06

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { portaLivre, falhaInstancia } from './instancia-pg.js';
+import { iniciarSegundaInstancia } from './instancia-pg.js';
 import { iniciar, PDF, EM_PG, comIdentidade } from './apoio.js';
 import { SEGREDO, pins, configRodeio, novaApresentacao, enviar } from '../../fase2/test/apoio.js';
 
@@ -219,33 +219,9 @@ test('P2-GERAL-12 (rodada 4): manifesto com nome parecido (metacaractere), dupli
 });
 
 // Segunda instância PostgreSQL 16 descartável (initdb próprio, outra porta), para provar que a DSN do runtime não pode
-// apontar para um banco de MESMO NOME noutra instância.
-// Auditoria geral P3-E19-05: em e1923f7 uma falha do pg_ctl start aparecia só como "Command failed", e o t.after apagava o
-// log do servidor. Agora: (1) a porta é uma porta livre obtida do sistema (antes, sorteio 41000..48999 sem conferência);
-// (2) qualquer falha de initdb/pg_ctl/psql vira um erro com comando, status, sinal, stderr, stdout e as últimas linhas do log
-// do servidor, também emitidos como diagnóstico do teste, montado antes de o t.after apagar a pasta; (3) a limpeza é
-// registrada antes do initdb (uma falha não deixa pasta para trás) e só tenta parar o servidor se ele chegou a subir.
-async function segundaInstancia(t) {
-  const bin = [process.env.W9_PG_BIN, '/usr/lib/postgresql/16/bin'].find(d => d && existsSync(join(d, 'initdb')));
-  if (!bin) return { motivo: 'initdb do PostgreSQL 16 indisponível (defina W9_PG_BIN)' };
-  const raiz = process.getuid?.() === 0;
-  const dir = mkdtempSync(join(tmpdir(), 'w9-inst2-')); if (raiz) execFileSync('chown', ['postgres', dir]);
-  const data = join(dir, 'data'), log = join(dir, 'log'), porta = await portaLivre(), su = process.env.PGUSER || 'postgres';
-  const como = (cmd, args) => {
-    try { return execFileSync(raiz ? 'runuser' : join(bin, cmd), raiz ? ['-u', 'postgres', '--', join(bin, cmd), ...args] : args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
-    catch (e) { const erro = falhaInstancia(cmd, args, e, log); t.diagnostic(erro.message); throw erro; }
-  };
-  let iniciada = false;
-  t.after(() => { if (iniciada) { try { como('pg_ctl', ['-D', data, '-m', 'immediate', '-w', 'stop']); } catch { /* já parada */ } } rmSync(dir, { recursive: true, force: true }); });
-  como('initdb', ['-D', data, '-U', su, '--auth=trust', '-E', 'UTF8', '--locale=C']);
-  como('pg_ctl', ['-D', data, '-l', log, '-w', '-o', `-p ${porta} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${dir}`, 'start']);
-  iniciada = true;
-  // Os mesmos papéis da instância de teste (sem senhas; a segunda instância usa trust só em 127.0.0.1).
-  const papeis = execFileSync('pg_dumpall', ['-r', '--no-role-passwords'], { encoding: 'utf8' });
-  const p = spawnSync('psql', ['-X', '-q', '-h', '127.0.0.1', '-p', porta, '-U', su, '-d', 'postgres'], { input: papeis, encoding: 'utf8' });
-  if (p.status !== 0 || p.error) { const erro = falhaInstancia('psql', ['-p', porta, '(papéis)'], { status: p.status, signal: p.signal, stderr: p.stderr ?? p.error?.message, stdout: p.stdout }, log); t.diagnostic(erro.message); throw erro; }
-  return { porta, pgenv: { PGHOST: '127.0.0.1', PGPORT: porta, PGUSER: su, PGPASSWORD: '' } };
-}
+// apontar para um banco de MESMO NOME noutra instância. Inicialização, diagnóstico, retentativa por colisão de porta e
+// carga conferida dos papéis em test/instancia-pg.js (auditoria geral P3-E19-05, rodadas 1 e 2).
+const segundaInstancia = t => iniciarSegundaInstancia(t);
 
 test('P2-GERAL-12 (rodada 4): DSN do runtime noutra instância, com banco de mesmo nome e mesmo conteúdo, é recusada na etapa 6', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
   const { env, backup, restaurar, bancos } = await cenario(t);
