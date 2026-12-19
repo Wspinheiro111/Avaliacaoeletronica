@@ -260,3 +260,44 @@ test('P3-E19-07: início com segundos é recusado ao abrir e ao ajustar; o horá
   assert.deepEqual(o.posicoes.map(p => p.horario.hhmm), ['20:00', '20:30'], 'configuração e programação mostram o mesmo horário');
   assert.equal(o.posicoes[0].horario.iso, '2027-01-08T20:00-03:00');
 });
+
+// ------------------------------------------------------------------ P3-E19-08 (auditoria final de 08dbcdd)
+// Ordem gravada antes da precisão em minutos (início com segundos) e com o sorteio já começado: registrar presentes
+// repetindo início, tempos e regras continua possível; qualquer mudança de horário, tempos ou regras segue bloqueada.
+
+test('P3-E19-08: ordem legada com segundos e sorteio iniciado ainda registra presentes; horário, tempos e regras seguem travados', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG fictício Legado A'), b = await env.aprovada('CTG fictício Legado B');
+  let r = await env.req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio', inicio: '2027-01-08T19:00-03:00', tempoMin: 25, trocaMin: 5 }, env.coord);
+  assert.equal(r.status, 201); let o = r.dados;
+  // Simula o registro gravado por uma versão anterior, que aceitava segundos no início.
+  const LEGADO = '2027-01-08T19:00:59-03:00';
+  env.db.prepare('UPDATE f3_ordem SET inicio=?, versao=versao+1 WHERE id=?').run(LEGADO, o.id);
+  o = (await env.req('/api/fase3/ordens/' + o.id, 'GET', undefined, env.coord)).dados; assert.equal(o.inicio, LEGADO);
+  r = await env.req('/api/fase3/ordens/' + o.id + '/sortear', 'POST', { versao: o.versao }, env.coord); assert.equal(r.status, 200); o = r.dados;
+
+  const ajuste = (campos = {}) => env.req('/api/fase3/ordens/' + o.id, 'PUT', { versao: o.versao, inicio: o.inicio, tempoMin: o.tempoMin, trocaMin: o.trocaMin, regras: o.regras, presentes: o.presentes, ...campos }, env.coord);
+  r = await ajuste({ presentes: [a.id, b.id] });
+  assert.equal(r.status, 200, 'presentes registrados com o início legado inalterado (era 400 em 08dbcdd)');
+  o = r.dados; assert.deepEqual(o.presentes, [a.id, b.id].sort()); assert.equal(o.inicio, LEGADO);
+  r = await ajuste({ presentes: [a.id] }); assert.equal(r.status, 200); o = r.dados; assert.deepEqual(o.presentes, [a.id]);
+
+  for (const [campos, nome] of [[{ inicio: '2027-01-08T19:00-03:00' }, 'início corrigido para minutos'], [{ inicio: '2027-01-08T19:01:30-03:00' }, 'outro início com segundos'],
+    [{ tempoMin: 20 }, 'tempo'], [{ trocaMin: 10 }, 'troca'], [{ regras: { ...o.regras, mesmaRegiaoEmSequencia: !o.regras.mesmaRegiaoEmSequencia } }, 'regra']]) {
+    r = await ajuste(campos);
+    assert.equal(r.status, 409, nome + ': bloqueado depois do início do sorteio'); assert.equal(r.dados.codigo, 'W9_FASE3_SORTEIO_INICIADO', nome);
+  }
+  const atual = (await env.req('/api/fase3/ordens/' + o.id, 'GET', undefined, env.coord)).dados;
+  assert.equal(atual.inicio, LEGADO); assert.equal(atual.tempoMin, 25); assert.equal(atual.trocaMin, 5); assert.deepEqual(atual.presentes, [a.id]);
+});
+
+test('P3-E19-08: em ordem nova, início com segundos continua recusado mesmo quando só os presentes parecem mudar', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG fictício Novo A'); await env.aprovada('CTG fictício Novo B');
+  let r = await env.req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'sorteio', inicio: '2027-01-08T19:00-03:00', tempoMin: 25, trocaMin: 5 }, env.coord);
+  const o = r.dados;
+  r = await env.req('/api/fase3/ordens/' + o.id, 'PUT', { versao: o.versao, inicio: '2027-01-08T19:00:59-03:00', tempoMin: 25, trocaMin: 5, regras: o.regras, presentes: [a.id] }, env.coord);
+  assert.equal(r.status, 400, 'início alterado (mesmo que só nos segundos) segue a precisão em minutos');
+  r = await env.req('/api/fase3/ordens/' + o.id, 'PUT', { versao: o.versao, inicio: o.inicio, tempoMin: 25, trocaMin: 5, regras: o.regras, presentes: [a.id] }, env.coord);
+  assert.equal(r.status, 200);
+});
