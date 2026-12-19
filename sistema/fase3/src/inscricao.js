@@ -6,7 +6,7 @@ import { digest, id, now, passwordHash } from '../../fase1/src/fase1-db.js';
 import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
-import { conferir, calcularTaxa, normalizarDocumento, dataValida, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
+import { conferir, calcularTaxa, normalizarDocumento, dataValida, instanteValido, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
 import { dancarinosVigentes, dadosVigentes } from './vigente.js';
 import { criarContaEntidade } from './esquema.js';
 import { validarArquivo, CODIGO_ARQUIVO_INVALIDO } from './arquivo.js';
@@ -23,8 +23,7 @@ const all = (db, sql, ...a) => db.prepare(sql).all(...a);
 const texto = (v, max, min = 1) => typeof v === 'string' && v.trim().length >= min && v.length <= max;
 const inteiro = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const chavesExatas = (o, ks) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join() === [...ks].sort().join();
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
-const instante = v => typeof v === 'string' && ISO.test(v) && Number.isFinite(Date.parse(v));
+const instante = v => instanteValido(v);
 
 export const coordenacao = u => { if (u.perfil !== 'coordenador') fail(403, 'Somente a organização do evento'); };
 export const somenteEntidade = u => { if (u.perfil !== 'entidade') fail(403, 'Somente a entidade'); };

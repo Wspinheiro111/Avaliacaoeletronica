@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { iniciarSegundaInstancia } from './instancia-pg.js';
 import { iniciar, PDF, EM_PG, comIdentidade } from './apoio.js';
 import { SEGREDO, pins, configRodeio, novaApresentacao, enviar } from '../../fase2/test/apoio.js';
 
@@ -218,26 +219,13 @@ test('P2-GERAL-12 (rodada 4): manifesto com nome parecido (metacaractere), dupli
 });
 
 // Segunda instância PostgreSQL 16 descartável (initdb próprio, outra porta), para provar que a DSN do runtime não pode
-// apontar para um banco de MESMO NOME noutra instância.
-function segundaInstancia(t) {
-  const bin = [process.env.W9_PG_BIN, '/usr/lib/postgresql/16/bin'].find(d => d && existsSync(join(d, 'initdb')));
-  if (!bin) return { motivo: 'initdb do PostgreSQL 16 indisponível (defina W9_PG_BIN)' };
-  const raiz = process.getuid?.() === 0;
-  const como = (cmd, args) => execFileSync(raiz ? 'runuser' : join(bin, cmd), raiz ? ['-u', 'postgres', '--', join(bin, cmd), ...args] : args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  const dir = mkdtempSync(join(tmpdir(), 'w9-inst2-')); if (raiz) execFileSync('chown', ['postgres', dir]);
-  const data = join(dir, 'data'), porta = String(41000 + Math.floor(Math.random() * 8000)), su = process.env.PGUSER || 'postgres';
-  como('initdb', ['-D', data, '-U', su, '--auth=trust', '-E', 'UTF8', '--locale=C']);
-  como('pg_ctl', ['-D', data, '-l', join(dir, 'log'), '-w', '-o', `-p ${porta} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${dir}`, 'start']);
-  t.after(() => { try { como('pg_ctl', ['-D', data, '-m', 'immediate', '-w', 'stop']); } catch { /* já parada */ } rmSync(dir, { recursive: true, force: true }); });
-  // Os mesmos papéis da instância de teste (sem senhas; a segunda instância usa trust só em 127.0.0.1).
-  const papeis = execFileSync('pg_dumpall', ['-r', '--no-role-passwords'], { encoding: 'utf8' });
-  spawnSync('psql', ['-X', '-q', '-h', '127.0.0.1', '-p', porta, '-U', su, '-d', 'postgres'], { input: papeis, encoding: 'utf8' });
-  return { porta, pgenv: { PGHOST: '127.0.0.1', PGPORT: porta, PGUSER: su, PGPASSWORD: '' } };
-}
+// apontar para um banco de MESMO NOME noutra instância. Inicialização, diagnóstico, retentativa por colisão de porta e
+// carga conferida dos papéis em test/instancia-pg.js (auditoria geral P3-E19-05, rodadas 1 e 2).
+const segundaInstancia = t => iniciarSegundaInstancia(t);
 
 test('P2-GERAL-12 (rodada 4): DSN do runtime noutra instância, com banco de mesmo nome e mesmo conteúdo, é recusada na etapa 6', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
   const { env, backup, restaurar, bancos } = await cenario(t);
-  const inst = segundaInstancia(t);
+  const inst = await segundaInstancia(t);
   if (inst.motivo) { t.skip(inst.motivo); return; }
   const b = backup();
   const banco = 'w9_test_rest' + randomBytes(3).toString('hex');

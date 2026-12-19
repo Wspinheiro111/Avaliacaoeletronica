@@ -62,13 +62,14 @@ function desenhar() {
 function abrirForm(item) {
   if (!item.aprovadas) return h('div', { class: 'aviso', id: 'sem-aprovadas' }, 'Só inscrição aprovada entra na ordem. Nenhuma aprovada em ' + rotulo(item) + ' ainda.');
   const modo = h('select', { id: 'modo' }, h('option', { value: 'sorteio' }, 'Sorteio pelo sistema (rodeio)'), h('option', { value: 'importada' }, 'Ordem oficial do MTG (ENART)'));
-  const inicio = h('input', { id: 'inicio', type: 'datetime-local' }), fuso = h('input', { id: 'fuso', value: '-03:00', size: 6 });
+  const inicio = h('input', { id: 'inicio', type: 'datetime-local', step: 60 }), fuso = h('input', { id: 'fuso', value: '-03:00', size: 6 });
   const tempoMin = h('input', { id: 'tempo', type: 'number', min: 1, max: 180, value: 25 }), troca = h('input', { id: 'troca', type: 'number', min: 0, max: 120, value: 5 });
   const regiao = h('input', { id: 'mesma-regiao', type: 'checkbox', checked: true });
   return h('div', { class: 'card', id: 'abrir-ordem' }, h('h2', {}, 'Abrir a ordem · ' + rotulo(item) + ' · ' + item.aprovadas + ' grupos aprovados'),
-    h('div', { class: 'grade-config' }, h('label', {}, 'Como a ordem é definida', modo), h('label', {}, 'Início da primeira apresentação', inicio), h('label', {}, 'Fuso (ex.: -03:00)', fuso),
+    h('div', { class: 'grade-config' }, h('label', {}, 'Como a ordem é definida', modo), h('label', {}, 'Início previsto da primeira apresentação (hora e minuto)', inicio), h('label', {}, 'Fuso (ex.: -03:00)', fuso),
       h('label', {}, 'Tempo de cada grupo (min)', tempoMin), h('label', {}, 'Troca de grupo (min)', troca),
       h('label', { class: 'cats' }, regiao, 'Grupos da mesma região podem ficar em sequência')),
+    h('div', { class: 'muted', id: 'horario-estimativa' }, 'Os horários da ordem são uma previsão em minutos (início + tempo e troca de cada grupo), não um compromisso de hora exata.'),
     h('div', { class: 'muted' }, 'No sorteio, o sistema gera uma semente secreta agora e mostra só o compromisso (resumo SHA-256). A semente é revelada na ata, ao publicar, para qualquer pessoa refazer o sorteio.'),
     h('div', { class: 'acoes' }, h('button', { type: 'button', id: 'abrir', disabled: ocupado, onclick: () => {
       if (!inicio.value) { mensagem = { tipo: 'erro', texto: 'Informe o início' }; return desenhar(); }
@@ -141,7 +142,7 @@ function cartaoRegras() {
   return h('div', { class: 'card', id: 'regras' }, h('h3', {}, 'Regras do sorteio'),
     iniciado ? h('div', { class: 'muted' }, 'O sorteio já começou: regra e horários travados (reinicie se precisar mudar).') : null,
     h('label', { class: 'cats' }, reg, 'Grupos da mesma região em sequência permitidos'),
-    h('div', { class: 'grade-config' }, h('label', {}, 'Início', tIni), h('label', {}, 'Tempo (min)', tTempo), h('label', {}, 'Troca (min)', tTroca)),
+    h('div', { class: 'grade-config' }, h('label', {}, 'Início previsto (sem segundos)', tIni), h('label', {}, 'Tempo (min)', tTempo), h('label', {}, 'Troca (min)', tTroca)),
     h('div', { class: 'muted' }, 'Pedidos de horário e grupos no início ou no fim são combinados antes: a coordenação ajusta com "trocar duas posições", e o motivo vai para a ata.'),
     !iniciado ? h('button', { type: 'button', id: 'salvar-regras', disabled: ocupado, onclick: () => salvarAjuste('Regra e horários salvos.') }, 'Salvar regra e horários') : null);
 }

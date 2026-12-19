@@ -15,13 +15,13 @@ import { id, now, digest, passwordMatches } from '../../fase1/src/fase1-db.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { coordenacao, configVigente } from './inscricao.js';
+import { instanteValido } from './conferencia.js';
 import { sha256, compromissoCurto, horarioPrevisto, validarRegras, proximaPosicao, lerOrdemImportada, REGRAS_PADRAO } from './sorteio.js';
 
 export const CODIGO_PARTICIPANTES = 'W9_FASE3_PARTICIPANTES_MUDARAM';
 const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
 const get = (db, sql, ...a) => db.prepare(sql).get(...a);
 const all = (db, sql, ...a) => db.prepare(sql).all(...a);
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/;
 const motivoValido = m => typeof m === 'string' && m.trim().length >= 3 && m.length <= 500;
 const novaSemente = () => randomBytes(16).toString('hex');
 
@@ -120,8 +120,17 @@ function participantesConferidos(db, o) {
   return atuais;
 }
 
-function validarTempo(b) {
-  ensure(typeof b.inicio === 'string' && ISO.test(b.inicio) && Number.isFinite(Date.parse(b.inicio)), 400, 'Início: data e hora com fuso (ex.: 2027-01-08T19:00-03:00)');
+// O horário da ordem é uma previsão (estimativa) em minutos: o início não leva segundos (ou leva :00),
+// para que a configuração gravada e a programação publicada mostrem o mesmo horário (P3-E19-07).
+const SEGUNDOS_DO_INICIO = /T\d{2}:\d{2}:(\d{2})/;
+export const inicioEmMinutos = v => (SEGUNDOS_DO_INICIO.exec(v)?.[1] ?? '00') === '00';
+
+// legado: ajuste que repete exatamente o início, os tempos e as regras já gravados (só presentes mudam). Uma ordem gravada
+// antes desta regra, com segundos no início, continua podendo registrar presentes (P3-E19-08); início novo ou alterado
+// segue a precisão em minutos.
+function validarTempo(b, { legado = false } = {}) {
+  ensure(instanteValido(b.inicio, { fracao: false }), 400, 'Início: data e hora com fuso (ex.: 2027-01-08T19:00-03:00)');
+  ensure(legado || inicioEmMinutos(b.inicio), 400, 'Início: o horário da ordem é uma previsão em minutos, sem segundos (ex.: 2027-01-08T19:00-03:00)');
   ensure(Number.isInteger(b.tempoMin) && b.tempoMin >= 1 && b.tempoMin <= 180, 400, 'Tempo de cada grupo: 1 a 180 minutos');
   ensure(Number.isInteger(b.trocaMin) && b.trocaMin >= 0 && b.trocaMin <= 120, 400, 'Troca de grupo: 0 a 120 minutos');
 }
@@ -204,14 +213,14 @@ export function abrirOrdem(db, u, b) {
 export function ajustarOrdem(db, u, ordemId, b) {
   coordenacao(u);
   const o = linhaOrdem(db, u, ordemId); exigirVersao(o, b?.versao); exigirAberta(o);
-  validarTempo(b);
+  const v = validarRegras(b?.regras); ensure(!v.erro, 400, v.erro);
+  const soPresentes = b.inicio === o.inicio && b.tempoMin === o.tempo_min && b.trocaMin === o.troca_min && JSON.stringify(v.regras) === o.regras;
+  if (!soPresentes && o.modo === 'sorteio' && posicoes(db, o.id).length) fail(409, 'O sorteio já começou: horário, tempos e regras não mudam (reinicie se for preciso)', { code: 'W9_FASE3_SORTEIO_INICIADO' });
+  validarTempo(b, { legado: soPresentes });
   const retrato = JSON.parse(o.participantes);
-  const v = validarRegras(b.regras); ensure(!v.erro, 400, v.erro);
   ensure(Array.isArray(b.presentes) && b.presentes.length <= retrato.length, 400, 'Representantes presentes: lista de entidades');
   const entidades = new Set(all(db, `SELECT entidade_id FROM f3_inscricao WHERE id IN (${retrato.map(() => '?').join(',')})`, ...retrato).map(r => r.entidade_id));
   ensure(b.presentes.every(e => entidades.has(e)) && new Set(b.presentes).size === b.presentes.length, 400, 'Representante presente fora da ordem ou repetido');
-  const mudouSorteio = JSON.stringify(v.regras) !== o.regras || b.inicio !== o.inicio || b.tempoMin !== o.tempo_min || b.trocaMin !== o.troca_min;
-  if (mudouSorteio && o.modo === 'sorteio' && posicoes(db, o.id).length) fail(409, 'O sorteio já começou: horário, tempos e regras não mudam (reinicie se for preciso)', { code: 'W9_FASE3_SORTEIO_INICIADO' });
   const presentes = [...b.presentes].sort();
   avancar(db, o, { inicio: b.inicio, tempo_min: b.tempoMin, troca_min: b.trocaMin, regras: JSON.stringify(v.regras), presentes: JSON.stringify(presentes) });
   registrar(db, u, o.id, 'ajustar', { inicio: b.inicio, tempoMin: b.tempoMin, trocaMin: b.trocaMin, regras: v.regras, presentes });

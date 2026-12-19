@@ -13,11 +13,16 @@ const catalog = Object.fromEntries(Array.from({ length: 28 }, (_, i) => ['D' + i
 const USUARIO_V8 = "CREATE TABLE usuario(id TEXT PRIMARY KEY, evento_id TEXT NOT NULL REFERENCES evento(id), nome TEXT NOT NULL, login TEXT NOT NULL, hash TEXT NOT NULL, perfil TEXT NOT NULL CHECK(perfil IN ('avaliador','coordenador','revisor','entidade','telao')), quesito TEXT, UNIQUE(evento_id,login), UNIQUE(evento_id,id))";
 const estrutura = db => db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type,name").all().map(x => ({ ...x }));
 
+// Auditoria geral P3-E19-04: o SQLite do Node 24 abre em modo defensivo, que ignora PRAGMA writable_schema e faz o UPDATE
+// em sqlite_master falhar ("SQL logic error"). Só estes fixtures precisam reescrever o esquema: abrem com defensive:false
+// (aceito pelo Node 22, onde já era o padrão). A migração v9 de produção não usa writable_schema.
+const bruto = file => new DatabaseSync(file, { defensive: false });
+
 // Banco v8 de verdade: usuario com o texto exato da v8 (sem aspas, sem 'portaria'), dados e gatilho dele, user_version 8.
 function bancoV8(dir) {
   const file = join(dir, 'v8.sqlite');
   const db = openDb(file); seedDemo(db, catalog, ['112233', '223344', '334455']); db.close();
-  const raw = new DatabaseSync(file);
+  const raw = bruto(file);
   const gatilhos = raw.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='usuario' AND type='trigger'").all().map(x => x.sql);
   raw.exec('PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON; BEGIN;');
   raw.exec(USUARIO_V8.replace('CREATE TABLE usuario(', 'CREATE TABLE usuario_v8(') + '; INSERT INTO usuario_v8 SELECT * FROM usuario; DROP TABLE usuario; ALTER TABLE usuario_v8 RENAME TO usuario;');
@@ -68,10 +73,12 @@ test('Migração v8 para v9 preserva usuários, gatilho e chaves; banco migrado 
 test('Migração v9 recusa tabela usuario diferente da v8 sem alterar o banco', t => {
   const dir = mkdtempSync(join(tmpdir(), 'w9-v9x-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = bancoV8(dir);
-  const raw = new DatabaseSync(file);
+  const raw = bruto(file), diferente = USUARIO_V8.replace("'telao'", "'telao','fiscal'");
   raw.exec('PRAGMA writable_schema=ON;');
-  raw.prepare("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='usuario'").run(USUARIO_V8.replace("'telao'", "'telao','fiscal'"));
+  raw.prepare("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='usuario'").run(diferente);
   raw.exec('PRAGMA writable_schema=OFF;'); raw.close();
+  const gravado = new DatabaseSync(file);
+  try { assert.equal(gravado.prepare("SELECT sql FROM sqlite_master WHERE name='usuario'").get().sql, diferente, 'fixture: esquema v8 alterado gravado'); } finally { gravado.close(); }
   assert.throws(() => openDb(file), /Migração v9: tabela usuario diferente da v8/);
   const conf = new DatabaseSync(file);
   try { assert.equal(conf.prepare('PRAGMA user_version').get().user_version, 8); } finally { conf.close(); }
