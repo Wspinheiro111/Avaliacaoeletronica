@@ -109,3 +109,24 @@ test('P2-E19-02: substituição com quem entra nascido depois da data de referê
   assert.equal(r.status, 400); assert.match(r.dados.erro ?? JSON.stringify(r.dados), /nascimento depois da data de referência/);
   assert.equal((await env.req(url, 'GET', undefined, a.token)).dados.pedidos.length, 0, 'nada registrado');
 });
+
+// ------------------------------------------------------------------ P3-E19-05
+
+test('P3-E19-05: falha da segunda instância PostgreSQL traz comando, status, stderr e o log do servidor; porta vem do sistema', async t => {
+  const { falhaInstancia, portaLivre } = await import('./instancia-pg.js');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path'); const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'w9-p3e1905-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'log');
+  writeFileSync(log, Array.from({ length: 60 }, (_, i) => 'linha ' + (i + 1)).join('\n') + '\nFATAL:  could not bind IPv4 address "127.0.0.1": Address already in use\n');
+  // Falha real de processo filho (node sai com status 3 e escreve no stderr), no mesmo formato do execFileSync do teste.
+  let e; try { execFileSync(process.execPath, ['-e', 'process.stderr.write("pg_ctl: could not start server"); process.exit(3)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (x) { e = x; }
+  const erro = falhaInstancia('pg_ctl', ['-D', '/tmp/x', 'start'], e, log);
+  assert.match(erro.message, /pg_ctl -D \/tmp\/x start falhou \(status 3, sinal nenhum\)/);
+  assert.match(erro.message, /stderr: pg_ctl: could not start server/);
+  assert.match(erro.message, /Address already in use/); assert.match(erro.message, /linha 60/); assert.doesNotMatch(erro.message, /linha 20\n/);
+  assert.equal(erro.cause, e);
+  assert.match(falhaInstancia('initdb', [], { status: 1 }, join(dir, 'nao-existe')).message, /log do servidor ainda não existe/);
+  const porta = Number(await portaLivre());
+  assert.ok(Number.isInteger(porta) && porta > 0 && porta < 65536);
+});
