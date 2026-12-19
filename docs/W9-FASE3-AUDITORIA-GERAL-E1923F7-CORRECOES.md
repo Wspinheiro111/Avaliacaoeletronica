@@ -16,7 +16,10 @@ Nada aqui foi mesclado na main nem implantado na VPS.
 | P3-E19-05 diagnóstico na recuperação PostgreSQL | `7c1dcd9` | Falha de `initdb`/`pg_ctl`/`psql` da segunda instância traz comando, status, sinal, stderr, stdout e as últimas 40 linhas do log do servidor, antes da limpeza. Porta obtida do sistema em vez de sorteada sem conferência (causa provável da falha intermitente). | 1 teste no mesmo arquivo; recuperação PG16 9/9 |
 | P3-E19-06 CI no SHA mesclado na main | `69ebc9b` | `main` entra no gatilho `push` do workflow. Os nomes dos 7 jobs exigidos pela regra da main não mudam. | 1 teste no mesmo arquivo (lê o workflow) |
 
-## 2. P2-E19-03: frações de segundo no TPO (decisão do Will)
+## 2. P2-E19-03: frações de segundo no TPO (decidido pelo Will)
+
+**Decisão do Will (19/12/2026): opção A, segundos inteiros truncados, como hoje.** Código não alterado; falta só registrar
+a regra por escrito na nota de instrução ou no manual do evento (texto sugerido abaixo).
 
 **Não alterado.** O motor (`descontoTempo`, fase 1) já trata fração corretamente: `1200,4 s` com limite de 20 min dá
 −1,00. Quem descarta a fração é o cronômetro da coordenação ao vivo (`sistema/fase2/src/coordenacao.js`, função
