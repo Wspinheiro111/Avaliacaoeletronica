@@ -179,6 +179,39 @@ test('P3-E19-05 (rodada 2): erro de SQL na carga dos papéis é detectado (ON_ER
   assert.equal(execFileSync('psql', ['-X', '-qAt', '-h', '127.0.0.1', '-p', porta, '-U', process.env.PGUSER || 'postgres', '-d', 'postgres', '-c', "SELECT count(*) FROM pg_roles WHERE rolname='w9_p3e1905_parcial'"], { encoding: 'utf8' }).trim(), '0');
 });
 
+// ------------------------------------------------------------------ P3-E19-05 (rodada 3, auditoria final de 08dbcdd)
+// A causa de cada falha do pg_ctl start é decidida só pelo que a tentativa atual escreveu no log; a colisão de uma tentativa
+// anterior continua no diagnóstico, mas não faz repetir uma falha de outra natureza.
+
+test('P3-E19-05 (rodada 3): a colisão é procurada só no trecho do log da tentativa atual', async () => {
+  const { colisaoNaTentativa, trechoDaTentativa } = await import('./instancia-pg.js');
+  assert.equal(typeof colisaoNaTentativa, 'function', 'classificação por tentativa');
+  const { mkdtempSync, writeFileSync, appendFileSync, statSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'w9-p3e1905r3-')), log = join(dir, 'log');
+  try {
+    writeFileSync(log, 'LOG:  could not bind IPv4 address "127.0.0.1": Address already in use\nWARNING:  could not create any TCP/IP sockets\n');
+    appendFileSync(log, '\n--- tentativa 1 falhou por colisão na porta 5999; nova tentativa com outra porta ---\n');
+    const desde = statSync(log).size;
+    appendFileSync(log, 'FATAL:  data directory "/x/data" has invalid permissions\nDETAIL:  Permissions should be u=rwx (0700) or u=rwx,g=rx (0750).\n');
+    assert.equal(colisaoNaTentativa(log, 0), true, 'o log inteiro tem a colisão da 1ª tentativa');
+    assert.equal(colisaoNaTentativa(log, desde), false, '2ª tentativa: permissões, não colisão');
+    assert.match(trechoDaTentativa(log, desde), /^FATAL:  data directory/);
+    assert.equal(colisaoNaTentativa(join(dir, 'nao-existe'), 0), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('P3-E19-05 (rodada 3): colisão seguida de falha não relacionada para na 2ª tentativa, sem repetir', { skip: SEM_INSTANCIA, timeout: 180000 }, async t => {
+  const { iniciarSegundaInstancia } = await import('./instancia-pg.js');
+  const ocupada = await ocupar(); t.after(ocupada.fechar);
+  const diag = []; let pedidas = 0;
+  // 1ª: porta tomada (colisão, repete). 2ª: valor de porta inválido, recusado pelo servidor (outra causa: não pode repetir).
+  await assert.rejects(iniciarSegundaInstancia(t, { tentativas: 3, porta: async () => (++pedidas === 1 ? ocupada.porta : 'porta-invalida'), papeis: '', diagnostico: m => diag.push(m) }),
+    e => e.tentativas === 2 && e.colisao === false && /porta-invalida/.test(e.message)
+      && /tentativa 1 falhou por colisão/.test(e.message), 'o histórico completo continua no diagnóstico');
+  assert.equal(pedidas, 2, 'não houve 3ª tentativa'); assert.equal(diag.length, 2);
+});
+
 // ------------------------------------------------------------------ P3-E19-06
 
 test('P3-E19-06: o workflow de validação roda no push da main (o commit mesclado tem CI próprio), além de PR e disparo manual', async () => {

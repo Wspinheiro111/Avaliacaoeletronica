@@ -6,7 +6,7 @@
 // diagnóstico completo. Os papéis são carregados com ON_ERROR_STOP e numa transação, e depois conferidos contra a
 // instância de origem: erro de SQL não passa mais em silêncio pelo código de saída 0 do psql.
 import { createServer } from 'node:net';
-import { existsSync, readFileSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, appendFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +28,12 @@ export function falhaInstancia(cmd, args, e, log) {
 
 // Colisão de porta no log do PostgreSQL (mensagens em inglês com --locale=C).
 export const COLISAO_PORTA = /could not bind IPv[46] address .*Address already in use|could not create any TCP\/IP sockets|lock file "[^"]*\.s\.PGSQL\.\d+\.lock" already exists/;
+
+// Rodada 3 (auditoria final de 08dbcdd): a causa de cada falha é decidida só pelo trecho do log escrito NA tentativa
+// atual (a partir do tamanho do log antes do pg_ctl start, que grava em modo de acréscimo). O log inteiro continua no
+// diagnóstico, mas uma colisão de uma tentativa anterior não faz repetir uma falha de outra natureza.
+export const trechoDaTentativa = (log, desde) => existsSync(log) ? readFileSync(log).subarray(desde).toString('utf8') : '';
+export const colisaoNaTentativa = (log, desde) => COLISAO_PORTA.test(trechoDaTentativa(log, desde));
 
 // Texto do pg_dumpall -r pronto para a instância nova: tira só o CREATE ROLE do superusuário de bootstrap (já existe
 // no initdb e, com ON_ERROR_STOP, abortaria a carga); o ALTER ROLE dele continua.
@@ -58,10 +64,11 @@ export async function iniciarSegundaInstancia(t, { tentativas = 3, porta: proxim
   let porta, usadas = 0;
   for (;;) {
     porta = await proximaPorta(); usadas++;
+    const desde = existsSync(log) ? statSync(log).size : 0;
     const args = ['-D', data, '-l', log, '-w', '-t', '60', '-o', `-p ${porta} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${dir}`, 'start'];
     try { bruto('pg_ctl', args); iniciada = true; break; }
     catch (e) {
-      const colisao = existsSync(log) && COLISAO_PORTA.test(readFileSync(log, 'utf8'));
+      const colisao = colisaoNaTentativa(log, desde);
       const erro = falhar('pg_ctl', args, e);
       try { bruto('pg_ctl', ['-D', data, '-m', 'immediate', '-w', 'stop']); } catch { /* não subiu */ }
       if (!colisao || usadas >= tentativas) throw Object.assign(erro, { tentativas: usadas, colisao });
