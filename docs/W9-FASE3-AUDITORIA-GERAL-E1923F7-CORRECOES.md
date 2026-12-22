@@ -32,6 +32,9 @@ Nada aqui foi mesclado na main nem implantado na VPS.
 
 ## 2. P2-E19-03: frações de segundo no TPO (decidido pelo Will)
 
+> Atualização de 22/12/2026: a precisão em segundos inteiros continua valendo, mas o cronômetro passou a só **sugerir** o TPO;
+> o desconto depende da confirmação da coordenação. Ver `W9-FASE3-AUDITORIA-DA23173-CORRECOES.md`, item 01.
+
 **Decisão do Will (19/12/2026): opção A, segundos inteiros truncados, como hoje.** Código não alterado; falta só registrar
 a regra por escrito na nota de instrução ou no manual do evento (texto sugerido abaixo).
 

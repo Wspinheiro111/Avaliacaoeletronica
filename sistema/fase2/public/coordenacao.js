@@ -2,6 +2,7 @@
 // Recebe o painel por streaming HTTP do servidor local; se cair, reconecta e, no intervalo, consulta.
 import { $, h, limpar, n3, mmss, hora, tag, api, exigirLogin, sair, sessao, perderSessao, repetir, controle, liberarControle } from './comum.js';
 import { criarMovimentos } from './movimento.js';
+import { abrirDialogo } from './dialogo.js';
 import { painelValido, estadoLigacao, motivoDeDerrubar, comPrazo, SEM_SINAL_MS, SILENCIO_MS, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS, PRAZO_RESERVA_MS } from './ligacao.js';
 
 const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
@@ -128,7 +129,7 @@ function desenhar() {
   const p = painel, main = $('#conteudo');
   if (!p || !ativo) return;
   const n = p.numeros;
-  $('#subtitulo').textContent = p.configuracao ? `Configuração v${p.configuracao.versao} · ${p.configuracao.tipo} · ${p.configuracao.tempoMinutos} min por grupo` : 'Evento sem configuração (tela 16)';
+  $('#subtitulo').textContent = p.configuracao ? `Configuração v${p.configuracao.versao} · ${p.configuracao.tipo} · ${p.configuracao.tempoMinutos} min por grupo` + (p.configuracao.tempoEspecialMinutos > p.configuracao.tempoMinutos ? ` · ${p.configuracao.tempoEspecialMinutos} min com dança de tempo maior` : '') : 'Evento sem configuração (tela 16)';
   const numeros = h('div', { class: 'numeros' },
     numero(`${n.dancaram} / ${n.apresentacoes}`, 'grupos já dançaram' + (n.gruposPrevistos != null ? ` (${n.gruposPrevistos} previstos)` : '')),
     numero(n.revisaoConcluida, 'com revisão concluída'),
@@ -141,28 +142,71 @@ function desenhar() {
         h('td', { class: 'celula', title: x.bloqueios.length ? 'Bloqueios: ' + x.bloqueios.join('; ') : 'Pronta para homologar', onclick: () => { selecionada = x.apresentacao_id; desenhar(); } }, x.grupo, x.divergencias.length ? h('div', {}, tag('urgente'), ' escala ≠ configuração') : null),
         h('td', {}, `${x.etapa} · ${x.categoria}`),
         Q.map(q => { const c = x.quesitos[q]; return h('td', { class: 'celula', title: `${c.recebidas}/${c.esperadas} fichas`, onclick: () => { if (c.estado !== 'sem_escala') open(`/fase2/revisor?ap=${encodeURIComponent(x.apresentacao_id)}&quesito=${q}`, '_blank', 'noopener'); } }, c.estado === 'liberado' || c.estado === 'dispensado' ? '✓' : tag(c.estado)); }),
-        h('td', {}, x.tablado.estado === 'encerrado' ? `${mmss(x.tablado.segundos)}${x.tablado.tpo ? ' · TPO −' + n3(x.tablado.tpo) : ''}` : tag(x.tablado.estado))))));
+        h('td', {}, x.tablado.estado === 'encerrado' ? [mmss(x.tablado.segundos), textoTpo(x.tablado.tpo.estado, x.tablado.tpoSugerido)] : tag(x.tablado.estado))))));
   const classificacao = p.classificacao.map(c => h('div', { class: 'card' }, h('h2', {}, `Classificação ao vivo · ${c.etapa} · ${c.categoria}`), h('div', { class: 'aviso' }, tag('demonstrativo'), ' ' + c.aviso),
     h('table', {}, h('tr', {}, h('th', {}, 'Clas.'), h('th', {}, 'Entidade'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Situação'), h('th', {}, 'Mov.')),
-      c.ranking.map(r => { const mv = movimentos.seta(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, Date.now()); return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), r.tpoApurado ? '' : h('span', { class: 'muted' }, ' TPO pendente'), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
+      c.ranking.map(r => { const mv = movimentos.seta(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, Date.now()); return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), textoTpo(r.tpoSituacao, r.tpoSugerido), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
     c.aguardando.length ? h('div', { class: 'muted' }, 'Aguardando: ' + c.aguardando.map(a => `${a.grupo} (${a.motivo})`).join('; ')) : null));
   const t = p.tablado;
   const sel = p.mapa.find(x => x.apresentacao_id === selecionada);
   const tablado = h('div', { class: 'card' }, h('h2', {}, 'Agora no tablado'),
-    t ? [h('div', {}, h('b', {}, t.grupo)), h('div', { class: 'linha' }, h('span', { id: 'relogio', class: 'relogio' }, mmss(t.segundos)), h('span', { class: 'muted' }, t.limiteSegundos ? 'de ' + mmss(t.limiteSegundos) : 'tempo não configurado')),
+    t ? [h('div', {}, h('b', {}, t.grupo)), h('div', { class: 'linha' }, h('span', { id: 'relogio', class: 'relogio' }, mmss(t.segundos)), h('span', { class: 'muted' }, t.limiteSegundos ? 'de ' + mmss(t.limiteSegundos) + motivoLimite(t) : 'tempo não configurado')),
       h('div', { id: 'relogio-aviso', class: 'erro-texto' }),
       h('div', { class: 'linha' }, h('button', { type: 'button', onclick: () => tablar(t.apresentacao_id, 'encerrar') }, 'Encerrar apresentação'), h('button', { type: 'button', class: 'sec', onclick: () => { const j = prompt('Justificativa do cancelamento do cronômetro'); if (j) tablar(t.apresentacao_id, 'cancelar', j); } }, 'Cancelar cronômetro'))]
       : h('div', { class: 'muted' }, 'Nenhum grupo no tablado.'),
     h('div', { class: 'muted' }, 'Próximo: ' + p.proximo.motivo),
     !t && sel && sel.tablado.estado !== 'encerrado' ? h('button', { type: 'button', onclick: () => tablar(sel.apresentacao_id, 'iniciar') }, `Iniciar ${sel.grupo}`) : (!t ? h('div', { class: 'muted' }, 'Selecione um grupo no mapa para iniciar o cronômetro.') : null));
+  const comTpo = p.mapa.filter(x => ['pendente', 'confirmado', 'afastado'].includes(x.tablado.tpo?.estado)).sort((a, b) => (b.tablado.tpo.estado === 'pendente') - (a.tablado.tpo.estado === 'pendente'));
+  const tpo = comTpo.length ? h('div', { class: 'card', id: 'tpo' }, h('h2', {}, 'TPO sugerido pelo cronômetro'),
+    h('div', { class: 'muted' }, 'O sistema não tira pontos sozinho: sem confirmação da coordenação, nada é descontado.'), comTpo.map(cartaoTpo)) : null;
   const alertas = h('div', { class: 'card' }, h('h2', {}, 'Alertas'), p.alertas.length ? p.alertas.slice(0, 30).map(a => h('div', { class: 'pend ' + (a.gravidade === 'urgente' ? 'urgente' : '') }, h('div', { class: 'linha' }, h('span', {}, a.texto), h('div', { class: 'grow' }), a.minutos != null ? h('span', { class: 'muted' }, a.minutos + ' min') : null, tag(a.gravidade)))) : h('div', { class: 'muted' }, 'Sem alertas.'));
   const revisores = h('div', { class: 'card' }, h('h2', {}, 'Revisores'), h('table', {}, p.revisores.map(r => h('tr', {}, h('td', {}, r.nome), h('td', {}, r.revisorLigado ? (r.revisores.join(', ') || h('span', { class: 'muted' }, 'sem conta')) : h('span', { class: 'muted' }, 'desligado')), h('td', {}, r.abertas ? tag('aberto') : tag('ok'), r.abertas ? ` ${r.abertas}` : '', r.aguardandoLiberacao ? ` · ${r.aguardandoLiberacao} p/ liberar` : '')))));
   const homologar = h('div', { class: 'card linha' }, h('div', {}, h('b', {}, 'Homologar resultado final'), h('div', { class: 'muted' }, `${p.homologacao.revisadas} de ${p.homologacao.total} com revisão concluída · ${p.homologacao.prontas} prontas para homologar. ${p.homologacao.motivo}`)), h('div', { class: 'grow' }), h('button', { type: 'button', disabled: true }, 'Homologar →'));
   const impedimento = p.impedimento ? h('div', { class: 'erro', id: 'impedimento' }, p.impedimento.texto) : null;
-  limpar(main, impedimento, numeros, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px' }, mapa, ...classificacao), h('div', { style: 'display:grid;gap:16px;align-content:start' }, tablado, alertas, revisores)), homologar);
+  limpar(main, impedimento, numeros, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px' }, mapa, ...classificacao), h('div', { style: 'display:grid;gap:16px;align-content:start' }, tablado, tpo, alertas, revisores)), homologar);
   tique();
 }
+// Situação do TPO em uma linha do mapa ou da classificação.
+const textoTpo = (estado, sugerido) => ({
+  nao_apurado: () => h('span', { class: 'muted' }, ' TPO pendente'),
+  sem_excesso: () => null,
+  pendente: () => h('span', { class: 'muted' }, ' ', tag('tpo_pendente'), ` TPO sugerido −${n3(sugerido)}, não descontado`),
+  confirmado: () => ` · TPO −${n3(sugerido)}`,
+  afastado: () => h('span', { class: 'muted' }, ` · TPO −${n3(sugerido)} afastado`),
+})[estado]();
+const motivoLimite = t => t.dancasEspeciais.length ? ` (${t.dancasEspeciais.join(', ')})` : '';
+
+function cartaoTpo(x) {
+  const t = x.tablado, d = t.tpo, pendente = d.estado === 'pendente';
+  return h('div', { class: 'pend', 'data-tpo': x.apresentacao_id },
+    h('div', { class: 'linha' }, h('b', {}, x.grupo), h('div', { class: 'grow' }), pendente ? tag('tpo_pendente') : tag('ok')),
+    h('div', {}, `Dançou ${mmss(t.segundos)} para um limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}: sugestão de −${n3(t.tpoSugerido)}.`),
+    pendente ? null : h('div', {}, `${d.estado === 'confirmado' ? 'Desconto confirmado' : 'Desconto afastado'} por ${d.por} às ${hora(d.em)}.`, d.justificativa ? ` Motivo: ${d.justificativa}` : ''),
+    h('div', { class: 'linha' },
+      d.estado === 'confirmado' ? null : h('button', { type: 'button', onclick: () => decidirTpo(x, 'confirmar') }, 'Confirmar desconto'),
+      d.estado === 'afastado' ? null : h('button', { type: 'button', class: 'sec', onclick: () => decidirTpo(x, 'afastar') }, 'Afastar desconto')));
+}
+
+// O diálogo envia o que a pessoa viu (encerramento, valor e decisão anterior): se algo mudou, o servidor recusa.
+function decidirTpo(x, decisao) {
+  const t = x.tablado, mudanca = t.tpo.estado !== 'pendente', confirmar = decisao === 'confirmar';
+  abrirDialogo({
+    titulo: confirmar ? `Descontar ${n3(t.tpoSugerido)} de ${x.grupo}?` : `Afastar o TPO de ${x.grupo}?`,
+    corpo: [h('div', {}, `Tempo medido ${mmss(t.segundos)}, limite ${mmss(t.limiteSegundos)}${motivoLimite(t)}.`),
+      h('div', { class: 'aviso' }, confirmar ? `O desconto de ${n3(t.tpoSugerido)} passa a contar na classificação, com o seu nome.` : 'Nenhum ponto será descontado por tempo. A decisão fica registrada com o seu nome.')],
+    campos: [{ nome: 'justificativa', rotulo: confirmar && !mudanca ? 'Observação (opcional)' : 'Motivo', obrigatorio: !confirmar || mudanca }],
+    confirmar: confirmar ? 'Confirmar desconto' : 'Afastar desconto', perigo: confirmar,
+    enviar: async v => {
+      await api('fase2/tablado/' + encodeURIComponent(x.apresentacao_id) + '/tpo', 'POST', { decisao, encerramento: t.encerramento, sugerido: t.tpoSugerido, anterior: t.tpo.id ?? null, justificativa: v.justificativa.trim() || null });
+      await atualizar();
+    },
+  });
+}
+
 const numero = (v, r) => h('div', { class: 'numero' }, h('b', {}, String(v)), h('span', { class: 'muted' }, r));
+
+// Depois de gravar, busca o painel. Se só essa busca falhar, a gravação já valeu e o fluxo ao vivo atualiza a tela.
+async function atualizar() { try { receber(await api('fase2/coordenacao')); } catch { /* o fluxo ao vivo traz o painel */ } }
 
 async function tablar(ap, acao, justificativa) {
   try { await api('fase2/tablado/' + encodeURIComponent(ap), 'POST', { acao, ...(justificativa ? { justificativa } : {}) }); receber(await api('fase2/coordenacao')); }

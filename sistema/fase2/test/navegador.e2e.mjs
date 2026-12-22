@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
-import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
 import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
@@ -458,6 +458,64 @@ test('Tela 09: painel ao vivo, classificação demonstrativa e relógio desatual
   await foto(page, '09-relogio-desatualizado');
 });
 
+test('Tela 09 (auditoria da23173, 01): o TPO é sugestão; só desconta depois que a coordenação confirma, e pode ser afastado com motivo', async t => {
+  const { env, a, b } = await cenario(t, { intervaloMs: 300 });
+  dancou(env.db, a, 1265); dancou(env.db, b, 1190);
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  await page.waitForSelector('text=ao vivo');
+  const cartao = page.locator(`#tpo [data-tpo="${a.id}"]`), dialogo = page.locator('#dialogo');
+  const linhaAlfa = () => page.locator('#conteudo table').nth(1).locator('tr', { hasText: 'CTG Alfa' });
+  const total = async () => Number((await linhaAlfa().locator('td').nth(2).textContent()).replace(',', '.'));
+  const cheia = await total();
+  assert.equal(await page.locator('#tpo [data-tpo]').count(), 1, 'quem dançou dentro do tempo não aparece');
+  assert.match(await cartao.textContent(), /Dançou 21:05 para um limite de 20:00: sugestão de −2,000/);
+  assert.match(await linhaAlfa().textContent(), /TPO sugerido −2,000, não descontado/);
+  assert.match(await page.locator('#tpo').textContent(), /sem confirmação da coordenação, nada é descontado/);
+  await foto(page, '09-tpo-sugerido');
+
+  // Voltar não grava nada.
+  await cartao.getByRole('button', { name: 'Confirmar desconto' }).click();
+  assert.match(await dialogo.textContent(), /Descontar 2,000 de CTG Alfa/);
+  await page.click('#dialogo-voltar');
+  assert.equal(await dialogo.count(), 0);
+  // O que está sendo digitado sobrevive às atualizações do painel.
+  await cartao.getByRole('button', { name: 'Confirmar desconto' }).click();
+  await dialogo.locator('textarea').fill('Conferido no vídeo');
+  const antes = env.db.prepare("SELECT count(*) n FROM f2_tpo_decisao").get().n;
+  assert.equal((await env.req('/api/fase2/tablado/' + (await novaApresentacao(env, 'CTG Gama (fictício)')).id, 'POST', { acao: 'iniciar' }, env.tokens.coord)).status, 201);
+  await page.waitForSelector('#relogio');
+  assert.equal(await dialogo.locator('textarea').inputValue(), 'Conferido no vídeo'); assert.equal(antes, 0);
+  await foto(page, '09-tpo-dialogo');
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(id => document.querySelector(`#tpo [data-tpo="${id}"]`)?.textContent.includes('Desconto confirmado por'), a.id);
+  assert.equal(await dialogo.count(), 0);
+  assert.equal(Math.round((cheia - await total()) * 1000), 2000);
+  assert.match(await cartao.textContent(), /Motivo: Conferido no vídeo/);
+
+  // Afastar exige motivo (o navegador não envia vazio) e devolve os pontos.
+  await cartao.getByRole('button', { name: 'Afastar desconto' }).click();
+  await page.click('#dialogo-confirmar');
+  assert.equal(await dialogo.count(), 1, 'sem motivo não envia');
+  await dialogo.locator('textarea').fill('Falha no som parou o grupo');
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(id => document.querySelector(`#tpo [data-tpo="${id}"]`)?.textContent.includes('Desconto afastado por'), a.id);
+  assert.equal(await total(), cheia);
+  await foto(page, '09-tpo-afastado');
+
+  // Decisão concorrente: a tela mostra a recusa do servidor, sem fechar a caixa nem perder o texto.
+  await cartao.getByRole('button', { name: 'Confirmar desconto' }).click();
+  await dialogo.locator('textarea').fill('Vídeo revisto');
+  await page.route('**/tpo', r => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ erro: 'O tempo ou a decisão desta apresentação mudou' }) }));
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(() => /mudou/.test(document.querySelector('#dialogo .erro')?.textContent ?? ''));
+  assert.equal(await dialogo.locator('textarea').inputValue(), 'Vídeo revisto');
+  // Sessão perdida fecha a caixa junto com a tela.
+  await page.evaluate(() => import('/fase2/comum.js').then(m => m.perderSessao('teste')));
+  await page.waitForSelector('#login');
+  assert.equal(await dialogo.count(), 0); assert.deepEqual(erros, []);
+});
+
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {
   const { env } = await cenario(t);
   const { ctx, page, token } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
@@ -774,6 +832,7 @@ test('Tela 09 (P3-F2-21, rodada 5): painéis com campos lidos pela tela ausentes
     ['alerta sem gravidade', p => { p.alertas.push({ tipo: 'x', texto: 'alerta adulterado' }); }],
     ['revisor sem contadores', p => { delete p.revisores[0].abertas; delete p.revisores[0].aguardandoLiberacao; }],
     ['classificação sem indicadores de TPO e REG', p => { for (const c of p.classificacao) for (const r of c.ranking) { delete r.tpoApurado; delete r.regRegistrado; } }],
+    ['classificação sem a situação do TPO sugerido', p => { for (const c of p.classificacao) for (const r of c.ranking) delete r.tpoSituacao; }],
     ['cronômetro sem limite', p => { delete p.tablado.limiteSegundos; }],
     ['cronômetro do mapa sem tempo medido', p => { for (const x of p.mapa) if (x.tablado.estado === 'em_curso') delete x.tablado.segundos; }],
   ];

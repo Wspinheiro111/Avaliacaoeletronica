@@ -156,6 +156,34 @@ CREATE TRIGGER IF NOT EXISTS f2_ficha_versao_regras BEFORE INSERT ON f2_ficha_ve
     WHERE r.id=NEW.reabertura_id AND r.escala_id=NEW.escala_id AND r.evento_id=NEW.evento_id AND r.apresentacao_id=NEW.apresentacao_id AND r.quesito=NEW.quesito
       AND s.usuario_id=NEW.usuario_id AND NEW.versao=r.versao_anterior+1) THEN RAISE(ABORT,'versão fora da reabertura, de outro avaliador ou fora de sequência') END;
 END;
+
+-- v3: decisão da coordenação sobre o TPO SUGERIDO pelo cronômetro. Sem linha "confirmar" vigente nenhum ponto é descontado.
+-- segundos, limite e valor sugerido ficam gravados como a pessoa os viu; o valor não pode ser outro senão o da regra
+-- (1 ponto por minuto ou fração acima do limite, a mesma conta de descontoTempo() da fase 1).
+CREATE TABLE IF NOT EXISTS f2_tpo_decisao(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL REFERENCES evento(id),
+  apresentacao_id TEXT NOT NULL REFERENCES apresentacao_manifesto(id),
+  encerramento_id TEXT NOT NULL REFERENCES f2_tablado(id),
+  decisao TEXT NOT NULL CHECK(decisao IN ('confirmar','afastar')),
+  segundos INTEGER NOT NULL CHECK(segundos >= 0),
+  limite_minutos INTEGER NOT NULL CHECK(limite_minutos BETWEEN 5 AND 60),
+  sugerido INTEGER NOT NULL CHECK(sugerido >= 1),
+  justificativa TEXT CHECK(justificativa IS NULL OR length(justificativa) BETWEEN 1 AND 1000),
+  usuario_id TEXT NOT NULL,
+  em TEXT NOT NULL,
+  CHECK(decisao = 'confirmar' OR justificativa IS NOT NULL),
+  CHECK(segundos > limite_minutos * 60 AND sugerido = (segundos - limite_minutos * 60 + 59) / 60),
+  FOREIGN KEY(evento_id, usuario_id) REFERENCES usuario(evento_id, id)
+);
+CREATE INDEX IF NOT EXISTS f2_tpo_decisao_ap ON f2_tpo_decisao(apresentacao_id);
+CREATE TRIGGER IF NOT EXISTS f2_tpo_decisao_sem_update BEFORE UPDATE ON f2_tpo_decisao BEGIN SELECT RAISE(ABORT,'decisão de TPO imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f2_tpo_decisao_sem_delete BEFORE DELETE ON f2_tpo_decisao BEGIN SELECT RAISE(ABORT,'decisão de TPO imutável'); END;
+CREATE TRIGGER IF NOT EXISTS f2_tpo_decisao_regras BEFORE INSERT ON f2_tpo_decisao BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM usuario WHERE id=NEW.usuario_id AND evento_id=NEW.evento_id AND perfil='coordenador') THEN RAISE(ABORT,'decisão de TPO exige coordenação do evento') END;
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM f2_tablado t WHERE t.id=NEW.encerramento_id AND t.acao='encerrar' AND t.apresentacao_id=NEW.apresentacao_id AND t.evento_id=NEW.evento_id
+    AND NOT EXISTS(SELECT 1 FROM f2_tablado p WHERE p.apresentacao_id=t.apresentacao_id AND (p.ciclo > t.ciclo OR (p.ciclo = t.ciclo AND p.acao='cancelar')))) THEN RAISE(ABORT,'decisão de TPO exige o encerramento vigente da apresentação') END;
+END;
 `;
 
 // Idempotente. Deve rodar depois de openDb() da fase 1 (que cria evento, usuario e apresentacao_manifesto).

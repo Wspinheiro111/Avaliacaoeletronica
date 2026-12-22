@@ -9,7 +9,7 @@ fase 3 não iniciada. Auditoria independente: GPT.
 | Tela | O que entrega | Onde |
 |---|---|---|
 | 08 Revisor por quesito | Lista de apresentações do quesito do revisor, tabela dos avaliadores (nota assinada, A/B/C, desvio da média, descritivos), fila de pendências, ações comentar / manter / devolver / retirar devolução (decisão do revisor), liberação do quesito com versão do painel, histórico | `sistema/fase2/src/revisao.js`, `/fase2/revisor` |
-| 09 Coordenação ao vivo | Números do evento, mapa grupo × quesito com etapas e bloqueios, classificação ao vivo demonstrativa (não oficial), tablado com cronômetro e TPO, alertas, situação dos revisores, prontidão por etapas | `sistema/fase2/src/coordenacao.js`, `/fase2/coordenacao` |
+| 09 Coordenação ao vivo | Números do evento, mapa grupo × quesito com etapas e bloqueios, classificação ao vivo demonstrativa (não oficial), tablado com cronômetro, TPO sugerido e decisão da coordenação, alertas, situação dos revisores, prontidão por etapas | `sistema/fase2/src/coordenacao.js`, `/fase2/coordenacao` |
 | 16 Modo rodeio | Configuração versionada por evento: modalidades, categorias, avaliadores e revisor por quesito, limite de desvio, tempo por grupo, sorteio, telão e recurso (registrados), duplicar de evento anterior, trava após o primeiro manifesto, evento sem configuração fica impedido | `sistema/fase2/src/rodeio.js`, `/fase2/rodeio` |
 
 ## O que não foi alterado
@@ -66,7 +66,7 @@ Prontidão por etapas (tela 09). Cada apresentação mostra `etapas` e `bloqueio
 | fichas | todas recebidas e verificadas, nenhuma com integridade pendente |
 | revisao | todo quesito com revisor ligado liberado (ou dispensado/sem escala) |
 | configuracao | evento com configuração vigente e escala do manifesto igual à configuração |
-| tpo | cronômetro encerrado e tempo por grupo configurado |
+| tpo | cronômetro encerrado, tempo por grupo configurado e, se o tempo passou do limite, decisão da coordenação (confirmar ou afastar) |
 | reg | nunca, até a fase 1 registrar REG |
 | homologacaoOficial | sempre falso (D5) |
 
@@ -161,8 +161,9 @@ navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, 
   `gravidade` dos alertas entre `urgente`, `aberto`, `em_curso` e `ok` (e `minutos` inteiro quando presente);
   `abertas` e `aguardandoLiberacao` dos revisores; `tpoApurado`, `regRegistrado` e `empate` booleanos na
   classificação; cronômetro com `estado` conhecido e, quando há tempo medido (`em_curso`/`encerrado`), `segundos`,
-  `limiteSegundos` e `tpo`. Nulos aceitos só onde o servidor envia `null`: `configuracao`, `tablado`,
-  `impedimento`, `numeros.gruposPrevistos`, `limiteSegundos` e `tpo` (tempo não configurado). `configuracao: {}` é
+  `limiteSegundos` e `tpoSugerido` (antes `tpo`; desde a auditoria da23173 `tpo` é a situação da decisão). Nulos aceitos só
+  onde o servidor envia `null`: `configuracao`, `tablado`, `impedimento`, `numeros.gruposPrevistos`, `limiteSegundos` e
+  `tpoSugerido` (tempo não configurado). `configuracao: {}` é
   recusado. A validação vem antes de qualquer efeito; se o desenho falhar, o histórico de movimentos também é
   restaurado (`movimentos.copiar`/`restaurar`).
 - **Tela 16 (P3-F2-22).** A edição mantida depois de um salvamento fica presa à versão devolvida pelo PUT. Se a
@@ -173,7 +174,7 @@ navegador de teste; sem ele valem os padrões. `montarFase2` aceita `batidaMs`, 
 
 | # | Dependência | Efeito hoje |
 |---|---|---|
-| D1 | Migração e manifesto PostgreSQL das tabelas `f2_` | **Resolvida na integração** (`sql/fase2-postgres.sql`, schema próprio `w9_fase2`, manifesto `schema-fase2-postgres-v2.json` (v2 desde a D3; migração `fase2-postgres-migracao-v1-v2.sql`), runtime só SELECT/INSERT, teste ponta a ponta `test/postgres.e2e.mjs`) |
+| D1 | Migração e manifesto PostgreSQL das tabelas `f2_` | **Resolvida na integração** (`sql/fase2-postgres.sql`, schema próprio `w9_fase2`, manifesto `schema-fase2-postgres-v3.json` (v2 desde a D3, v3 desde a decisão de TPO; migrações `fase2-postgres-migracao-v1-v2.sql` e `-v2-v3.sql`), runtime só SELECT/INSERT, teste ponta a ponta `test/postgres.e2e.mjs`) |
 | D2 | Provisionamento de contas de revisor em `provisionarEvento` | **Resolvida na integração** (`perfil: 'revisor'` com `quesito`; teste em `fase1/test/provisionar.test.js`) |
 | D3 | Reabrir/reassinar ficha devolvida (protocolo de assinatura) | **Implementada em PR rascunho, aguardando auditoria** (decisão do Will em 07/12/2026): somente a coordenação reabre, com fundamento e motivo; assinatura anterior invalidada para o cálculo e versão anterior preservada; o avaliador reassina; a nota só entra depois. Ver `docs/W9-FASE2-D3-REABERTURA.md`. A confirmação do avaliador por ação própria (`confirmar_avaliador`) continua recusada com 409 `W9_FASE2_CONFIRMACAO_AVALIADOR_PENDENTE_D3`: a reassinatura é o único caminho |
 | D4 | `fecharManifesto` respeitar a configuração do evento | **Resolvida na integração** (gancho `registrarGuardaManifesto` na fase 1 + `guarda-manifesto.js`): sem configuração ou com contagem de avaliadores diferente, o manifesto não fecha (409) |

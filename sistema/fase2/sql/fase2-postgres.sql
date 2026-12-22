@@ -1,5 +1,5 @@
 -- W9 fase 2 (telas 08, 09 e 16): tabelas em schema PRÓPRIO do PostgreSQL (dependência D1).
--- Versão 2 (D3: f2_reabertura e f2_ficha_versao): o runtime da fase 2 e o manifesto sql/schema-fase2-postgres-v2.json cobrem SOMENTE PostgreSQL 16, como o runtime da fase 1.
+-- Versão 3 (v2: f2_reabertura e f2_ficha_versao, D3; v3: f2_tpo_decisao): o runtime da fase 2 e o manifesto sql/schema-fase2-postgres-v3.json cobrem SOMENTE PostgreSQL 16, como o runtime da fase 1.
 -- O PostgreSQL 17 do Supabase central só hospeda a réplica w9_sync e não executa este schema nem exige este manifesto.
 -- Aplicar somente em banco isolado, pelo proprietário/papel de migração, DEPOIS do schema w9_avaliacao da fase 1.
 -- Não expor à Data API. Não altera nenhum objeto de w9_avaliacao: por isso não há chave estrangeira entre
@@ -107,6 +107,27 @@ CREATE TABLE w9_fase2.f2_ficha_versao(
 );
 CREATE INDEX f2_ficha_versao_ap ON w9_fase2.f2_ficha_versao(apresentacao_id, quesito);
 
+-- v3: decisão da coordenação sobre o TPO SUGERIDO pelo cronômetro ("o sistema nunca deve retirar pontos, apenas sugerir").
+-- Sem linha 'confirmar' vigente nenhum ponto é descontado. segundos, limite e valor sugerido ficam gravados como a pessoa os
+-- viu; o valor não pode ser outro senão o da regra (1 ponto por minuto ou fração acima do limite, como descontoTempo() da fase 1).
+CREATE TABLE w9_fase2.f2_tpo_decisao(
+  id TEXT PRIMARY KEY,
+  evento_id TEXT NOT NULL,
+  apresentacao_id TEXT NOT NULL,
+  encerramento_id TEXT NOT NULL,
+  decisao TEXT NOT NULL CHECK(decisao IN ('confirmar','afastar')),
+  segundos INTEGER NOT NULL CHECK(segundos >= 0),
+  limite_minutos INTEGER NOT NULL CHECK(limite_minutos BETWEEN 5 AND 60),
+  sugerido INTEGER NOT NULL CHECK(sugerido >= 1),
+  justificativa TEXT CHECK(justificativa IS NULL OR length(justificativa) BETWEEN 1 AND 1000),
+  usuario_id TEXT NOT NULL,
+  em TEXT NOT NULL,
+  seq BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
+  CHECK(decisao = 'confirmar' OR justificativa IS NOT NULL),
+  CHECK(segundos > limite_minutos * 60 AND sugerido = (segundos - limite_minutos * 60 + 59) / 60)
+);
+CREATE INDEX f2_tpo_decisao_ap ON w9_fase2.f2_tpo_decisao(apresentacao_id);
+
 -- Referências: evento, usuário do evento e, quando houver, apresentação do mesmo evento.
 CREATE FUNCTION w9_fase2.f2_validar_referencias() RETURNS trigger
   LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $w9$
@@ -161,6 +182,22 @@ BEGIN
   RETURN NEW;
 END $w9$;
 
+-- v3: quem decide é a coordenação do evento, e só sobre o encerramento vigente (último ciclo, não cancelado) da apresentação.
+CREATE FUNCTION w9_fase2.f2_validar_tpo_decisao() RETURNS trigger
+  LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $w9$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM w9_avaliacao.usuario u WHERE u.id = NEW.usuario_id AND u.evento_id = NEW.evento_id AND u.perfil = 'coordenador') THEN
+    RAISE EXCEPTION 'W9 fase 2: decisão de TPO exige coordenação do evento' USING ERRCODE = '23514';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM w9_fase2.f2_tablado t WHERE t.id = NEW.encerramento_id AND t.acao = 'encerrar'
+                    AND t.apresentacao_id = NEW.apresentacao_id AND t.evento_id = NEW.evento_id
+                    AND NOT EXISTS (SELECT 1 FROM w9_fase2.f2_tablado p WHERE p.apresentacao_id = t.apresentacao_id
+                                      AND (p.ciclo > t.ciclo OR (p.ciclo = t.ciclo AND p.acao = 'cancelar')))) THEN
+    RAISE EXCEPTION 'W9 fase 2: decisão de TPO exige o encerramento vigente da apresentação' USING ERRCODE = '23503';
+  END IF;
+  RETURN NEW;
+END $w9$;
+
 CREATE FUNCTION w9_fase2.f2_registro_imutavel() RETURNS trigger
   LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $w9$
 BEGIN
@@ -189,6 +226,11 @@ CREATE TRIGGER f2_reabertura_imutavel BEFORE UPDATE OR DELETE ON w9_fase2.f2_rea
 CREATE TRIGGER f2_ficha_versao_imutavel BEFORE UPDATE OR DELETE ON w9_fase2.f2_ficha_versao FOR EACH ROW EXECUTE FUNCTION w9_fase2.f2_registro_imutavel();
 CREATE TRIGGER f2_reabertura_sem_truncate BEFORE TRUNCATE ON w9_fase2.f2_reabertura FOR EACH STATEMENT EXECUTE FUNCTION w9_fase2.f2_registro_imutavel();
 CREATE TRIGGER f2_ficha_versao_sem_truncate BEFORE TRUNCATE ON w9_fase2.f2_ficha_versao FOR EACH STATEMENT EXECUTE FUNCTION w9_fase2.f2_registro_imutavel();
+
+CREATE TRIGGER f2_tpo_decisao_ref BEFORE INSERT ON w9_fase2.f2_tpo_decisao FOR EACH ROW EXECUTE FUNCTION w9_fase2.f2_validar_referencias();
+CREATE TRIGGER f2_tpo_decisao_regras BEFORE INSERT ON w9_fase2.f2_tpo_decisao FOR EACH ROW EXECUTE FUNCTION w9_fase2.f2_validar_tpo_decisao();
+CREATE TRIGGER f2_tpo_decisao_imutavel BEFORE UPDATE OR DELETE ON w9_fase2.f2_tpo_decisao FOR EACH ROW EXECUTE FUNCTION w9_fase2.f2_registro_imutavel();
+CREATE TRIGGER f2_tpo_decisao_sem_truncate BEFORE TRUNCATE ON w9_fase2.f2_tpo_decisao FOR EACH STATEMENT EXECUTE FUNCTION w9_fase2.f2_registro_imutavel();
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA w9_fase2 FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA w9_fase2 FROM PUBLIC;

@@ -57,7 +57,9 @@ function desenhar() {
   const regras = h('div', { style: 'display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))' },
     h('label', {}, 'Sorteio das danças', h('select', { ...dis, onchange: e => { r.sorteioDancas = e.target.value; } }, [['livre', 'livre (todos os blocos)'], ['por_bloco', 'por bloco'], ['importado', 'importado (ENART/MTG)']].map(([v, t]) => h('option', { value: v, selected: r.sorteioDancas === v }, t)))),
     h('label', {}, 'Tempo por grupo (min)', h('input', { type: 'number', min: 5, max: 60, value: r.tempoMinutos ?? '', ...dis, onchange: e => { r.tempoMinutos = e.target.value === '' ? null : Number(e.target.value); } })),
-    h('label', {}, 'Desconto de tempo', h('input', { value: '−1,00 por min ou fração', disabled: true })),
+    h('label', {}, 'Tempo com dança de tempo maior (min)', h('input', { type: 'number', min: 5, max: 60, placeholder: '25', value: r.tempoEspecialMinutos ?? '', ...dis, onchange: e => { if (e.target.value === '') delete r.tempoEspecialMinutos; else r.tempoEspecialMinutos = Number(e.target.value); } }),
+      h('span', { class: 'muted' }, `Vale quando a apresentação tem ${dados.dancasTempoEspecial.join(', ')}. Vazio: 25 min (ou o tempo por grupo, se for maior).`)),
+    h('label', {}, 'Desconto de tempo', h('input', { value: 'sugere −1,00 por min ou fração', disabled: true }), h('span', { class: 'muted' }, 'Só desconta se a coordenação confirmar na tela 09.')),
     h('label', {}, 'Notas cegas', h('input', { value: 'ligado (garantido pela fase 1)', disabled: true })),
     h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.telao, ...dis, onchange: e => { r.telao = e.target.checked; } }), 'Telão (fase 4)'),
     h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.recurso, ...dis, onchange: e => { r.recurso = e.target.checked; } }), 'Recurso da entidade (fase 4)'));

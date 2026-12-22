@@ -1,21 +1,20 @@
 // Tela 09 — coordenação geral em tempo real.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { descontoTempo } from '../../fase1/src/calculo.js';
 import { situacaoTablado } from '../src/coordenacao.js';
-import { iniciar, novaApresentacao, enviarTodas, enviar, configRodeio } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, enviar, configRodeio, dancou } from './apoio.js';
 
-test('Cronômetro: estados e TPO exclusivamente por descontoTempo() da fase 1', () => {
+test('Cronômetro: estados e TPO sugerido exclusivamente por descontoTempo() da fase 1', () => {
   const t0 = Date.parse('2026-12-05T20:00:00.000Z');
   assert.deepEqual(situacaoTablado(undefined, 20, t0), { estado: 'aguardando', ciclo: 0 });
   const curso = situacaoTablado({ ciclo: 1, inicio: new Date(t0).toISOString() }, 20, t0 + 65_000);
   assert.equal(curso.estado, 'em_curso'); assert.equal(curso.segundos, 65); assert.equal(curso.limiteSegundos, 1200);
   for (const s of [1199, 1200, 1201, 1260, 1261, 1500]) {
     const r = situacaoTablado({ ciclo: 1, inicio: new Date(t0).toISOString(), fim: new Date(t0 + s * 1000).toISOString() }, 20, t0);
-    assert.equal(r.estado, 'encerrado'); assert.equal(r.tpo, descontoTempo(s, 20), String(s));
+    assert.equal(r.estado, 'encerrado'); assert.equal(r.tpoSugerido, descontoTempo(s, 20), String(s));
   }
-  assert.equal(situacaoTablado({ ciclo: 1, inicio: new Date(t0).toISOString(), fim: new Date(t0 + 1300e3).toISOString() }, null, t0).tpo, null);
+  assert.equal(situacaoTablado({ ciclo: 1, inicio: new Date(t0).toISOString(), fim: new Date(t0 + 1300e3).toISOString() }, null, t0).tpoSugerido, null);
   assert.equal(situacaoTablado({ ciclo: 2, inicio: 'x', cancelado: { em: 'y' } }, 20, t0).estado, 'cancelado');
 });
 
@@ -59,18 +58,15 @@ test('HTTP: tablado com uma apresentação por vez, cancelamento justificado e p
 test('HTTP: mapa, números, alertas e classificação ao vivo idêntica à prévia/classificação da fase 1', async t => {
   const { env, A, B, C } = await cenario(t);
   const { req, tokens, db } = env;
-  // B dançou 21:05 (registro direto do cronômetro, para simular a duração): TPO = 2.
-  const t0 = Date.parse('2026-12-05T20:00:00.000Z');
-  const ins = db.prepare('INSERT INTO f2_tablado VALUES(?,?,?,?,?,?,?,?)');
-  ins.run(randomUUID(), 'demo', B.id, 1, 'iniciar', null, 'coord', new Date(t0).toISOString());
-  ins.run(randomUUID(), 'demo', B.id, 1, 'encerrar', null, 'coord', new Date(t0 + 1265e3).toISOString());
+  // B dançou 21:05 (registro direto do cronômetro, para simular a duração): TPO sugerido = 2.
+  const encerramento = dancou(db, B, 1265);
 
   let p = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
   assert.equal(p.numeros.apresentacoes, 3); assert.equal(p.numeros.dancaram, 1);
   assert.equal(p.numeros.avaliadores, 12); assert.equal(p.numeros.avaliadoresComSessao, 12); assert.equal(p.numeros.gruposPrevistos, 20);
-  assert.equal(p.mapa.find(x => x.apresentacao_id === B.id).tablado.tpo, 2);
+  assert.equal(p.mapa.find(x => x.apresentacao_id === B.id).tablado.tpoSugerido, 2);
   assert.ok(p.mapa.every(x => Object.values(x.quesitos).every(q => q.estado === 'avaliando')));
-  assert.ok(p.alertas.some(a => a.tipo === 'tpo' && a.apresentacao_id === B.id));
+  assert.ok(p.alertas.some(a => a.tipo === 'tpo' && a.gravidade === 'aberto' && a.apresentacao_id === B.id && /nada foi descontado/.test(a.texto)));
   assert.equal(p.homologacao.disponivel, false);
 
   const dancas = A.dancas.map(d => d.id);
@@ -78,6 +74,8 @@ test('HTTP: mapa, números, alertas e classificação ao vivo idêntica à prév
   await enviarTodas(env, B, s => s.quesito === 'correcao' && s.danca_id === dancas[1] ? { descontoCorrecao: true } : {});
   await enviar(env, C, C.esperado[0]);
 
+  // O cronômetro só sugere: o TPO entra na classificação porque a coordenação confirma.
+  assert.equal((await req(`/api/fase2/tablado/${B.id}/tpo`, 'POST', { decisao: 'confirmar', encerramento, sugerido: 2 }, tokens.coord)).status, 201);
   p = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
   const adulta = p.classificacao.find(c => c.categoria === 'adulta'), juvenil = p.classificacao.find(c => c.categoria === 'juvenil');
   assert.equal(adulta.ranking.length, 2); assert.equal(juvenil.ranking.length, 0);

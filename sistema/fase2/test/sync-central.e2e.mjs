@@ -14,7 +14,8 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg, papelRuntime } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, SEGREDO } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, SEGREDO } = await import('./apoio.js');
+  const { adaptarBanco } = await import('../src/esquema.js');
   const { ingerir } = await import('../../fase1/src/sync-central.js');
   const { lerProximoEvento, cursorInicial, cursorDoEnvelope, validarEnvelope, TIPOS_FASE2 } = await import('../../fase1/src/sync-outbox.js');
   const driver = (await import('../../fase1/node_modules/pg/lib/index.js')).default;
@@ -72,6 +73,11 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     const m2 = await novaApresentacao(env, 'Grupo cancelado');
     assert.equal((await tab(m2.id, { acao: 'iniciar' })).status, 201);
     assert.equal((await tab(m2.id, { acao: 'cancelar', justificativa: 'queda de energia' })).status, 201);
+
+    // TPO: o cronômetro só sugere; a decisão da coordenação também segue para o central.
+    const m3 = await novaApresentacao(env, 'Grupo acima do tempo');
+    const tpo = await req(`/api/fase2/tablado/${m3.id}/tpo`, 'POST', { decisao: 'confirmar', encerramento: dancou(adaptarBanco(env.db), m3, 1265), sugerido: 2 }, tokens.coord);
+    assert.equal(tpo.status, 201, JSON.stringify(tpo.dados));
 
     // --- Origem -> outbox -> central ---
     const origem = openPostgres(amb.dsn);

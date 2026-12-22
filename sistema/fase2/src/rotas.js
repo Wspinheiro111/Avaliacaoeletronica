@@ -16,7 +16,7 @@ import { chaveRegistro, equalHex } from '../../fase1/src/seguranca-registros.js'
 import { criarVerificadorEfetivo, reabrirFicha, reassinarFicha, fichaParaReconfirmar, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
 import { lerConfiguracao, salvarConfiguracao, duplicarConfiguracao, eventosDaOrganizacao } from './rodeio.js';
 import { listarParaRevisao, painelRevisao, registrarAcao, liberarQuesito } from './revisao.js';
-import { painelCoordenacao, acaoTablado } from './coordenacao.js';
+import { painelCoordenacao, acaoTablado, decidirTpo } from './coordenacao.js';
 
 const ESTATICOS = {
   '/fase2/revisor': ['revisor.html', 'text/html; charset=utf-8'],
@@ -32,6 +32,7 @@ const ESTATICOS = {
   '/fase2/coordenacao.js': ['coordenacao.js', 'text/javascript; charset=utf-8'],
   '/fase2/rodeio.js': ['rodeio.js', 'text/javascript; charset=utf-8'],
   '/fase2/movimento.js': ['movimento.js', 'text/javascript; charset=utf-8'],
+  '/fase2/dialogo.js': ['dialogo.js', 'text/javascript; charset=utf-8'],
   '/fase2/ligacao.js': ['ligacao.js', 'text/javascript; charset=utf-8'],
   '/fase2/fase2.css': ['fase2.css', 'text/css; charset=utf-8'],
 };
@@ -182,7 +183,7 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       const u = leitura(() => usuarioDaSessao(db, req));
       const q = url.searchParams.get('quesito');
       const rv = path.match(/^\/api\/fase2\/revisao\/([^/]+)(\/acoes|\/liberar)?$/);
-      const tb = path.match(/^\/api\/fase2\/tablado\/([^/]+)$/);
+      const tb = path.match(/^\/api\/fase2\/tablado\/([^/]+)$/), tp = path.match(/^\/api\/fase2\/tablado\/([^/]+)\/tpo$/);
       const rb = path.match(/^\/api\/fase2\/apresentacoes\/([^/]+)\/reabrir$/), rs = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/enviar$/), rf = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/ficha$/);
       if (m === 'GET' && path === '/api/fase2/configuracao') return enviar(res, 200, leitura(() => lerConfiguracao(db, u))), true;
       if (m === 'PUT' && path === '/api/fase2/configuracao') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfiguracao(db, x, b?.config, { versaoEsperada: b?.versao }))), true; }
@@ -199,6 +200,7 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       if (m === 'POST' && rb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => reabrirFicha(db, x, verificar, rb[1], b))), true; }
       if (m === 'POST' && rs) { const b = await corpo(req, 128000); return enviar(res, 200, escrever(req, u, x => reassinarFicha(db, x, secret, rs[1], b))), true; }
       if (m === 'POST' && tb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => acaoTablado(db, x, tb[1], b))), true; }
+      if (m === 'POST' && tp) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => decidirTpo(db, x, tp[1], b))), true; }
       fail(404, 'Não encontrado');
     } catch (e) {
       if (res.headersSent) { res.end(); return true; }

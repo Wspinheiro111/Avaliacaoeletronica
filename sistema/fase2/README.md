@@ -24,11 +24,13 @@ código 1 e a porta nunca é aberta. O modo supervisionado da fase 1 (`start:sup
 ## PostgreSQL
 
 - Fase 2 em PostgreSQL: `sql/fase2-postgres.sql` (schema `w9_fase2`) e `sql/fase2-permissoes-runtime.sql`, conferidos no start contra
-  `sql/schema-fase2-postgres-v2.json`, que cobre **somente PostgreSQL 16** (o runtime da fase 1 também só tem manifesto v9 para 16).
+  `sql/schema-fase2-postgres-v3.json`, que cobre **somente PostgreSQL 16** (o runtime da fase 1 também só tem manifesto v9 para 16).
   Em outra versão principal a fase 2 recusa o banco (`W9_FASE2_PG_VERSAO`).
 - O PostgreSQL 17 do Supabase central é um componente distinto: ele hospeda só a réplica `w9_sync` e **não** executa o runtime
   nem exige o manifesto da fase 2.
 - O manifesto mede tabelas, colunas, restrições, índices, gatilhos, funções, privilégios e as propriedades das sequências de identidade.
+  Bancos já em uso: `deploy/importar.sh` faz backup e aplica as migrações que faltam (`fase2-postgres-migracao-v1-v2.sql`,
+  `fase2-postgres-migracao-v2-v3.sql`); voltar da v3 exige `fase2-postgres-v3-reverter.sql`, só sem decisão de TPO registrada.
   Regenerar após qualquer mudança no SQL: `node scripts/gerar-manifesto-fase2.mjs --gravar` em banco descartável vazio.
 
 Estrutura:
@@ -39,7 +41,8 @@ Estrutura:
 - `src/servidor-integrado.js` ponto de entrada operacional integrado
 - `src/rodeio.js` configuração do evento (tela 16)
 - `src/revisao.js` triagem, ações e liberação (tela 08)
-- `src/coordenacao.js` painel ao vivo e tablado (tela 09)
+- `src/tempo.js` limite de tempo por apresentação (25 min quando há uma das cinco danças de tempo maior)
+- `src/coordenacao.js` painel ao vivo, tablado e decisão sobre o TPO sugerido (tela 09)
 - `src/rotas.js` rotas HTTP e stream ao vivo; `montarFase2(app, opts)`
 - `public/` páginas sem framework e sem `innerHTML`
 

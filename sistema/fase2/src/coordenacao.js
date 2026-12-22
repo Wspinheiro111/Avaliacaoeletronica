@@ -2,6 +2,8 @@
 // Consolida o estado de todas as apresentações fechadas (fase 1), as revisões (tela 08),
 // o cronômetro do tablado e uma classificação ao vivo calculada exclusivamente pelas funções
 // da fase 1 (previa + ordenar). Não homologa nem publica resultado (dependência D5).
+// Regra do Will (22/12/2026): "o sistema nunca deve retirar pontos, apenas sugerir". O cronômetro só SUGERE o TPO;
+// ele entra na classificação apenas quando a coordenação confirma (decidirTpo). Sem decisão, nenhum ponto sai.
 import { audit, digest, id, now } from '../../fase1/src/fase1-db.js';
 import { previa } from '../../fase1/src/apuracao.js';
 import { ordenar } from '../../fase1/src/classificacao.js';
@@ -11,6 +13,7 @@ import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, NOME_QUESITO, manifestosDoEvento, manifestoDoEvento, nomesUsuarios } from './contexto.js';
 import { configuracaoVigente, divergenciasManifesto, situacaoConfiguracao, CODIGO_SEM_CONFIGURACAO } from './rodeio.js';
 import { estadoQuesito } from './revisao.js';
+import { limiteDaApresentacao, tempoEspecialMinutos } from './tempo.js';
 
 const all = (db, sql, ...a) => db.prepare(sql).all(...a);
 const coordenacao = u => { if (u.perfil !== 'coordenador') fail(403, 'Somente coordenação'); };
@@ -22,9 +25,9 @@ function tabladoDoEvento(db, eventoId) {
   const out = new Map();
   for (const r of rows) {
     const t = out.get(r.apresentacao_id) ?? { ciclo: 0 };
-    if (r.ciclo > t.ciclo) Object.assign(t, { ciclo: r.ciclo, inicio: null, fim: null, cancelado: null });
+    if (r.ciclo > t.ciclo) Object.assign(t, { ciclo: r.ciclo, inicio: null, fim: null, cancelado: null, encerramento: null });
     if (r.acao === 'iniciar') t.inicio = r.em;
-    if (r.acao === 'encerrar') t.fim = r.em;
+    if (r.acao === 'encerrar') Object.assign(t, { fim: r.em, encerramento: r.id });
     if (r.acao === 'cancelar') t.cancelado = { em: r.em, justificativa: r.justificativa };
     out.set(r.apresentacao_id, t);
   }
@@ -38,9 +41,40 @@ export function situacaoTablado(t, limiteMin, agoraMs) {
   return {
     estado: t.fim ? 'encerrado' : 'em_curso', ciclo: t.ciclo, inicio: t.inicio, fim: t.fim ?? null, segundos,
     limiteSegundos: limiteMin == null ? null : limiteMin * 60,
-    tpo: limiteMin == null ? null : descontoTempo(segundos, limiteMin),
+    tpoSugerido: limiteMin == null ? null : descontoTempo(segundos, limiteMin),
+    ...(t.fim ? { encerramento: t.encerramento ?? null } : {}),
   };
 }
+
+// Última decisão da coordenação por encerramento do cronômetro. Uma correção do tempo gera outro encerramento:
+// a decisão tomada sobre o tempo antigo deixa de valer sozinha, sem apagar o registro.
+function decisoesTpo(db, eventoId) {
+  return new Map(all(db, `SELECT * FROM f2_tpo_decisao WHERE evento_id=? ORDER BY ${ordem(db)}`, eventoId).map(d => [d.encerramento_id, d]));
+}
+
+// Situação do TPO sugerido. "aplicado" é o único valor que chega à classificação, e só deixa de ser 0 com confirmação.
+export function situacaoTpo(tab, decisao, nomes = new Map()) {
+  if (tab.estado !== 'encerrado' || tab.tpoSugerido == null) return { estado: 'nao_apurado', aplicado: 0 };
+  if (tab.tpoSugerido === 0) return { estado: 'sem_excesso', aplicado: 0 };
+  // A decisão vale para o valor que a pessoa viu: tempo, limite e desconto sugerido precisam ser os mesmos.
+  const vale = decisao && decisao.segundos === tab.segundos && decisao.limite_minutos * 60 === tab.limiteSegundos && decisao.sugerido === tab.tpoSugerido;
+  if (!vale) return { estado: 'pendente', aplicado: 0 };
+  return { estado: decisao.decisao === 'confirmar' ? 'confirmado' : 'afastado', aplicado: decisao.decisao === 'confirmar' ? tab.tpoSugerido : 0,
+    id: decisao.id, por: nomes.get(decisao.usuario_id) ?? decisao.usuario_id, em: decisao.em, justificativa: decisao.justificativa };
+}
+export const TPO_DECIDIDO = new Set(['sem_excesso', 'confirmado', 'afastado']);
+
+const decimal = x => x.toFixed(3).replace('.', ',');
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const tempoTexto = tab => `${mmss(tab.segundos)}, limite ${tab.limiteSegundos / 60} min`;
+// Texto que acompanha a prévia da fase 1 (campo obrigatório "justificativa" de previa()).
+const textoTpo = tab => ({
+  nao_apurado: () => 'TPO não apurado (cronômetro não encerrado ou tempo não configurado)',
+  sem_excesso: () => `Sem TPO (${tempoTexto(tab)})`,
+  pendente: () => `TPO sugerido −${decimal(tab.tpoSugerido)} (${tempoTexto(tab)}) sem decisão da coordenação: não descontado`,
+  confirmado: () => `TPO −${decimal(tab.tpoSugerido)} confirmado pela coordenação (${tempoTexto(tab)})`,
+  afastado: () => `TPO sugerido −${decimal(tab.tpoSugerido)} afastado pela coordenação (${tempoTexto(tab)})`,
+})[tab.tpo.estado]();
 
 function alerta(tipo, gravidade, texto, ref = {}) { return { tipo, gravidade, texto, ...ref }; }
 
@@ -51,7 +85,8 @@ const memorizar = verificar => { const c = new Map(); return (ev, id) => { const
 // Prontidão em etapas separadas (P2-F2-01/02/03). Nenhuma etapa é presumida:
 // 1. fichas: todas assinadas, verificadas e compatíveis com o manifesto;
 // 2. revisão: todos os quesitos liberados pelo revisor (ou dispensados pela configuração);
-// 3. apuração: configuração vigente e sem divergência, TPO apurado pelo cronômetro encerrado e REG registrado;
+// 3. apuração: configuração vigente e sem divergência, cronômetro encerrado, TPO sugerido já decidido pela coordenação
+//    (ou sem excesso de tempo) e REG registrado;
 // 4. prontidão para homologar = 1 + 2 + 3, sem impedimento do evento;
 // 5. homologação oficial: sempre indisponível nesta fase (D5).
 // Enquanto REG não tiver armazenamento na fase 1, a apuração nunca é concluída e nada fica "pronto".
@@ -61,7 +96,8 @@ export function etapasDaApresentacao(quesitos, config, divergencias, tab, impedi
   const fichas = etapa(estados.every(e => !['avaliando', 'integridade'].includes(e)), estados.includes('integridade') ? 'há ficha com integridade não confirmada' : 'há fichas não enviadas');
   const revisao = etapa(estados.every(e => OK.has(e)), 'há quesito sem liberação do revisor');
   const configuracao = etapa(!!config && !divergencias.length && !impedimento, impedimento ? 'evento impedido: sem configuração' : !config ? 'evento sem configuração' : 'escala do manifesto difere da configuração');
-  const tpo = etapa(tab.estado === 'encerrado' && tab.tpo != null, tab.estado === 'encerrado' ? 'tempo por grupo não configurado' : 'cronômetro não encerrado');
+  const decidido = TPO_DECIDIDO.has((tab.tpo ?? situacaoTpo(tab)).estado);
+  const tpo = etapa(decidido, tab.estado !== 'encerrado' ? 'cronômetro não encerrado' : tab.tpoSugerido == null ? 'tempo por grupo não configurado' : 'TPO sugerido aguarda decisão da coordenação');
   const reg = etapa(false, 'REG sem registro na fase 1 (dependência)');
   const revisaoConcluida = fichas.ok && revisao.ok;
   const apuracaoConcluida = configuracao.ok && tpo.ok && reg.ok;
@@ -74,9 +110,8 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
   exigirEsquema(db); coordenacao(u);
   const verificar = memorizar(verificarBase);
   const cfgReg = configuracaoVigente(db, u.evento_id), config = cfgReg?.config ?? null;
-  const limiteMin = config?.regras.tempoMinutos ?? null;
   const nomes = nomesUsuarios(db, u.evento_id);
-  const tablado = tabladoDoEvento(db, u.evento_id);
+  const tablado = tabladoDoEvento(db, u.evento_id), decisoes = decisoesTpo(db, u.evento_id);
   const ms = manifestosDoEvento(db, u.evento_id);
   const alertas = [];
   const sitCfg = situacaoConfiguracao(db, u.evento_id);
@@ -101,8 +136,12 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
     }
     const div = divergenciasManifesto(config, m);
     if (div.length) alertas.push(alerta('divergencia_configuracao', 'urgente', `${m.grupo}: escala do manifesto difere da configuração do evento; prontidão bloqueada`, { apresentacao_id: m.id, divergencias: div }));
-    const tab = situacaoTablado(tablado.get(m.id), limiteMin, agoraMs);
-    if (tab.estado === 'encerrado' && tab.tpo > 0) alertas.push(alerta('tpo', 'ok', `${m.grupo}: TPO −${tab.tpo.toFixed(3).replace('.', ',')} pelo cronômetro`, { apresentacao_id: m.id, em: tab.fim }));
+    const limite = limiteDaApresentacao(config, m.dancas);
+    const tab = { ...situacaoTablado(tablado.get(m.id), limite.minutos, agoraMs), dancasEspeciais: limite.dancasEspeciais };
+    tab.tpo = situacaoTpo(tab, decisoes.get(tab.encerramento), nomes);
+    if (tab.tpo.estado === 'pendente') alertas.push(alerta('tpo', 'aberto', `${m.grupo}: TPO sugerido −${decimal(tab.tpoSugerido)} (${tempoTexto(tab)}) aguarda decisão da coordenação; nada foi descontado`, { apresentacao_id: m.id, em: tab.fim }));
+    if (tab.tpo.estado === 'confirmado') alertas.push(alerta('tpo', 'ok', `${m.grupo}: TPO −${decimal(tab.tpoSugerido)} confirmado por ${tab.tpo.por}`, { apresentacao_id: m.id, em: tab.tpo.em }));
+    if (tab.tpo.estado === 'afastado') alertas.push(alerta('tpo', 'ok', `${m.grupo}: TPO sugerido −${decimal(tab.tpoSugerido)} afastado por ${tab.tpo.por}, sem desconto`, { apresentacao_id: m.id, em: tab.tpo.em }));
     const etapas = etapasDaApresentacao(quesitos, config, div, tab, impedimento);
     mapa.push({ apresentacao_id: m.id, manifesto_hash: m.hash, grupo: m.grupo, cidade: m.grupo_cidade, regiao: m.grupo_regiao, etapa: m.etapa, categoria: m.categoria, quesitos, tablado: tab,
       etapas, revisaoConcluida: etapas.revisaoConcluida, apuracaoConcluida: etapas.apuracaoConcluida, prontaParaHomologar: etapas.prontaParaHomologar, bloqueios: etapas.bloqueios, divergencias: div });
@@ -115,20 +154,19 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
     const linhas = mapa.filter(x => x.etapa === etapa && x.categoria === categoria);
     const resultados = [], aguardando = [];
     for (const x of linhas) {
-      const tpo = x.etapas.tpo.ok ? x.tablado.tpo : 0; // não apurado: 0 apenas para ordenar a demonstração, sinalizado em tpoApurado
-      const just = x.etapas.tpo.ok ? `TPO pelo cronômetro (${x.tablado.segundos}s, limite ${limiteMin} min); REG não registrado` : 'TPO não apurado (cronômetro não encerrado ou tempo não configurado); REG não registrado';
+      const tpo = x.tablado.tpo.aplicado; // só o que a coordenação confirmou; a situação vai em tpoSituacao e tpoSugerido
+      const just = textoTpo(x.tablado) + '; REG não registrado';
       let v;
       try { v = previa(db, u, x.apresentacao_id, { tpo, reg: 0, justificativa: just }, escalaId => verificar(u.evento_id, escalaId)); }
       catch (e) { aguardando.push({ apresentacao_id: x.apresentacao_id, grupo: x.grupo, motivo: e.message }); continue; }
       if (!v.completa) { aguardando.push({ apresentacao_id: x.apresentacao_id, grupo: x.grupo, motivo: `${v.verificadas}/${v.esperadas} fichas verificadas` }); continue; }
-      const tpoApurado = x.etapas.tpo.ok;
       resultados.push({ apresentacao_id: x.apresentacao_id, grupo: x.grupo, cidade: x.cidade, resultado: v.resultado, descontos: { ind: v.descontos.ind, tpo, reg: 0 },
-        carater: 'demonstrativo', situacao: x.revisaoConcluida ? 'revisada' : 'em_revisao', tpoApurado, regRegistrado: false, bloqueios: x.bloqueios });
+        carater: 'demonstrativo', situacao: x.revisaoConcluida ? 'revisada' : 'em_revisao', tpoApurado: x.etapas.tpo.ok, tpoSituacao: x.tablado.tpo.estado, tpoSugerido: x.tablado.tpoSugerido ?? null, regRegistrado: false, bloqueios: x.bloqueios });
     }
     let ranking = [];
     try { ranking = resultados.length ? ordenar(resultados) : []; }
     catch (e) { alertas.push(alerta('classificacao', 'urgente', `${etapa} · ${categoria}: ${e.message}`)); }
-    classificacao.push({ etapa, categoria, ranking, aguardando, carater: 'demonstrativo', aviso: 'Classificação demonstrativa, não oficial: prévia da fase 1; REG não registrado (0); TPO pendente conta como 0 até o cronômetro ser encerrado; homologação indisponível.' });
+    classificacao.push({ etapa, categoria, ranking, aguardando, carater: 'demonstrativo', aviso: 'Classificação demonstrativa, não oficial: prévia da fase 1; REG não registrado (0); o TPO do cronômetro é só sugestão e só desconta depois que a coordenação confirma; homologação indisponível.' });
   }
 
   const emCurso = mapa.find(x => x.tablado.estado === 'em_curso');
@@ -152,11 +190,11 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
   const ordemAlerta = { urgente: 0, aberto: 1, em_curso: 2, ok: 3 };
   alertas.sort((a, b) => ordemAlerta[a.gravidade] - ordemAlerta[b.gravidade]);
   const corpo = {
-    evento_id: u.evento_id, impedimento, configuracao: cfgReg ? { versao: cfgReg.versao, hash: cfgReg.hash, tipo: config.tipo, tempoMinutos: limiteMin } : null,
+    evento_id: u.evento_id, impedimento, configuracao: cfgReg ? { versao: cfgReg.versao, hash: cfgReg.hash, tipo: config.tipo, tempoMinutos: config.regras.tempoMinutos, tempoEspecialMinutos: tempoEspecialMinutos(config.regras) } : null,
     numeros, mapa, classificacao, tablado: emCurso ? { apresentacao_id: emCurso.apresentacao_id, grupo: emCurso.grupo, ...emCurso.tablado } : null,
     proximo: { disponivel: false, motivo: 'Ordem de apresentação é da fase 3 (telas 11 e 19)' },
     alertas, revisores,
-    homologacao: { disponivel: false, revisadas: numeros.revisaoConcluida, prontas: numeros.prontasParaHomologar, total: numeros.apresentacoes, motivo: 'Homologação oficial depende do fluxo autorizado da fase 1 (D5). Prontidão exige revisão concluída, TPO apurado, REG registrado e configuração conferida; REG ainda não tem registro na fase 1.' },
+    homologacao: { disponivel: false, revisadas: numeros.revisaoConcluida, prontas: numeros.prontasParaHomologar, total: numeros.apresentacoes, motivo: 'Homologação oficial depende do fluxo autorizado da fase 1 (D5). Prontidão exige revisão concluída, TPO decidido pela coordenação, REG registrado e configuração conferida; REG ainda não tem registro na fase 1.' },
   };
   // Versão para o fluxo ao vivo: muda quando o conteúdo muda (com grupo no tablado, a cada segundo do cronômetro).
   return { ...corpo, versao: digest(JSON.stringify(corpo)), servidorEm: new Date(agoraMs).toISOString() };
@@ -184,4 +222,35 @@ export function acaoTablado(db, u, apresentacaoId, b) {
   db.prepare('INSERT INTO f2_tablado VALUES(?,?,?,?,?,?,?,?)').run(reg.id, u.evento_id, m.id, ciclo, b.acao, justificativa, u.id, reg.em);
   audit(db, u, 'f2_tablado_' + b.acao, m.id, null, { ciclo, justificativa, em: reg.em });
   return { ...reg, ciclo, acao: b.acao };
+}
+
+export const CODIGO_TPO_DESATUALIZADO = 'W9_FASE2_TPO_DESATUALIZADO';
+
+// Decisão da coordenação sobre o TPO sugerido pelo cronômetro. Chamar dentro de transaction() da fase 1.
+// A pessoa informa o que viu (encerramento, valor sugerido e decisão anterior): se algo mudou, nada é gravado.
+export function decidirTpo(db, u, apresentacaoId, b) {
+  exigirEsquema(db); coordenacao(u);
+  const m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
+  ensure(b && ['confirmar', 'afastar'].includes(b.decisao), 400, 'Decisão inválida: confirme ou afaste o TPO sugerido');
+  ensure(b.justificativa == null || (typeof b.justificativa === 'string' && b.justificativa.length <= 1000), 400, 'Justificativa inválida');
+  const limite = limiteDaApresentacao(configuracaoVigente(db, u.evento_id)?.config ?? null, m.dancas);
+  const tab = situacaoTablado(tabladoDoEvento(db, u.evento_id).get(m.id), limite.minutos, Date.now());
+  if (tab.estado !== 'encerrado') fail(409, 'Cronômetro não encerrado: ainda não há TPO a decidir');
+  if (tab.tpoSugerido == null) fail(409, 'Tempo por grupo não configurado: não há TPO a decidir');
+  if (tab.tpoSugerido === 0) fail(409, 'Apresentação dentro do tempo: não há TPO a decidir');
+  const registrada = decisoesTpo(db, u.evento_id).get(tab.encerramento);
+  const atual = situacaoTpo(tab, registrada);
+  if (b.encerramento !== tab.encerramento || b.sugerido !== tab.tpoSugerido || (b.anterior ?? null) !== (atual.id ?? null))
+    fail(409, 'O tempo ou a decisão desta apresentação mudou; confira os valores atuais antes de decidir', { code: CODIGO_TPO_DESATUALIZADO });
+  const justificativa = b.justificativa?.trim() || null;
+  if (atual.id && registrada.decisao === b.decisao) fail(409, 'Esta decisão já está registrada');
+  if (!justificativa && b.decisao === 'afastar') fail(400, 'Justifique por que o TPO sugerido não se aplica');
+  if (!justificativa && atual.id) fail(400, 'Justifique a mudança da decisão');
+  // A prévia da fase 1 aceita TPO de até 100: acima disso o cronômetro ficou esquecido, não é desconto a confirmar.
+  if (b.decisao === 'confirmar' && tab.tpoSugerido > 100) fail(409, 'TPO sugerido acima de 100: o cronômetro ficou ligado além da apresentação; não pode ser confirmado');
+  const reg = { id: id(), em: now() }, dados = { decisao: b.decisao, segundos: tab.segundos, limite_minutos: limite.minutos, sugerido: tab.tpoSugerido, justificativa };
+  db.prepare('INSERT INTO f2_tpo_decisao(id,evento_id,apresentacao_id,encerramento_id,decisao,segundos,limite_minutos,sugerido,justificativa,usuario_id,em) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+    .run(reg.id, u.evento_id, m.id, tab.encerramento, b.decisao, tab.segundos, limite.minutos, tab.tpoSugerido, justificativa, u.id, reg.em);
+  audit(db, u, 'f2_tpo_decidir', m.id, atual.id ? { id: atual.id, decisao: registrada.decisao, justificativa: registrada.justificativa } : null, { id: reg.id, encerramento: tab.encerramento, dancasEspeciais: limite.dancasEspeciais, ...dados });
+  return { ...reg, apresentacao_id: m.id, encerramento: tab.encerramento, ...dados, aplicado: b.decisao === 'confirmar' ? tab.tpoSugerido : 0 };
 }

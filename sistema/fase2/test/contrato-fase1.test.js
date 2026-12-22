@@ -195,7 +195,7 @@ test('instalarFase2 é aditivo e idempotente; não altera user_version nem tabel
   instalarFase2(db); instalarFase2(db);
   assert.deepEqual(db.prepare("SELECT name, sql FROM sqlite_master WHERE substr(tbl_name,1,3)<>'f2_' ORDER BY name").all(), antes);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, versao);
-  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_ficha_versao', 'f2_liberacao', 'f2_reabertura', 'f2_revisao_acao', 'f2_tablado']);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_ficha_versao', 'f2_liberacao', 'f2_reabertura', 'f2_revisao_acao', 'f2_tablado', 'f2_tpo_decisao']);
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
 });
 
