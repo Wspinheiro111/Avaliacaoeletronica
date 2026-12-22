@@ -459,7 +459,7 @@ export function gestao(db, u, agora = Date.now()) {
       const faltam = a.conferencia.itens.find(x => x.id === 'autorizacao_menor')?.faltando.length ?? 0;
       return { id: a.id, entidade: a.entidade, modalidade: a.modalidade, modalidadeNome: a.modalidadeNome, categoria: a.categoria, situacao: a.situacao,
         pagamento: a.pagamento, versao: a.versao, dancarinos: a.dados.dancarinos.length, documentosFaltando: faltam,
-        bloqueios: a.conferencia.bloqueios, pendencias: a.conferencia.pendencias, taxa: a.taxa.total, pago: a.quitacao.pago, falta: a.quitacao.falta, atualizado_em: a.atualizado_em };
+        bloqueios: a.conferencia.bloqueios, pendencias: a.conferencia.pendencias, taxa: a.taxa.total, pago: a.quitacao.pago, falta: a.quitacao.falta, reconstruido: a.quitacao.reconstruido, atualizado_em: a.atualizado_em };
     });
   const enviadas = lista.filter(x => SITUACOES_ENVIADAS.includes(x.situacao));
   const numeros = {

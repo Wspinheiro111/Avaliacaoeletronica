@@ -145,9 +145,11 @@ export function conferir(dados, regra, contexto = {}) {
     { faltando: semAutorizacao.map(d => normalizarDocumento(d.documento)), semReferencia }));
 
   const pago = ['confirmado', 'isento'].includes(contexto.pagamento), q = contexto.quitacao, falta = pago && q?.falta > 0;
+  // Confirmação anterior ao registro do valor: o número é um cálculo, não a prova do que foi recebido.
+  const valorPago = q && emReais(q.pago) + (q.reconstruido ? ' (calculado, confira o comprovante)' : '');
   itens.push(item('pagamento', 'Pagamento confirmado pela organização', pago && !falta ? 'ok' : 'pendencia',
-    falta ? `pago ${emReais(q.pago)} de ${emReais(q.devido)}, falta ${emReais(q.falta)}`
-      : pago ? (contexto.pagamento === 'isento' ? 'isento' : q?.aMais > 0 ? `pago ${emReais(q.pago)}, ${emReais(q.aMais)} acima da taxa` : null)
+    falta ? `pago ${valorPago} de ${emReais(q.devido)}, falta ${emReais(q.falta)}`
+      : pago ? (contexto.pagamento === 'isento' ? 'isento' : q?.aMais > 0 ? `pago ${valorPago}, ${emReais(q.aMais)} acima da taxa` : q?.reconstruido ? `pago ${valorPago}` : null)
         : contexto.pagamento === 'comprovante_enviado' ? 'comprovante enviado, aguardando conferência' : 'aguardando comprovante'));
 
   const bloqueios = itens.filter(i => i.estado === 'bloqueio').length, pendencias = itens.filter(i => i.estado === 'pendencia').length;

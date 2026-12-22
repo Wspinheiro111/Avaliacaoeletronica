@@ -1,6 +1,6 @@
 // Tela 17 — portal da entidade: inscrição do grupo em 6 etapas, com conferência automática do regulamento.
 // A conferência mostrada é a do servidor (última versão salva). Edições locais ficam marcadas até salvar.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, situacaoPagamento, linhasQuitacao, listaConferencia, conferenciasDaAprovacao, lerArquivo, baixar, etiquetaDocumento,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, situacaoPagamento, linhasQuitacao, avisoValorCalculado, listaConferencia, conferenciasDaAprovacao, lerArquivo, baixar, etiquetaDocumento,
   ROTULO_PAR, ROTULO_CATEGORIA } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
@@ -320,6 +320,7 @@ function passoPagamento(i) {
   return h('div', { class: 'card' }, h('h2', {}, '5 · Pagamento'),
     h('div', { class: 'resumo' }, ...[['Inscrição do grupo', reais(i.taxa.grupo)], [`Dançarinos (${i.taxa.dancarinos} × ${reais(i.taxa.porDancarino)})`, reais(i.taxa.porDancarino * i.taxa.dancarinos)], ['Total', reais(i.taxa.total)], ['Situação', situacaoPagamento(i)], ...linhasQuitacao(i)]
       .map(([k, v, id]) => h('div', { 'data-valor': id ?? null }, h('span', {}, k), h('b', {}, v)))),
+    avisoValorCalculado(i, 'Se o comprovante mostrar outro valor, avise a organização.'),
     i.pagamento === 'confirmado' && i.quitacao.falta > 0 ? h('div', { class: 'aviso', id: 'diferenca' }, 'A taxa ficou maior que o valor já pago: faltam ' + reais(i.quitacao.falta) + '. ' + (i.situacao === 'aprovada' ? 'Combine com a organização.' : 'Pague a diferença e anexe o comprovante.')) : null,
     form.sujo ? h('div', { class: 'aviso' }, 'Salve o rascunho antes de anexar o comprovante.') : null,
     h('p', { class: 'muted', style: 'margin-top:8px' }, 'Anexe o comprovante. A organização confere e dá a baixa.'),

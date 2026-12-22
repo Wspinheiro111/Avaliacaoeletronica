@@ -134,9 +134,24 @@ test('da23173 (04): confirmação antiga, sem valor gravado, é refeita pelo que
   await confirmarSemValor(c);
   await c.mudarTaxa(TAXA_NOVA); await c.p.devolver(); await c.p.salvar(8); await c.p.enviar();
   assert.deepEqual([c.i.quitacao.pago, c.i.quitacao.falta, c.i.quitacao.reconstruido], [38000, 74000 - 38000, true]);
-  assert.equal((await c.numeros()).numeros.valorPago, 38000);
+  // Reauditoria do PR 24 (04): a conferência e a lista dizem que o valor é calculado; não é prova do que foi recebido.
+  const item = () => c.i.conferencia.itens.find(x => x.id === 'pagamento');
+  assert.match(item().detalhe, /^pago R\$\s380,00 \(calculado, confira o comprovante\) de R\$\s740,00, falta R\$\s360,00$/);
+  let g = await c.numeros(); assert.equal(g.numeros.valorPago, 38000); assert.equal(g.inscricoes[0].reconstruido, true);
   await c.p.aprovar(422);
   await c.p.pagar({ situacao: 'confirmado', valor: 74000 });
   assert.deepEqual([c.i.quitacao.pago, c.i.quitacao.falta, c.i.quitacao.reconstruido], [74000, 0, false]);
+  assert.equal(item().detalhe, null); g = await c.numeros(); assert.equal(g.inscricoes[0].reconstruido, false);
+  await c.p.aprovar();
+});
+
+test('Reauditoria do PR 24 (04): confirmação antiga sem diferença não bloqueia, avisa que é cálculo e pode ser gravada depois de conferida', async t => {
+  const c = await enviada(t);
+  await confirmarSemValor(c); await c.p.devolver(); await c.p.enviar();
+  const item = () => c.i.conferencia.itens.find(x => x.id === 'pagamento');
+  assert.deepEqual([c.i.quitacao.pago, c.i.quitacao.falta, c.i.quitacao.reconstruido, item().estado], [38000, 0, true, 'ok']);
+  assert.match(item().detalhe, /^pago R\$\s380,00 \(calculado, confira o comprovante\)$/);
+  await c.p.pagar({ situacao: 'confirmado', valor: 38000 });
+  assert.deepEqual([c.i.quitacao.pago, c.i.quitacao.reconstruido, item().detalhe], [38000, false, null]);
   await c.p.aprovar();
 });

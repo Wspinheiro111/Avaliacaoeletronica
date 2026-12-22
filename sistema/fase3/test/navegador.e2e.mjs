@@ -91,6 +91,37 @@ test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, p
   await org.ctx.close(); await ent.ctx.close();
 });
 
+test('Telas 17 e 18 (reauditoria do PR 24, 04): pagamento antigo, sem valor gravado, aparece como calculado até o comprovante ser conferido', { timeout: 120000 }, async t => {
+  const { base, db, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const e = await novaEntidade('CTG Antigo fictício', 'antigo');
+  let i = (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados;
+  const url = '/api/fase3/inscricoes/' + i.id;
+  i = (await req(url, 'PUT', { dados: dadosValidos(4, 800), versao: i.versao }, e.token)).dados;
+  await req(url + '/enviar', 'POST', { versao: i.versao }, e.token);
+  // Como a versão anterior gravava: só a situação, sem o valor.
+  const u = db.prepare("SELECT id,evento_id FROM usuario WHERE login='coord'").get();
+  db.prepare("UPDATE f3_inscricao SET pagamento='confirmado', versao=versao+1 WHERE id=?").run(i.id);
+  db.prepare('INSERT INTO f3_historico(evento_id,inscricao_id,usuario_id,perfil,acao,detalhe,em) VALUES(?,?,?,?,?,?,?)').run(u.evento_id, i.id, u.id, 'coordenador', 'pagamento', JSON.stringify({ antes: 'pendente', depois: 'confirmado' }), new Date().toISOString());
+
+  const ent = await pagina(base, '/fase3/inscricao', 'antigo', (await req('/api/fase3/entidades/' + e.id + '/pin', 'POST', {}, coord)).dados.pin);
+  await ent.p.waitForSelector('[data-inscricao]'); await ent.p.click('[data-passo="5"]');
+  assert.match(await ent.p.textContent('#valor-calculado'), /não a prova do valor recebido\. Se o comprovante mostrar outro valor, avise a organização/);
+  const org = await pagina(base, '/fase3/inscricoes', 'coord', PIN_COORD);
+  await org.p.click('tr[data-inscricao]'); await org.p.waitForSelector('#analise');
+  assert.match(await org.p.textContent('#numeros'), /R\$\s380,00 calculados, sem valor gravado/);
+  assert.match(await org.p.textContent('#analise [data-valor=pago]'), /Valor pago \(calculado\)R\$\s380,00/);
+  assert.match(await org.p.textContent('#valor-calculado'), /Confira o comprovante antes de cobrar diferença ou aprovar/);
+  const capturas = process.env.W9_CAPTURAS;
+  if (capturas) { await org.p.screenshot({ path: capturas + '/04-calculado-gestao.png', fullPage: true }); await ent.p.screenshot({ path: capturas + '/04-calculado-entidade.png', fullPage: true }); }
+  const botao = org.p.locator('[data-pagamento=confirmado]');
+  assert.match(await botao.textContent(), /Comprovante conferido: gravar R\$\s380,00/);
+  await botao.click(); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.equal(await org.p.locator('#valor-calculado').count(), 0); assert.match(await org.p.textContent('#analise [data-valor=pago]'), /^Valor pagoR/);
+  assert.doesNotMatch(await org.p.textContent('#numeros'), /calculados/); assert.equal(await botao.isEnabled(), false);
+  assert.deepEqual([...org.erros, ...ent.erros], []);
+  await org.ctx.close(); await ent.ctx.close();
+});
 test('Telas 17 e 18 (da23173, 04): valor pago gravado, diferença cobrada nas duas telas e taxa mudada no meio da confirmação', { timeout: 120000 }, async t => {
   const { base, req, coord, abrir, novaEntidade } = await iniciar(t);
   await abrir();

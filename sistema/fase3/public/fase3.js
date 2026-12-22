@@ -17,8 +17,11 @@ export const etiqueta = (estado, texto) => h('span', { class: 'tag t-' + (CLASSE
 // Auditoria da23173 (04): etiqueta e linhas do pagamento. "pago" só sem diferença; quem pagou menos que a taxa de hoje mostra quanto falta.
 export const etiquetaPagamento = (pagamento, falta) => pagamento === 'confirmado' && falta > 0 ? etiqueta('pendencia_item', 'falta ' + reais(falta)) : etiqueta(pagamento);
 export const situacaoPagamento = i => i.pagamento === 'confirmado' && i.quitacao.falta > 0 ? 'pago em parte' : ROTULO_PAGAMENTO[i.pagamento];
-export const linhasQuitacao = i => i.pagamento !== 'confirmado' ? [] : [['Valor pago', reais(i.quitacao.pago), 'pago'],
+export const linhasQuitacao = i => i.pagamento !== 'confirmado' ? [] : [[i.quitacao.reconstruido ? 'Valor pago (calculado)' : 'Valor pago', reais(i.quitacao.pago), 'pago'],
   ...(i.quitacao.falta > 0 ? [['Falta pagar', reais(i.quitacao.falta), 'falta']] : i.quitacao.aMais > 0 ? [['Pago acima da taxa', reais(i.quitacao.aMais), 'a-mais']] : [])];
+// Pagamento confirmado antes de o sistema gravar o valor: o que aparece é cálculo, nunca prova do que foi recebido.
+export const avisoValorCalculado = (i, orientacao) => i.pagamento === 'confirmado' && i.quitacao.reconstruido ? h('div', { class: 'aviso', id: 'valor-calculado' },
+  'Este pagamento foi confirmado em ' + dataHora(i.quitacao.confirmado_em) + ', quando o sistema ainda não gravava o valor. ' + reais(i.quitacao.pago) + ' é o cálculo pela taxa e pelo número de dançarinos daquele momento, não a prova do valor recebido. ' + orientacao) : null;
 // Etapa 3C: situação de cada documento do grupo.
 export const ROTULO_DOCUMENTO = { faltando: 'faltando', em_analise: 'em análise', devolvido: 'devolvido', aprovado: 'aprovado' };
 const CLASSE_DOC = { faltando: 'urgente', em_analise: 'conferir', devolvido: 'urgente', aprovado: 'ok' };

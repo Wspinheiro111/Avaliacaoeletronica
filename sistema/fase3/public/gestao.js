@@ -1,6 +1,6 @@
 // Tela 18 — gestão das inscrições pela organização: números, lista, análise com devolução e aprovação, baixa de pagamento,
 // prazos, contas das entidades e configuração das inscrições (prazos, taxas e regras por modalidade).
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, etiquetaPagamento, situacaoPagamento, linhasQuitacao, listaConferencia, conferenciasDaAprovacao, baixar,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, etiquetaPagamento, situacaoPagamento, linhasQuitacao, avisoValorCalculado, listaConferencia, conferenciasDaAprovacao, baixar,
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 let painel = null, cfg = null, entidades = [], sel = null, detalhe = null, historico = [], mensagem = null, ocupado = false, geracao = 0, pinNovo = null, formCfg = null, aba = 'inscricoes';
@@ -37,12 +37,12 @@ async function acao(fn, texto, depois) {
 
 function desenhar() {
   if (!painel || !sessao()) return;
-  const n = painel.numeros;
+  const n = painel.numeros, calculado = painel.inscricoes.reduce((s, i) => s + (i.reconstruido && i.situacao !== 'rascunho' ? i.pago : 0), 0);
   const numeros = h('div', { class: 'numeros', id: 'numeros' },
     h('div', { class: 'numero' }, h('b', {}, String(n.inscritas)), 'grupos inscritos'),
     h('div', { class: 'numero' }, h('b', {}, String(n.aprovadas)), 'aprovados'),
     h('div', { class: 'numero' }, h('b', { style: 'color:#9a3a17' }, String(n.comPendencia)), 'com pendência'),
-    h('div', { class: 'numero' }, h('b', {}, reais(n.valorPago)), 'pagos de ' + reais(n.valorTotal)),
+    h('div', { class: 'numero' }, h('b', {}, reais(n.valorPago)), 'pagos de ' + reais(n.valorTotal) + (calculado ? ' (' + reais(calculado) + ' calculados, sem valor gravado)' : '')),
     h('div', { class: 'numero' }, h('b', {}, String(n.rascunhos)), 'rascunhos (não enviados)'));
   const abas = h('div', { class: 'linha' }, [['inscricoes', 'Inscrições'], ['entidades', 'Entidades'], ['config', 'Prazos, taxas e regras']]
     .map(([k, t]) => h('button', { type: 'button', class: aba === k ? '' : 'sec', 'data-aba': k, onclick: () => { aba = k; desenhar(); } }, t)));
@@ -76,8 +76,8 @@ function analise() {
   const sugestao = i.conferencia.itens.filter(x => x.estado !== 'ok').map(x => x.rotulo + (x.detalhe ? ': ' + x.detalhe : '')).join('. ');
   const texto = h('textarea', { id: 'mensagem-entidade', maxlength: 2000, disabled: !emAnalise || ocupado, placeholder: 'Mensagem à entidade (obrigatória para devolver)' }, emAnalise && sugestao ? sugestao + '.' : '');
   // A confirmação leva o valor que está na tela: se a taxa mudou, o servidor recusa e a tela recarrega.
-  const falta = i.pagamento === 'confirmado' ? i.quitacao.falta : 0;
-  const pag = (situacao, rotulo, extra = {}) => h('button', { type: 'button', class: 'sec', 'data-pagamento': situacao, disabled: ocupado || i.situacao === 'aprovada' || (i.pagamento === situacao && !(situacao === 'confirmado' && falta)),
+  const falta = i.pagamento === 'confirmado' ? i.quitacao.falta : 0, calculado = i.pagamento === 'confirmado' && i.quitacao.reconstruido && i.quitacao.pago === i.quitacao.devido;
+  const pag = (situacao, rotulo, extra = {}) => h('button', { type: 'button', class: 'sec', 'data-pagamento': situacao, disabled: ocupado || i.situacao === 'aprovada' || (i.pagamento === situacao && !(situacao === 'confirmado' && (falta || calculado))),
     onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao, versao: i.versao, ...extra }), 'Pagamento: ' + ROTULO_PAGAMENTO[situacao] + (extra.valor === undefined ? '' : ' · ' + reais(extra.valor)) + '.') }, rotulo);
   return h('div', { style: 'display:grid;gap:16px' },
     h('div', { class: 'card', id: 'analise' }, h('h2', {}, i.entidade.nome + ' · análise'),
@@ -91,7 +91,8 @@ function analise() {
         h('button', { type: 'button', id: 'aprovar', disabled: !emAnalise || !i.conferencia.podeAprovar || ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }), 'Inscrição aprovada.') }, 'Aprovar inscrição')),
       emAnalise && !i.conferencia.podeAprovar ? h('p', { class: 'muted', style: 'margin-top:6px' }, 'Aprovar exige todos os itens da conferência em dia, inclusive o pagamento.') : null),
     h('div', { class: 'card' }, h('h2', {}, 'Pagamento e anexos'),
-      h('div', { class: 'acoes' }, pag('confirmado', falta ? 'Confirmar diferença de ' + reais(falta) : i.pagamento === 'confirmado' ? 'Pagamento confirmado' : 'Confirmar pagamento de ' + reais(i.taxa.total), { valor: i.taxa.total }), pag('isento', 'Isentar'), pag('pendente', 'Voltar a pendente')),
+      avisoValorCalculado(i, i.situacao === 'aprovada' || i.quitacao.aMais ? 'Confira o comprovante antes de cobrar ou devolver qualquer diferença.' : 'Confira o comprovante antes de cobrar diferença ou aprovar; ao confirmar, o valor fica gravado.'),
+      h('div', { class: 'acoes', style: 'margin-top:8px' }, pag('confirmado', falta ? 'Confirmar diferença de ' + reais(falta) : calculado ? 'Comprovante conferido: gravar ' + reais(i.taxa.total) : i.pagamento === 'confirmado' ? 'Pagamento confirmado' : 'Confirmar pagamento de ' + reais(i.taxa.total), { valor: i.taxa.total }), pag('isento', 'Isentar'), pag('pendente', 'Voltar a pendente')),
       h('div', { style: 'margin-top:10px;display:grid;gap:6px' }, i.anexos.length ? i.anexos.map(a => h('div', { class: 'linha' },
         h('button', { type: 'button', class: 'sec', onclick: () => baixar(a).catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ ' + a.nome),
         h('span', { class: 'muted' }, (a.tipo === 'comprovante_pagamento' ? 'comprovante' : 'autorização · doc. ' + a.referencia + (a.identidade_atual === false ? ' (dados anteriores, não vale)' : '')) + ' · ' + Math.ceil(a.tamanho / 1024) + ' KB'))) : h('span', { class: 'muted' }, 'Sem anexos.'))),
