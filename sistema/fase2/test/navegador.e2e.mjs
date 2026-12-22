@@ -516,6 +516,61 @@ test('Tela 09 (auditoria da23173, 01): o TPO é sugestão; só desconta depois q
   assert.equal(await dialogo.count(), 0); assert.deepEqual(erros, []);
 });
 
+test('Tela 09 (auditoria da23173, 05): encerrar pede confirmação com o tempo do toque, e o tempo encerrado pode ser corrigido, retomado ou anulado', async t => {
+  const { env, a } = await cenario(t, { intervaloMs: 300 });
+  const acoes = () => env.db.prepare('SELECT acao FROM f2_tablado WHERE apresentacao_id=? ORDER BY ciclo, rowid').all(a.id).map(x => x.acao).join(' ');
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(a.id, new Date(Date.now() - 1190e3).toISOString());
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  const dialogos = []; page.on('dialog', d => { dialogos.push(d.message()); d.dismiss(); });
+  await page.waitForSelector('#relogio');
+  const dialogo = page.locator('#dialogo'), encerrar = page.locator('main, #conteudo').getByRole('button', { name: 'Encerrar apresentação' }).first();
+  // Um clique só abre a caixa, com o foco em "Voltar": Enter por engano não encerra.
+  await encerrar.click();
+  assert.match(await dialogo.textContent(), /Encerrar CTG Alfa \(fictício\) em 19:5\d\?/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dialogo-voltar');
+  await foto(page, '09-encerrar-confirmacao');
+  await page.keyboard.press('Enter');
+  assert.equal(await dialogo.count(), 0); assert.equal(acoes(), 'iniciar', 'o cronômetro continua');
+  // Confirmação demorada: vale o toque (antes de 20:00), não os 12 s seguintes.
+  await encerrar.click();
+  const visto = (await dialogo.locator('h2').textContent()).match(/em (\d+):(\d+)/), segundosVistos = Number(visto[1]) * 60 + Number(visto[2]);
+  await espera(12000);
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
+  const linha = async () => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
+  let l = await linha();
+  assert.ok(Math.abs(l.segundos - segundosVistos) <= 1, `gravado ${l.segundos}, visto ${segundosVistos}`); assert.equal(l.tpoSugerido, 0);
+
+  // Corrigir: tempo inválido não sai do navegador; o válido vira novo registro com motivo.
+  await page.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+  const cartao = page.locator('#correcao');
+  await cartao.getByRole('button', { name: 'Corrigir tempo' }).click();
+  await dialogo.locator('input[name=tempo]').fill('21:75'); await dialogo.locator('textarea').fill('Vídeo oficial');
+  await page.click('#dialogo-confirmar');
+  assert.equal(await dialogo.count(), 1); assert.equal(acoes(), 'iniciar encerrar');
+  await dialogo.locator('input[name=tempo]').fill('21:05');
+  await foto(page, '09-corrigir-tempo');
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(() => /encerrado em 21:05/.test(document.querySelector('#correcao')?.textContent ?? ''));
+  assert.match(await cartao.textContent(), /Tempo corrigido\. Motivo: Vídeo oficial/);
+  assert.match(await page.locator('#tpo').textContent(), /Dançou 21:05/);
+  l = await linha(); assert.equal(l.segundos, 1265); assert.equal(l.tpo.estado, 'pendente');
+
+  await cartao.getByRole('button', { name: 'Retomar cronômetro' }).click();
+  await dialogo.locator('textarea').fill('Encerrado antes da hora'); await page.click('#dialogo-confirmar');
+  await page.waitForSelector('#relogio');
+  assert.equal((await linha()).estado, 'em_curso');
+  await encerrar.click(); await page.click('#dialogo-confirmar');
+  await page.waitForSelector('#correcao');
+  await cartao.getByRole('button', { name: 'Anular tempo' }).click();
+  await dialogo.locator('textarea').fill('Era outro grupo'); await page.click('#dialogo-confirmar');
+  await page.waitForSelector('text=Iniciar CTG Alfa');
+  assert.equal((await linha()).estado, 'cancelado');
+  assert.equal(acoes(), 'iniciar encerrar cancelar iniciar encerrar cancelar iniciar encerrar cancelar');
+  assert.deepEqual(dialogos, [], 'sem prompt() nem alert()'); assert.deepEqual(erros, []);
+});
+
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {
   const { env } = await cenario(t);
   const { ctx, page, token } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);

@@ -11,6 +11,7 @@ const CURTO = { correcao: 'Correção', interpretacao: 'Interpretação', harmon
 const AJ = globalThis.W9_FASE2_AJUSTES ?? {};
 const SEM_SINAL = AJ.semSinalMs ?? SEM_SINAL_MS, SILENCIO = AJ.silencioMs ?? SILENCIO_MS;
 const LIMITES = { silencio: SILENCIO, cabecalhos: AJ.cabecalhosMs ?? PRAZO_CABECALHOS_MS, painel: AJ.primeiroPainelMs ?? PRAZO_PAINEL_MS, reserva: AJ.reservaMs ?? PRAZO_RESERVA_MS };
+const CONFIRMACAO_MAX_MS = AJ.confirmacaoMaxMs ?? 30000; // mesmo limite do servidor (CONFIRMACAO_MAX_MS em src/coordenacao.js)
 const movimentos = criarMovimentos();
 let painel = null, recebidoEm = 0, ultimoSinal = 0, aberta = false, tentando = false, painelNaConexao = false, conexaoAtual = null, selecionada = null, ativo = true, inicioConexao = 0, cabecalhosEm = 0, cancelarEspera = null, reservaAtual = null;
 $('#sair').addEventListener('click', sair);
@@ -152,10 +153,11 @@ function desenhar() {
   const tablado = h('div', { class: 'card' }, h('h2', {}, 'Agora no tablado'),
     t ? [h('div', {}, h('b', {}, t.grupo)), h('div', { class: 'linha' }, h('span', { id: 'relogio', class: 'relogio' }, mmss(t.segundos)), h('span', { class: 'muted' }, t.limiteSegundos ? 'de ' + mmss(t.limiteSegundos) + motivoLimite(t) : 'tempo não configurado')),
       h('div', { id: 'relogio-aviso', class: 'erro-texto' }),
-      h('div', { class: 'linha' }, h('button', { type: 'button', onclick: () => tablar(t.apresentacao_id, 'encerrar') }, 'Encerrar apresentação'), h('button', { type: 'button', class: 'sec', onclick: () => { const j = prompt('Justificativa do cancelamento do cronômetro'); if (j) tablar(t.apresentacao_id, 'cancelar', j); } }, 'Cancelar cronômetro'))]
+      h('div', { class: 'linha' }, h('button', { type: 'button', onclick: () => encerrar(t) }, 'Encerrar apresentação'), h('button', { type: 'button', class: 'sec', onclick: () => cancelar(t) }, 'Cancelar cronômetro'))]
       : h('div', { class: 'muted' }, 'Nenhum grupo no tablado.'),
     h('div', { class: 'muted' }, 'Próximo: ' + p.proximo.motivo),
-    !t && sel && sel.tablado.estado !== 'encerrado' ? h('button', { type: 'button', onclick: () => tablar(sel.apresentacao_id, 'iniciar') }, `Iniciar ${sel.grupo}`) : (!t ? h('div', { class: 'muted' }, 'Selecione um grupo no mapa para iniciar o cronômetro.') : null));
+    !t && sel && sel.tablado.estado !== 'encerrado' ? h('button', { type: 'button', onclick: () => iniciar(sel.apresentacao_id) }, `Iniciar ${sel.grupo}`) : (!t && !sel ? h('div', { class: 'muted' }, 'Selecione um grupo no mapa para iniciar o cronômetro ou corrigir um tempo já encerrado.') : null),
+    sel?.tablado.estado === 'encerrado' ? cartaoCorrecao(sel, !t) : null);
   const comTpo = p.mapa.filter(x => ['pendente', 'confirmado', 'afastado'].includes(x.tablado.tpo?.estado)).sort((a, b) => (b.tablado.tpo.estado === 'pendente') - (a.tablado.tpo.estado === 'pendente'));
   const tpo = comTpo.length ? h('div', { class: 'card', id: 'tpo' }, h('h2', {}, 'TPO sugerido pelo cronômetro'),
     h('div', { class: 'muted' }, 'O sistema não tira pontos sozinho: sem confirmação da coordenação, nada é descontado.'), comTpo.map(cartaoTpo)) : null;
@@ -174,6 +176,57 @@ const textoTpo = (estado, sugerido) => ({
   confirmado: () => ` · TPO −${n3(sugerido)}`,
   afastado: () => h('span', { class: 'muted' }, ` · TPO −${n3(sugerido)} afastado`),
 })[estado]();
+// Encerrar: a caixa mostra o tempo do primeiro toque e é ele que vale; enquanto não confirmar, o cronômetro segue.
+function encerrar(t) {
+  const tocado = performance.now(), segundos = t.segundos + Math.floor((Date.now() - recebidoEm) / 1000);
+  abrirDialogo({
+    titulo: `Encerrar ${t.grupo} em ${mmss(segundos)}?`,
+    corpo: [h('div', {}, t.limiteSegundos ? `Limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}.` : 'Tempo por grupo não configurado.'),
+      h('div', { class: 'aviso' }, 'Vale o tempo do toque em "Encerrar apresentação". O cronômetro continua se você voltar.')],
+    confirmar: 'Encerrar apresentação',
+    enviar: async () => {
+      const ms = Math.round(performance.now() - tocado);
+      if (ms > CONFIRMACAO_MAX_MS) throw new Error('Passaram mais de 30 segundos e o cronômetro continuou. Volte e encerre de novo.');
+      await acaoTablado(t.apresentacao_id, { acao: 'encerrar', confirmadoAposMs: ms });
+    },
+  });
+}
+const cancelar = t => abrirDialogo({
+  titulo: `Cancelar o cronômetro de ${t.grupo}?`, corpo: [h('div', {}, 'O tempo contado até aqui é descartado e o grupo poderá ser iniciado de novo.')],
+  campos: [{ nome: 'justificativa', rotulo: 'Motivo', obrigatorio: true }], confirmar: 'Cancelar cronômetro', perigo: true,
+  enviar: v => acaoTablado(t.apresentacao_id, { acao: 'cancelar', justificativa: v.justificativa }),
+});
+
+// Grupo selecionado no mapa e já encerrado: corrigir o tempo, retomar (encerrado antes da hora) ou anular (grupo errado).
+function cartaoCorrecao(x, livre) {
+  const t = x.tablado;
+  return h('div', { class: 'pend', id: 'correcao' },
+    h('div', {}, h('b', {}, x.grupo), ` · encerrado em ${mmss(t.segundos)}`), t.correcao ? h('div', { class: 'muted' }, `Tempo corrigido. Motivo: ${t.correcao}`) : null,
+    h('div', { class: 'linha' },
+      h('button', { type: 'button', class: 'sec', onclick: () => corrigir(x, 'corrigir') }, 'Corrigir tempo'),
+      livre ? h('button', { type: 'button', class: 'sec', onclick: () => corrigir(x, 'retomar') }, 'Retomar cronômetro') : null,
+      h('button', { type: 'button', class: 'sec', onclick: () => corrigir(x, 'cancelar') }, 'Anular tempo')));
+}
+const CORRECOES = {
+  corrigir: ['Corrigir o tempo de', 'Informe o tempo que o grupo dançou de fato.', 'Corrigir tempo'],
+  retomar: ['Retomar o cronômetro de', 'Use quando a apresentação foi encerrada antes da hora. O cronômetro volta a contar desde o início original, incluindo o que passou até agora.', 'Retomar cronômetro'],
+  cancelar: ['Anular o tempo de', 'Use quando o cronômetro foi do grupo errado. O grupo volta a constar como quem ainda não dançou.', 'Anular tempo'],
+};
+function corrigir(x, acao) {
+  const t = x.tablado, [titulo, texto, confirmar] = CORRECOES[acao];
+  abrirDialogo({
+    titulo: `${titulo} ${x.grupo}?`,
+    corpo: [h('div', {}, texto), h('div', { class: 'aviso' }, `Registrado hoje: ${mmss(t.segundos)}. O registro anterior fica guardado com o motivo` + (['confirmado', 'afastado'].includes(t.tpo.estado) ? ', e a decisão sobre o TPO precisará ser tomada de novo.' : '.'))],
+    campos: [...(acao === 'corrigir' ? [{ nome: 'tempo', rotulo: 'Tempo correto (minutos:segundos)', obrigatorio: true, atributos: { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '19:58', pattern: '\\d{1,3}:[0-5]\\d', title: 'minutos:segundos, por exemplo 19:58' } }] : []),
+      { nome: 'justificativa', rotulo: 'Motivo', obrigatorio: true }],
+    confirmar, perigo: acao === 'cancelar',
+    enviar: v => {
+      const [, min, seg] = v.tempo?.trim().match(/^(\d{1,3}):([0-5]\d)$/) ?? [];
+      return acaoTablado(x.apresentacao_id, { acao, encerramento: t.encerramento, justificativa: v.justificativa, ...(acao === 'corrigir' ? { segundos: Number(min) * 60 + Number(seg) } : {}) });
+    },
+  });
+}
+
 const motivoLimite = t => t.dancasEspeciais.length ? ` (${t.dancasEspeciais.join(', ')})` : '';
 
 function cartaoTpo(x) {
@@ -208,7 +261,8 @@ const numero = (v, r) => h('div', { class: 'numero' }, h('b', {}, String(v)), h(
 // Depois de gravar, busca o painel. Se só essa busca falhar, a gravação já valeu e o fluxo ao vivo atualiza a tela.
 async function atualizar() { try { receber(await api('fase2/coordenacao')); } catch { /* o fluxo ao vivo traz o painel */ } }
 
-async function tablar(ap, acao, justificativa) {
-  try { await api('fase2/tablado/' + encodeURIComponent(ap), 'POST', { acao, ...(justificativa ? { justificativa } : {}) }); receber(await api('fase2/coordenacao')); }
+async function acaoTablado(ap, pedido) { await api('fase2/tablado/' + encodeURIComponent(ap), 'POST', pedido); await atualizar(); }
+async function iniciar(ap) {
+  try { await acaoTablado(ap, { acao: 'iniciar' }); }
   catch (e) { if (e.status !== 401 && e.status !== 403) alert(e.message); }
 }

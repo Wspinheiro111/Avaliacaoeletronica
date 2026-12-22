@@ -24,7 +24,7 @@ desconto entrava na classificação ao encerrar o cronômetro, sem ninguém conf
   pendente. O valor é sempre o da regra (`descontoTempo()` da fase 1), nunca digitado.
 - Cada decisão é um registro imutável em `f2_tpo_decisao`, preso ao encerramento que a pessoa viu, com tempo, limite, valor,
   motivo e autor; corrigir o cronômetro invalida a decisão. O pedido leva o que estava na tela: se o tempo ou a decisão mudou, o
-  servidor recusa com 409 `W9_FASE2_TPO_DESATUALIZADO`. Auditoria `f2_tpo_decidir`, incluída no outbox de sincronização.
+  servidor recusa com 409 `W9_FASE2_TEMPO_DESATUALIZADO`. Auditoria `f2_tpo_decidir`, incluída no outbox de sincronização.
 - API: `POST /api/fase2/tablado/:id/tpo`. No painel, `tablado.tpo` (número) virou `tablado.tpoSugerido`, e `tablado.tpo` é a
   situação da decisão; a classificação ganhou `tpoSituacao` e `tpoSugerido`.
 
@@ -36,5 +36,28 @@ registrada; nesse caso, só com o backup. O CHECK do central (`sync-central-migr
 
 **Testes.** `fase2/test/tempo.test.js`, `coordenacao.test.js`, `cliente.test.js`, `postgres.e2e.mjs` (migrações, reversão, regras
 do banco), `importar.e2e.mjs`, `sync-central.e2e.mjs` e `navegador.e2e.mjs`.
+
+## 05 (P2): um clique encerrava a apresentação sem volta
+
+**Antes.** "Encerrar apresentação" valia no primeiro toque, e depois disso cancelar, reiniciar ou corrigir eram recusados.
+
+**Agora.**
+
+- Encerrar abre uma confirmação com o tempo do toque, e é esse tempo que vale, não o da confirmação. O navegador manda só
+  quantos milissegundos se passaram (`confirmadoAposMs`, até 30 s); o relógio continua sendo o do servidor. Voltar não para o
+  cronômetro.
+- Com o grupo selecionado no mapa, a coordenação pode **corrigir o tempo**, **retomar o cronômetro** (encerrado antes da hora,
+  conta desde o início original) ou **anular** (cronômetro do grupo errado). Sempre com motivo.
+- Nada é apagado: o ciclo encerrado é cancelado e um novo ciclo registra o tempo certo; a auditoria guarda o tempo anterior. A
+  decisão de TPO pertence ao encerramento antigo, então precisa ser tomada de novo. Sem tabela nem coluna nova.
+- API: `acao` aceita `corrigir` (`segundos`) e `retomar`, e `cancelar` vale para apresentação encerrada; os três exigem
+  `justificativa` e o `encerramento` visto (409 `W9_FASE2_TEMPO_DESATUALIZADO` se mudou).
+
+**Diferença da recomendação do relatório.** O segundo responsável não foi criado: muitos eventos têm uma só conta de
+coordenação e a correção não tira pontos por si (o TPO volta a depender de confirmação).
+
+**Testes.** `fase2/test/tempo.test.js`, `postgres.e2e.mjs` e `navegador.e2e.mjs`.
+
+---
 
 `docs/ESPECIFICACAO.md` ainda diz "Desconto de tempo (TPO) automático pelo cronômetro": vale a regra acima.

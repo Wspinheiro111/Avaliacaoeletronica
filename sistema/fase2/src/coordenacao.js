@@ -25,8 +25,8 @@ function tabladoDoEvento(db, eventoId) {
   const out = new Map();
   for (const r of rows) {
     const t = out.get(r.apresentacao_id) ?? { ciclo: 0 };
-    if (r.ciclo > t.ciclo) Object.assign(t, { ciclo: r.ciclo, inicio: null, fim: null, cancelado: null, encerramento: null });
-    if (r.acao === 'iniciar') t.inicio = r.em;
+    if (r.ciclo > t.ciclo) Object.assign(t, { ciclo: r.ciclo, inicio: null, fim: null, cancelado: null, encerramento: null, correcao: null });
+    if (r.acao === 'iniciar') Object.assign(t, { inicio: r.em, correcao: r.justificativa }); // só um ciclo aberto por correção tem motivo no início
     if (r.acao === 'encerrar') Object.assign(t, { fim: r.em, encerramento: r.id });
     if (r.acao === 'cancelar') t.cancelado = { em: r.em, justificativa: r.justificativa };
     out.set(r.apresentacao_id, t);
@@ -42,7 +42,7 @@ export function situacaoTablado(t, limiteMin, agoraMs) {
     estado: t.fim ? 'encerrado' : 'em_curso', ciclo: t.ciclo, inicio: t.inicio, fim: t.fim ?? null, segundos,
     limiteSegundos: limiteMin == null ? null : limiteMin * 60,
     tpoSugerido: limiteMin == null ? null : descontoTempo(segundos, limiteMin),
-    ...(t.fim ? { encerramento: t.encerramento ?? null } : {}),
+    ...(t.fim ? { encerramento: t.encerramento ?? null } : {}), ...(t.correcao ? { correcao: t.correcao } : {}),
   };
 }
 
@@ -201,30 +201,65 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
 }
 
 // Cronômetro do tablado. Chamar dentro de transaction() da fase 1. Horário do servidor local.
+// Encerrar pede confirmação na tela: vale o instante do primeiro toque, não o da confirmação. O navegador manda só quantos ms
+// se passaram (o relógio continua sendo o do servidor), até este limite.
+export const CONFIRMACAO_MAX_MS = 30000;
+export const CORRECAO_MAX_SEGUNDOS = 3 * 3600;
 export function acaoTablado(db, u, apresentacaoId, b) {
   exigirEsquema(db); coordenacao(u);
   const m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
-  ensure(b && ['iniciar', 'encerrar', 'cancelar'].includes(b.acao), 400, 'Ação de tablado inválida');
-  const t = tabladoDoEvento(db, u.evento_id), atual = t.get(m.id);
+  ensure(b && ['iniciar', 'encerrar', 'cancelar', 'corrigir', 'retomar'].includes(b.acao), 400, 'Ação de tablado inválida');
+  const t = tabladoDoEvento(db, u.evento_id), atual = t.get(m.id), agora = Date.now();
   const emCurso = [...t.entries()].find(([, x]) => x.inicio && !x.fim && !x.cancelado);
-  let ciclo, justificativa = null;
+  const encerrada = !!atual?.fim && !atual.cancelado;
+  const gravar = (acao, ciclo, justificativa = null, emMs = agora, extra = {}) => {
+    const reg = { id: id(), em: new Date(emMs).toISOString() };
+    db.prepare('INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,justificativa,usuario_id,em) VALUES(?,?,?,?,?,?,?,?)').run(reg.id, u.evento_id, m.id, ciclo, acao, justificativa, u.id, reg.em);
+    audit(db, u, 'f2_tablado_' + acao, m.id, null, { ciclo, justificativa, em: reg.em, ...extra });
+    return { ...reg, ciclo, acao };
+  };
+  const motivo = erro => { ensure(typeof b.justificativa === 'string' && b.justificativa.trim() && b.justificativa.length <= 1000, 400, erro); return b.justificativa.trim(); };
+  const ocupado = () => { if (emCurso) fail(409, emCurso[0] === m.id ? 'Apresentação já está no tablado' : 'Há outro grupo no tablado; encerre ou cancele antes'); };
+
   if (b.acao === 'iniciar') {
-    if (emCurso) fail(409, emCurso[0] === m.id ? 'Apresentação já está no tablado' : 'Há outro grupo no tablado; encerre ou cancele antes');
-    if (!atual) ciclo = 1;
-    else if (atual.cancelado) ciclo = atual.ciclo + 1;
-    else fail(409, atual.fim ? 'Apresentação já encerrada' : 'Apresentação já iniciada');
-  } else {
-    if (!emCurso || emCurso[0] !== m.id) fail(409, 'Apresentação não está no tablado');
-    ciclo = atual.ciclo;
-    if (b.acao === 'cancelar') { ensure(typeof b.justificativa === 'string' && b.justificativa.trim() && b.justificativa.length <= 1000, 400, 'Justifique o cancelamento'); justificativa = b.justificativa.trim(); }
+    ocupado();
+    if (atual && !atual.cancelado) fail(409, 'Apresentação já encerrada');
+    return gravar('iniciar', (atual?.ciclo ?? 0) + 1);
   }
-  const reg = { id: id(), em: now() };
-  db.prepare('INSERT INTO f2_tablado VALUES(?,?,?,?,?,?,?,?)').run(reg.id, u.evento_id, m.id, ciclo, b.acao, justificativa, u.id, reg.em);
-  audit(db, u, 'f2_tablado_' + b.acao, m.id, null, { ciclo, justificativa, em: reg.em });
-  return { ...reg, ciclo, acao: b.acao };
+  if (b.acao === 'encerrar') {
+    if (!emCurso || emCurso[0] !== m.id) fail(409, 'Apresentação não está no tablado');
+    const ms = b.confirmadoAposMs ?? 0;
+    ensure(Number.isInteger(ms) && ms >= 0 && ms <= CONFIRMACAO_MAX_MS, 400, 'Confirmação demorou demais: o cronômetro continua. Encerre de novo');
+    return gravar('encerrar', atual.ciclo, null, Math.max(Date.parse(atual.inicio), agora - ms), ms ? { confirmadoAposMs: ms } : {});
+  }
+  if (b.acao === 'cancelar' && !encerrada) {
+    if (!emCurso || emCurso[0] !== m.id) fail(409, 'Apresentação não está no tablado');
+    return gravar('cancelar', atual.ciclo, motivo('Justifique o cancelamento'));
+  }
+
+  // Depois de encerrada: corrigir o tempo, retomar o cronômetro ou anular. Nada é apagado: o ciclo encerrado é cancelado com o
+  // motivo e, se for o caso, um novo ciclo registra o tempo certo. O pedido leva o encerramento que a pessoa viu. A decisão de TPO
+  // é presa ao encerramento, então toda correção exige decidir de novo.
+  if (!encerrada) fail(409, 'Apresentação não encerrada: não há tempo a corrigir');
+  const justificativa = motivo('Justifique a correção do tempo');
+  if (b.encerramento !== atual.encerramento) fail(409, 'O tempo desta apresentação mudou; confira os valores atuais antes de corrigir', { code: CODIGO_TEMPO_DESATUALIZADO });
+  const correcao = { correcao: b.acao, encerramento: atual.encerramento, segundosAnteriores: situacaoTablado(atual, null, agora).segundos };
+  if (b.acao === 'cancelar') return gravar('cancelar', atual.ciclo, justificativa, agora, { ...correcao, correcao: 'anular' });
+  if (b.acao === 'retomar') {
+    ocupado();
+    gravar('cancelar', atual.ciclo, justificativa, agora, correcao);
+    return gravar('iniciar', atual.ciclo + 1, justificativa, Date.parse(atual.inicio), correcao); // o grupo não parou: vale o início original
+  }
+  ensure(Number.isInteger(b.segundos) && b.segundos >= 1 && b.segundos <= CORRECAO_MAX_SEGUNDOS, 400, 'Informe o tempo correto, de 00:01 a 180:00');
+  if (b.segundos === correcao.segundosAnteriores) fail(409, 'O tempo informado é igual ao já registrado');
+  // Mantém o início registrado; se com ele o fim cairia no futuro (cronômetro iniciado tarde), recua o início.
+  const fim = Math.min(agora, Date.parse(atual.inicio) + b.segundos * 1000);
+  gravar('cancelar', atual.ciclo, justificativa, agora, correcao);
+  gravar('iniciar', atual.ciclo + 1, justificativa, fim - b.segundos * 1000, correcao);
+  return { ...gravar('encerrar', atual.ciclo + 1, justificativa, fim, { ...correcao, segundos: b.segundos }), segundos: b.segundos };
 }
 
-export const CODIGO_TPO_DESATUALIZADO = 'W9_FASE2_TPO_DESATUALIZADO';
+export const CODIGO_TEMPO_DESATUALIZADO = 'W9_FASE2_TEMPO_DESATUALIZADO';
 
 // Decisão da coordenação sobre o TPO sugerido pelo cronômetro. Chamar dentro de transaction() da fase 1.
 // A pessoa informa o que viu (encerramento, valor sugerido e decisão anterior): se algo mudou, nada é gravado.
@@ -241,7 +276,7 @@ export function decidirTpo(db, u, apresentacaoId, b) {
   const registrada = decisoesTpo(db, u.evento_id).get(tab.encerramento);
   const atual = situacaoTpo(tab, registrada);
   if (b.encerramento !== tab.encerramento || b.sugerido !== tab.tpoSugerido || (b.anterior ?? null) !== (atual.id ?? null))
-    fail(409, 'O tempo ou a decisão desta apresentação mudou; confira os valores atuais antes de decidir', { code: CODIGO_TPO_DESATUALIZADO });
+    fail(409, 'O tempo ou a decisão desta apresentação mudou; confira os valores atuais antes de decidir', { code: CODIGO_TEMPO_DESATUALIZADO });
   const justificativa = b.justificativa?.trim() || null;
   if (atual.id && registrada.decisao === b.decisao) fail(409, 'Esta decisão já está registrada');
   if (!justificativa && b.decisao === 'afastar') fail(400, 'Justifique por que o TPO sugerido não se aplica');

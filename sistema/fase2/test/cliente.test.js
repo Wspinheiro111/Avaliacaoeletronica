@@ -179,7 +179,8 @@ test('P3-F2-21 (rodada 5): campos complementares do cronômetro, no mapa e no ta
   const tpo = v => painelValido(alterar(['mapa', 0, 'tablado', 'tpo'], v)), decidido = { estado: 'confirmado', aplicado: 1, id: 'd', por: 'Coordenação', em: 'x', justificativa: null };
   assert.equal(tpo(decidido), true); assert.equal(tpo({ ...decidido, estado: 'afastado', aplicado: 0, justificativa: 'm' }), true);
   for (const v of [undefined, null, 1, {}, { estado: 'aplicado' }, { ...decidido, id: undefined }, { ...decidido, por: null }, { ...decidido, justificativa: 3 }]) assert.equal(tpo(v), false, 'tpo = ' + JSON.stringify(v));
-  assert.equal(painelValido(alterar(['mapa', 0, 'tablado', 'encerramento'], undefined)), false, 'pendente exige o encerramento que será decidido');
+  assert.equal(painelValido(alterar(['mapa', 0, 'tablado', 'encerramento'], undefined)), false, 'encerrado exige o encerramento que será decidido ou corrigido');
+  assert.equal(painelValido(alterar(['mapa', 0, 'tablado', 'correcao'], 'Vídeo mostra 19:58')), true); assert.equal(painelValido(alterar(['mapa', 0, 'tablado', 'correcao'], 1)), false);
   for (const v of [undefined, 'x', true]) assert.equal(painelValido(alterar(['classificacao', 0, 'ranking', 0, 'tpoSituacao'], v)), false, 'tpoSituacao = ' + String(v));
   assert.equal(painelValido(alterar(['tablado', 'estado'], 'encerrado')), false, '"agora no tablado" é sempre um cronômetro em curso');
   for (const estado of ['aguardando', 'cancelado']) assert.equal(painelValido(alterar(['mapa', 0, 'tablado'], { estado, ciclo: 0 })), true, 'mapa: ' + estado + ' não tem tempo medido');

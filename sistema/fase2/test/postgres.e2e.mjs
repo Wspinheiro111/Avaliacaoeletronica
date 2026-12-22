@@ -256,17 +256,25 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.equal(r.descontos.tpo, 2); assert.equal(Math.round((cheia - r.resultado.total) * 1000), 2000);
     assert.equal((await decidir({ decisao: 'afastar', anterior: c.dados.id, justificativa: 'Falha no som' })).status, 201);
     assert.equal((await posicao()).resultado.total, cheia);
+    // Correção do tempo (achado 05): ciclo novo, decisão de TPO por tomar de novo e o registro antigo preservado.
+    const corr = await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'corrigir', encerramento, segundos: 1321, justificativa: 'Vídeo mostra 22:01' }, tokens.coord);
+    assert.equal(corr.status, 201, JSON.stringify(corr.dados));
+    r = await posicao(); assert.equal(r.tpoSituacao, 'pendente'); assert.equal(r.tpoSugerido, 3); assert.equal(r.descontos.tpo, 0);
+    assert.equal((await decidir({ decisao: 'confirmar' })).status, 409, 'o encerramento antigo não recebe mais decisão');
+    assert.equal((await decidir({ encerramento: corr.dados.id, sugerido: 3, decisao: 'confirmar' })).status, 201);
+    assert.equal((await posicao()).descontos.tpo, 3);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM f2_tpo_decisao WHERE apresentacao_id=?').get(m.id).n, 3);
     for (const sql of ["UPDATE f2_tpo_decisao SET decisao=?", 'DELETE FROM f2_tpo_decisao WHERE id<>?'])
       assert.throws(() => transaction(db, () => db.prepare(sql).run('x')), e => e.code === '42501', sql);
     // Gatilhos e CHECKs, mesmo para o proprietário.
     const falha = (sql, trecho) => assert.throws(() => pg('-c', sql), e => String(e.stderr).includes(trecho), sql.slice(0, 120));
     const id = login => pg('-c', `SELECT id FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='${login}'`);
-    const ins = ({ enc = encerramento, seg = 1265, lim = 20, sug = 2, usuario = id('coord'), dec = 'confirmar' }) => `INSERT INTO w9_fase2.f2_tpo_decisao(id,evento_id,apresentacao_id,encerramento_id,decisao,segundos,limite_minutos,sugerido,usuario_id,em) VALUES('x','demo','${m.id}','${enc}','${dec}',${seg},${lim},${sug},'${usuario}','x')`;
+    const vigente = corr.dados.id, ins = ({ enc = vigente, seg = 1265, lim = 20, sug = 2, usuario = id('coord'), dec = 'confirmar' }) => `INSERT INTO w9_fase2.f2_tpo_decisao(id,evento_id,apresentacao_id,encerramento_id,decisao,segundos,limite_minutos,sugerido,usuario_id,em) VALUES('x','demo','${m.id}','${enc}','${dec}',${seg},${lim},${sug},'${usuario}','x')`;
     falha(ins({ usuario: id('rev-interpretacao') }), 'exige coordenação do evento');
-    falha(ins({ enc: 'inexistente' }), 'exige o encerramento vigente');
+    for (const enc of ['inexistente', encerramento]) falha(ins({ enc }), 'exige o encerramento vigente');
     for (const o of [{ sug: 3 }, { seg: 1200, sug: 1 }, { dec: 'afastar' }, { lim: 4 }]) falha(ins(o), 'violates check constraint');
     falha("UPDATE w9_fase2.f2_tpo_decisao SET decisao='afastar'", 'W9 fase 2'); falha('DELETE FROM w9_fase2.f2_tpo_decisao', 'W9 fase 2'); falha('TRUNCATE w9_fase2.f2_tpo_decisao', 'W9 fase 2');
-    pg('-c', `INSERT INTO w9_fase2.f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,justificativa,usuario_id,em) VALUES('canc','demo','${m.id}',1,'cancelar','m','${id('coord')}','x')`);
+    pg('-c', `INSERT INTO w9_fase2.f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,justificativa,usuario_id,em) VALUES('canc','demo','${m.id}',2,'cancelar','m','${id('coord')}','x')`);
     falha(ins({}), 'exige o encerramento vigente');
   });
 

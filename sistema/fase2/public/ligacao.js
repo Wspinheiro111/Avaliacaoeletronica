@@ -21,10 +21,11 @@ export const GRAVIDADES = ['urgente', 'aberto', 'em_curso', 'ok'];
 const TIPOS = ['rodeio', 'enart'];
 // Cronômetro: sem tempo medido ("aguardando"/"cancelado") só há o estado; com tempo medido ("em_curso"/"encerrado")
 // a tela lê segundos, limiteSegundos, tpoSugerido e, depois de encerrado, a situação da decisão da coordenação (tpo).
-const medido = t => contagem(t.segundos) && ouNulo(t.limiteSegundos, x => contagem(x) && x > 0) && ouNulo(t.tpoSugerido, x => num(x) && x >= 0) && lista(t.dancasEspeciais) && t.dancasEspeciais.every(texto);
+const medido = t => contagem(t.segundos) && ouNulo(t.limiteSegundos, x => contagem(x) && x > 0) && ouNulo(t.tpoSugerido, x => num(x) && x >= 0) && lista(t.dancasEspeciais) && t.dancasEspeciais.every(texto)
+  && (t.correcao === undefined || texto(t.correcao));
 export const SITUACOES_TPO = ['nao_apurado', 'sem_excesso', 'pendente', 'confirmado', 'afastado'];
-const tpoOk = t => obj(t.tpo) && SITUACOES_TPO.includes(t.tpo.estado)
-  && (!['pendente', 'confirmado', 'afastado'].includes(t.tpo.estado) || (texto(t.encerramento) && num(t.tpoSugerido) && t.tpoSugerido > 0))
+const tpoOk = t => texto(t.encerramento) && obj(t.tpo) && SITUACOES_TPO.includes(t.tpo.estado)
+  && (!['pendente', 'confirmado', 'afastado'].includes(t.tpo.estado) || (num(t.tpoSugerido) && t.tpoSugerido > 0))
   && (!['confirmado', 'afastado'].includes(t.tpo.estado) || (texto(t.tpo.id) && texto(t.tpo.por) && texto(t.tpo.em) && ouNulo(t.tpo.justificativa, texto)));
 const cronometroOk = t => obj(t) && (['aguardando', 'cancelado'].includes(t.estado) || (t.estado === 'em_curso' && medido(t)) || (t.estado === 'encerrado' && medido(t) && tpoOk(t)));
 const mapaOk = x => obj(x) && texto(x.apresentacao_id) && texto(x.grupo) && texto(x.etapa) && texto(x.categoria) && lista(x.bloqueios) && x.bloqueios.every(texto) && lista(x.divergencias)
