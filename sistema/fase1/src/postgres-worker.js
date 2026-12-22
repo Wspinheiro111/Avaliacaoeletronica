@@ -18,8 +18,10 @@ async function iniciar(){
   application_name:'w9-avaliacao-demo',
   options:'-c search_path=pg_catalog,w9_avaliacao,pg_temp -c standard_conforming_strings=on'
  });
- pool.on('error',()=>{pronto=false;});
- pool.on('connect',connection=>connection.on('error',()=>{pronto=false;}));
+ // Conexão caída sem pedido em curso: ninguém está esperando resposta, então o processo principal precisa ser avisado.
+ const perdida=()=>{pronto=false;parentPort.postMessage({tipo:'w9-conexao-perdida'});};
+ pool.on('error',perdida);
+ pool.on('connect',connection=>connection.on('error',perdida));
 
  const actual=await pool.query('SELECT current_database() AS nome');if(actual.rows[0].nome!==new URL(workerData.dsn).pathname.slice(1))throw Object.assign(Error(),{code:'W9_PG_BANCO'});
  const ver=await pool.query('SHOW server_version_num');

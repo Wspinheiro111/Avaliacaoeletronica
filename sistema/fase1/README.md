@@ -89,7 +89,9 @@ Somente a aquisição recusada antes da transação é repetida. Quedas de conex
 consulta e COMMIT não são repetidas automaticamente. O bridge síncrono ainda pode bloquear
 o processo durante consultas lentas. A espera por lock SQL é limitada a 400 ms, a execução SQL
 a 5 s e a espera de uma operação no canal a 6,5 s. O startup tem prazo de 15 s. O canal expirado
-é descartado e requer reinício supervisionado do processo. O ensaio da Rodada 3 mede esses
+é descartado e nunca reaberto. Quando a conexão se perde, mesmo sem pedido em curso, o servidor responde aos pedidos em
+andamento e encerra com erro (`src/queda-banco.js`), para o supervisor local ou o Docker (`restart: unless-stopped`) subir outro
+com conexão nova; sem um deles é preciso iniciar de novo à mão. O ensaio da Rodada 3 mede esses
 limites em PostgreSQL real e cobre novos envios durante 60 s com 12 avaliadores.
 
 ### Limite de logins

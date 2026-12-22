@@ -3,6 +3,13 @@ Ver `docs/W9-FASE3-POSTGRES-E-DEPLOY.md`. `compose.vps.yml` substitui o compose 
 (mesmos volumes). `importar-fase3.sh` faz backup do banco e aplica só o que falta (fase 1 v9, schema `w9_fase3`, `w9_fase3` v2), confere e completa as permissões do runtime e só então grava os marcadores (pode ser repetido depois de uma interrupção); `verificar-no-ar.mjs` roda a
 verificação da fase 2 e as rotas da fase 3. Segredos continuam só no volume `dados`; nada é impresso.
 
+## Queda do PostgreSQL
+
+Se o banco reinicia ou a conexão cai, o processo da aplicação sai com erro e o Docker (`restart: unless-stopped`) sobe outro. Com o
+banco fora, cada subida falha e o Docker tenta de novo com intervalo crescente (até cerca de 1 minuto); nada precisa ser feito à
+mão. Nesse intervalo o Traefik responde 502 e as telas mostram "Servidor indisponível". Gravações sem resposta não são repetidas
+pelo sistema: quem gravava confere e reenvia.
+
 ## Backup e recuperação oficial (PostgreSQL 16, auditoria geral P2-GERAL-12)
 
 **Backup** (só lê o banco): `PGDATABASE=<banco> deploy/fazer-backup.sh <pasta>` gera `w9-<UTC>.dump` (pg_dump custom),

@@ -571,6 +571,29 @@ test('Tela 09 (auditoria da23173, 05): encerrar pede confirmação com o tempo d
   assert.deepEqual(dialogos, [], 'sem prompt() nem alert()'); assert.deepEqual(erros, []);
 });
 
+// Achado 03: quando o PostgreSQL cai o processo sai e volta; nesse intervalo quem responde é o proxy, com uma página e não JSON.
+test('Telas das fases 1 e 2 (auditoria da23173, 03): resposta do proxy enquanto o servidor reinicia vira aviso claro, e a seguinte funciona', async t => {
+  const { env } = await cenario(t);
+  for (const { rotulo, caminho, aviso, dentro } of [
+    { rotulo: 'fase 1', caminho: '/', aviso: /Servidor indisponível no momento\. Preserve a cópia local/, dentro: '#painel' },
+    { rotulo: 'fase 2', caminho: '/fase2/coordenacao', aviso: /Servidor indisponível no momento\. Aguarde/, dentro: '#conteudo' },
+  ]) {
+    const ctx = await navegador.newContext({ serviceWorkers: 'block' }), page = await ctx.newPage();
+    t.after(() => ctx.close());
+    let fora = true;
+    await page.route('**/api/login', r => fora ? r.fulfill({ status: 502, contentType: 'text/plain', body: 'Bad Gateway' }) : r.continue());
+    await page.goto(env.base + caminho);
+    const entrar = async () => { for (const [n, v] of [['evento', 'demo'], ['login', 'coord'], ['pin', PIN_COORD]]) await page.fill(`#login input[name=${n}]`, v); await page.click('#login button[type=submit], #login form button'); };
+    await entrar();
+    await page.getByText(aviso).waitFor({ timeout: 5000 });
+    assert.doesNotMatch(await page.locator('body').innerText(), /JSON|Unexpected|Bad Gateway/, rotulo);
+    fora = false;
+    await entrar();
+    await page.waitForSelector(dentro + ':not([hidden])', { timeout: 10000 });
+    await page.waitForFunction(() => { const l = document.querySelector('#login'); return !l || l.hidden; });
+  }
+});
+
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {
   const { env } = await cenario(t);
   const { ctx, page, token } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);

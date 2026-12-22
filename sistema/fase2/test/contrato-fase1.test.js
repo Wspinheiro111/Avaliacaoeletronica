@@ -82,9 +82,15 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/test/integridade.test.js', // idem
   'sistema/fase1/test/perfil-portaria.test.js', // v9: migração SQLite e conta de portaria sem acesso à fase 1
   // Auditoria da23173 (docs/W9-FASE3-AUDITORIA-DA23173-CORRECOES.md), correções autorizadas pelo Will em 22/12/2026.
+  'sistema/fase1/scripts/fixtures/postgres-perda-fixture.mjs', // 03: worker sintético do teste
+  'sistema/fase1/src/postgres-db.js', // 03: avisa a perda da conexão
+  'sistema/fase1/src/postgres-protocolo.js', // 03: idem
+  'sistema/fase1/src/postgres-worker.js', // 03: idem, sem pedido em curso
+  'sistema/fase1/src/queda-banco.js', // 03: encerra o processo com erro para ser reiniciado
   'sistema/fase1/src/rede-local.js', // 02: endereço de quem acessa, quando a conexão vem do proxy da própria máquina
-  'sistema/fase1/src/server.js', // 02: limite de logins conta só falhas
+  'sistema/fase1/src/server.js', // 02: limite de logins conta só falhas; 03: encerra sem o banco
   'sistema/fase1/test/limite-login.test.js', // 02
+  'sistema/fase1/test/queda-banco.test.js', // 03
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.

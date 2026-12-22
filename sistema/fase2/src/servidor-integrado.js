@@ -5,6 +5,7 @@
 import { openConfiguredDb } from '../../fase1/src/fase1-db.js';
 import { createApp } from '../../fase1/src/server.js';
 import { configuracaoRede } from '../../fase1/src/rede-local.js';
+import { encerrarSemBanco } from '../../fase1/src/queda-banco.js';
 import { guardaManifestoRegistrada } from '../../fase1/src/apuracao.js';
 import { montarFase2 } from './rotas.js';
 import { guardaManifesto } from './guarda-manifesto.js';
@@ -34,6 +35,7 @@ export async function iniciarIntegrado(env = process.env) {
   try {
     const { app } = criarAppIntegrado({ db, secret: env.W9_SIGNING_KEY, tls: rede.tls, proxyConfiavel: rede.proxyConfiavel });
     app.once('close', () => db.close());
+    encerrarSemBanco(db, app);
     await new Promise((resolve, reject) => { app.once('error', reject); app.listen(rede.port, rede.host, resolve); });
     const url = (rede.tls ? 'https' : 'http') + '://' + (rede.host.includes(':') ? '[' + rede.host + ']' : rede.host) + ':' + app.address().port;
     console.log('W9 integrado (fase 1 + fase 2): ' + url);

@@ -106,7 +106,7 @@ export async function api(caminho, metodo = 'GET', corpo, { sinal } = {}) {
     // Resposta de uma requisição iniciada antes de a sessão acabar: nunca chega a quem pediu.
     if (!login && (minha !== epoca || sessaoPerdida)) throw erroSessao();
     if ((r.status === 401 || r.status === 403) && !login) { perderSessao(r.status === 401 ? 'Sessão inválida ou revogada' : 'Sem autorização'); throw Object.assign(new Error(dados.erro || dados.error || 'Sem autorização'), { status: r.status, codigo: dados.codigo }); }
-    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || 'Falha ' + r.status), { status: r.status, codigo: dados.codigo });
+    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || ([502, 503, 504].includes(r.status) ? 'Servidor indisponível no momento. Aguarde alguns segundos e tente de novo.' : 'Falha ' + r.status)), { status: r.status, codigo: dados.codigo });
     return dados;
   } catch (e) {
     // Falha de rede/cancelamento causada pelo fim da sessão: quem pediu recebe "sessão encerrada", nunca um erro que sobrescreva o login.

@@ -78,6 +78,31 @@ outro proxy ou CDN na frente, o endereço será o dele, e o efeito é só um lim
 
 **Testes.** `fase1/test/limite-login.test.js`, `fase2/test/servidor-integrado.test.js` e `fase3/test/servidor.test.js`.
 
+## 03 (P2): o sistema não voltava sozinho depois de queda do PostgreSQL
+
+**Antes.** Perdida a conexão, o processo continuava no ar recusando tudo (500 ou 503) até alguém reiniciá-lo, mesmo com o banco
+já de volta.
+
+**Agora.**
+
+- A perda da conexão é percebida na hora, mesmo sem ninguém usando. Os pedidos em curso recebem a resposta de erro, o processo
+  sai com código 1 e o Docker (`restart: unless-stopped`, já configurado) ou o supervisor local sobe outro. Vale para os três
+  pontos de entrada (`fase1/src/server.js`, `fase2/src/servidor-integrado.js`, `fase3/src/servidor.js`).
+- A conexão perdida continua nunca sendo reaberta no mesmo processo, e nenhuma gravação é repetida: uma gravação sem resposta pode
+  ou não ter sido feita, e quem gravava confere antes de reenviar. As sessões ficam no banco e continuam valendo.
+- Enquanto o processo reinicia quem responde é o Traefik, com uma página em vez de JSON. As telas mostram "Servidor indisponível no
+  momento" no lugar de um erro técnico. A regra da fase 1 não mudou: resposta HTTP, mesmo de erro, não abre a cópia offline.
+
+**Ensaio local** com o cluster PostgreSQL 16 parado por 7 s: o processo saiu 0,1 s depois da parada e o login voltou a
+funcionar 0,7 s depois de o banco voltar. No Docker o intervalo entre tentativas cresce até cerca de 1 minuto em quedas longas.
+
+**Diferença da recomendação do relatório.** A verificação de saúde no compose não foi criada: o Docker não reinicia um container
+só por estar "unhealthy", e o Traefik deixa de encaminhar para ele. Quem cobre o caso é o aviso de perda e o prazo de 6,5 s por
+operação, que também encerra o processo quando o banco trava sem cair.
+
+**Testes.** `fase1/test/queda-banco.test.js`; queda de conexão real nos dois `postgres.e2e.mjs` (ensaio em
+`fase2/test/queda-pg.js`: sem uso e no meio de uma gravação); `fase2/test/navegador.e2e.mjs`.
+
 ---
 
 `docs/ESPECIFICACAO.md` ainda diz "Desconto de tempo (TPO) automático pelo cronômetro": vale a regra acima.

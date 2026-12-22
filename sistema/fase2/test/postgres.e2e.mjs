@@ -278,6 +278,11 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     falha(ins({}), 'exige o encerramento vigente');
   });
 
+  test('Auditoria da23173 (03): PostgreSQL cai e o servidor integrado sai com erro; o processo seguinte atende sem repetir gravação', { timeout: 120000 }, async t => {
+    const { ensaiarQueda } = await import('./queda-pg.js');
+    await ensaiarQueda(t, { entrada: fileURLToPath(new URL('../src/servidor-integrado.js', import.meta.url)), dsn: amb.dsn, segredo: amb.segredo, papel: amb.papel.user, pg });
+  });
+
   test('Sem o schema w9_fase2 o montarFase2 recusa com código claro', async t => {
     adm: {
       pg('-c', 'ALTER SCHEMA w9_fase2 RENAME TO w9_fase2_off');

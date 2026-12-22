@@ -11,6 +11,7 @@ import { chaveRegistro, equalHex, verificarFicha } from './seguranca-registros.j
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import {setTimeout as esperar} from 'node:timers/promises';
+import { encerrarSemBanco } from './queda-banco.js';
 import { openConfiguredDb, digest, passwordMatches, passwordHash, transaction, audit, now } from './fase1-db.js';
 import { avaliar } from './avaliacao.js';
 import {fichaPorCategoria} from './painel-contextual.js';
@@ -151,6 +152,7 @@ if(process.argv[1]?.endsWith('server.js')){
  try{
   const app=createApp({db,secret:process.env.W9_SIGNING_KEY,tls:rede.tls,proxyConfiavel:rede.proxyConfiavel});
   app.once('close',()=>db.close());
+  encerrarSemBanco(db,app);
   const supervisionado=process.env.W9_SUPERVISIONADO==='1'&&typeof process.send==='function';
   if(supervisionado){
    let encerrando=false;

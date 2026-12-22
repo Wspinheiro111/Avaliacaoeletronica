@@ -50,6 +50,8 @@ const PERMITIDOS = new Map([
   ['../../fase1/src/fase1-db.js', ['digest', 'id', 'now', 'passwordHash', 'passwordMatches', 'transaction', 'openConfiguredDb']],
   ['../../fase1/src/calculo.js', ['CATEGORIAS']],
   ['../../fase1/src/rede-local.js', ['configuracaoRede']],
+  // Auditoria da23173, achado 03: o ponto de entrada sai com erro quando a conexão com o PostgreSQL se perde.
+  ['../../fase1/src/queda-banco.js', ['encerrarSemBanco']],
   ['../../fase2/src/rodeio.js', ['MODALIDADES']],
   ['../../fase2/src/contexto.js', ['usuarioDaSessao']],
   ['../../fase2/src/servidor-integrado.js', ['criarAppIntegrado']],

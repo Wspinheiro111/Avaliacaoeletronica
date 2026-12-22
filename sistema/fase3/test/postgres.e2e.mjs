@@ -116,4 +116,12 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.deepEqual(medirSchemaFase3(db), antes, 'reversões recusadas não mudam o schema (função e privilégios incluídos)');
     assert.equal(pg('-c', "SELECT count(*) FROM w9_avaliacao.usuario WHERE perfil='portaria'"), '1');
   });
+
+  // Auditoria da23173, achado 03: o ponto de entrada que roda na VPS (fase3/src/servidor.js).
+  test('Auditoria da23173 (03): PostgreSQL cai e o servidor da fase 3 sai com erro; o processo seguinte atende sem repetir gravação', { timeout: 120000 }, async t => {
+    const amb = prepararPostgres();
+    t.after(() => amb.limpar());
+    const { ensaiarQueda } = await import('../../fase2/test/queda-pg.js');
+    await ensaiarQueda(t, { entrada: fileURLToPath(new URL('../src/servidor.js', import.meta.url)), dsn: amb.dsn, segredo: amb.segredo, papel: amb.papel.user, pg });
+  });
 }
