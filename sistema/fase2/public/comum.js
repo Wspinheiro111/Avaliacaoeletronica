@@ -102,11 +102,12 @@ export async function api(caminho, metodo = 'GET', corpo, { sinal } = {}) {
   if (sinal) { if (sinal.aborted) c.abort(); else sinal.addEventListener('abort', () => c.abort(), { once: true }); }
   try {
     const r = await fetch('/api/' + caminho, { method: metodo, signal: c.signal, headers: { ...(s && !login ? { Authorization: 'Bearer ' + s.token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
-    const dados = await r.json().catch(() => ({}));
+    // O sistema sempre responde JSON. Resposta de erro sem JSON é do proxy, com o sistema reiniciando (o Traefik usa 404, 502, 503 ou 504).
+    const lido = await r.json().catch(() => null), dados = lido ?? {};
     // Resposta de uma requisição iniciada antes de a sessão acabar: nunca chega a quem pediu.
     if (!login && (minha !== epoca || sessaoPerdida)) throw erroSessao();
     if ((r.status === 401 || r.status === 403) && !login) { perderSessao(r.status === 401 ? 'Sessão inválida ou revogada' : 'Sem autorização'); throw Object.assign(new Error(dados.erro || dados.error || 'Sem autorização'), { status: r.status, codigo: dados.codigo }); }
-    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || ([502, 503, 504].includes(r.status) ? 'Servidor indisponível no momento. Aguarde alguns segundos e tente de novo.' : 'Falha ' + r.status)), { status: r.status, codigo: dados.codigo });
+    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || (lido === null || [502, 503, 504].includes(r.status) ? 'Servidor indisponível no momento. Aguarde alguns segundos e tente de novo.' : 'Falha ' + r.status)), { status: r.status, codigo: dados.codigo });
     return dados;
   } catch (e) {
     // Falha de rede/cancelamento causada pelo fim da sessão: quem pediu recebe "sessão encerrada", nunca um erro que sobrescreva o login.

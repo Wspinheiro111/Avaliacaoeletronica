@@ -623,14 +623,17 @@ test('Telas das fases 1 e 2 (auditoria da23173, 03): resposta do proxy enquanto 
   ]) {
     const ctx = await navegador.newContext({ serviceWorkers: 'block' }), page = await ctx.newPage();
     t.after(() => ctx.close());
-    let fora = true;
-    await page.route('**/api/login', r => fora ? r.fulfill({ status: 502, contentType: 'text/plain', body: 'Bad Gateway' }) : r.continue());
+    // O Traefik responde 404 enquanto o container está parado (some a rota) e 502 enquanto o processo ainda não escuta.
+    const doProxy = [{ status: 404, body: '404 page not found\n' }, { status: 502, body: 'Bad Gateway' }]; let fora = 0;
+    await page.route('**/api/login', r => fora < doProxy.length ? r.fulfill({ contentType: 'text/plain; charset=utf-8', ...doProxy[fora] }) : r.continue());
     await page.goto(env.base + caminho);
     const entrar = async () => { for (const [n, v] of [['evento', 'demo'], ['login', 'coord'], ['pin', PIN_COORD]]) await page.fill(`#login input[name=${n}]`, v); await page.click('#login button[type=submit], #login form button'); };
-    await entrar();
-    await page.getByText(aviso).waitFor({ timeout: 5000 });
-    assert.doesNotMatch(await page.locator('body').innerText(), /JSON|Unexpected|Bad Gateway/, rotulo);
-    fora = false;
+    for (; fora < doProxy.length; fora++) {
+      await page.evaluate(() => document.querySelectorAll('.erro, #erro, #mensagem').forEach(e => { e.textContent = ''; }));
+      await entrar();
+      await page.getByText(aviso).waitFor({ timeout: 5000 });
+      assert.doesNotMatch(await page.locator('body').innerText(), /JSON|Unexpected|Bad Gateway|not found|Falha 4/, rotulo);
+    }
     await entrar();
     await page.waitForSelector(dentro + ':not([hidden])', { timeout: 10000 });
     await page.waitForFunction(() => { const l = document.querySelector('#login'); return !l || l.hidden; });
