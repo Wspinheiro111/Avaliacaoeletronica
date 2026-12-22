@@ -8,8 +8,8 @@ import { configuracaoRede } from '../../fase1/src/rede-local.js';
 import { criarAppIntegrado } from '../../fase2/src/servidor-integrado.js';
 import { montarFase3 } from './rotas.js';
 
-export function criarAppFase3({ db, secret, tls = null, intervaloMs, relogio } = {}) {
-  const { app, f2 } = criarAppIntegrado({ db, secret, tls, ...(intervaloMs ? { intervaloMs } : {}) });
+export function criarAppFase3({ db, secret, tls = null, proxyConfiavel = false, intervaloMs, relogio } = {}) {
+  const { app, f2 } = criarAppIntegrado({ db, secret, tls, proxyConfiavel, ...(intervaloMs ? { intervaloMs } : {}) });
   try {
     const f3 = montarFase3(app, { db, tls: !!tls, segredo: secret, ...(relogio ? { relogio } : {}) });
     return { app, f2, f3 };
@@ -22,7 +22,7 @@ export function criarAppFase3({ db, secret, tls = null, intervaloMs, relogio } =
 export async function iniciarFase3(env = process.env) {
   const rede = configuracaoRede(env), db = openConfiguredDb(env);
   try {
-    const { app } = criarAppFase3({ db, secret: env.W9_SIGNING_KEY, tls: rede.tls });
+    const { app } = criarAppFase3({ db, secret: env.W9_SIGNING_KEY, tls: rede.tls, proxyConfiavel: rede.proxyConfiavel });
     app.once('close', () => db.close());
     await new Promise((resolve, reject) => { app.once('error', reject); app.listen(rede.port, rede.host, resolve); });
     const url = (rede.tls ? 'https' : 'http') + '://' + (rede.host.includes(':') ? '[' + rede.host + ']' : rede.host) + ':' + app.address().port;

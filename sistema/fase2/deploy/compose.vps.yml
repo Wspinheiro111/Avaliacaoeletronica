@@ -79,6 +79,9 @@ services:
       importar:
         condition: service_completed_successfully
     working_dir: /w9/src/${W9_REF}/sistema/fase1
+    environment:
+      # O Traefik desta máquina é a única porta de entrada: o limite de logins conta por quem acessa, não pelo proxy.
+      W9_PROXY_CONFIAVEL: "1"
     command:
       - /bin/sh
       - -c

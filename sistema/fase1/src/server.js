@@ -6,7 +6,7 @@ import { cabecalhoApresentacao, fecharManifesto, listarManifestos, previa } from
 import { COMPLEMENTARES } from './quesitos-complementares.js';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { configuracaoRede } from './rede-local.js';
+import { configuracaoRede, enderecoCliente } from './rede-local.js';
 import { chaveRegistro, equalHex, verificarFicha } from './seguranca-registros.js';
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -18,7 +18,9 @@ const fail=(status,message)=>{throw Object.assign(new Error(message),{status});}
 const isText=(v,max=4000)=>typeof v==='string'&&v.length<=max;
 export const avaliarCorrecao=(ficha,dados,regra,enviar=false)=>avaliar('correcao',ficha,dados,regra,'truncar',enviar);
 const dummy=passwordHash('000000');
-export function createApp({db,secret,tls=null}){
+// Limite de logins: só falhas contam. O endereço é compartilhado (rede do evento), por isso aceita mais falhas que a conta.
+const LOGIN_JANELA_MS=600000,LOGIN_MAX_ENDERECO=100,LOGIN_MAX_CONTA=5;
+export function createApp({db,secret,tls=null,proxyConfiavel=false}){
  const mac=chaveRegistro(secret);
 
  const html=readFileSync(new URL('../public/fase1.html',import.meta.url));
@@ -68,11 +70,22 @@ export function createApp({db,secret,tls=null}){
   if(m==='GET'&&path==='/comprovante-layout.js')return send(res,200,proofJs,'text/javascript; charset=utf-8');
   if(m==='POST'&&path==='/api/login'){
    const b=await body(req);if(!b||!isText(b.evento,100)||!isText(b.login,100)||typeof b.pin!=='string'||!/^\d{6}$/.test(b.pin))fail(400,'Credenciais inválidas');
-   const t=Date.now();const ip=req.socket.remoteAddress||'local';const keys=['ip:'+digest(ip),'conta:'+digest(JSON.stringify([b.evento,b.login]))];
-   // Limite compartilhado por processos e preservado após reinício do servidor.
-   const allowed=await escrever(()=>{db.prepare('DELETE FROM tentativa_login WHERE desde<=?').run(t-600000);const bump=db.prepare('INSERT INTO tentativa_login VALUES(?,?,1) ON CONFLICT(chave) DO UPDATE SET quantidade=tentativa_login.quantidade+1');const count=k=>get('SELECT quantidade FROM tentativa_login WHERE chave=?',k)?.quantidade||0;if(count(keys[0])>=30)return false;bump.run(keys[0],t);if(count(keys[1])>=5)return false;bump.run(keys[1],t);return true;});if(!allowed)fail(429,'Muitas tentativas; aguarde 10 minutos');
+   const t=Date.now(),chaveEndereco='ip:'+digest(enderecoCliente(req,proxyConfiavel)),chaveConta='conta:'+digest(JSON.stringify([b.evento,b.login]));
+   // Limite compartilhado por processos e preservado após reinício do servidor. A tentativa é contada ANTES de conferir o PIN
+   // (pedidos simultâneos não passam do limite) e devolvida ao endereço quando o login dá certo.
+   const allowed=await escrever(()=>{
+    db.prepare('DELETE FROM tentativa_login WHERE desde<=?').run(t-LOGIN_JANELA_MS);
+    const bump=db.prepare('INSERT INTO tentativa_login VALUES(?,?,1) ON CONFLICT(chave) DO UPDATE SET quantidade=tentativa_login.quantidade+1');
+    const count=k=>get('SELECT quantidade FROM tentativa_login WHERE chave=?',k)?.quantidade||0;
+    if(count(chaveEndereco)>=LOGIN_MAX_ENDERECO)return false;
+    bump.run(chaveEndereco,t);
+    if(count(chaveConta)>=LOGIN_MAX_CONTA)return false;
+    bump.run(chaveConta,t);
+    return true;
+   });
+   if(!allowed)fail(429,'Muitas tentativas; aguarde 10 minutos');
    const u=get('SELECT * FROM usuario WHERE evento_id=? AND login=?',b.evento,b.login);if(!passwordMatches(b.pin,u?.hash||dummy)||!u)fail(401,'Credenciais inválidas');
-   const token=randomBytes(32).toString('hex');await escrever(()=>{const current=get('SELECT * FROM usuario WHERE id=? AND evento_id=? AND login=?',u.id,b.evento,b.login);if(!current||current.hash!==u.hash||current.perfil!==u.perfil||current.quesito!==u.quesito)fail(401,'Credenciais alteradas; entre novamente');db.prepare('DELETE FROM sessao WHERE expira<=?').run(t);db.prepare('INSERT INTO sessao VALUES(?,?,?)').run(digest(token),u.id,t+8*3600000);audit(db,u,'login',u.id);db.prepare('DELETE FROM tentativa_login WHERE chave=?').run(keys[1]);});const identity=JSON.stringify([u.evento_id,u.id]);return send(res,200,{token,perfil:u.perfil,nome:u.nome,...(u.perfil==='avaliador'?{localScope:mac('w9:local-scope:v1:'+identity),localKey:mac('w9:local-key:v1:'+identity),chaveIndividual:estadoChave(db,u).estado==='ativa'?estadoChave(db,u).ultima.fingerprint:null,estadoChave:estadoChave(db,u).estado,chaveAnterior:estadoChave(db,u).ultima?.fingerprint??null,assinaturaObrigatoria:exigeAssinaturaIndividual(db,u.evento_id)}:{})});
+   const token=randomBytes(32).toString('hex');await escrever(()=>{const current=get('SELECT * FROM usuario WHERE id=? AND evento_id=? AND login=?',u.id,b.evento,b.login);if(!current||current.hash!==u.hash||current.perfil!==u.perfil||current.quesito!==u.quesito)fail(401,'Credenciais alteradas; entre novamente');db.prepare('DELETE FROM sessao WHERE expira<=?').run(t);db.prepare('INSERT INTO sessao VALUES(?,?,?)').run(digest(token),u.id,t+8*3600000);audit(db,u,'login',u.id);db.prepare('DELETE FROM tentativa_login WHERE chave=? OR (chave=? AND quantidade<=1)').run(chaveConta,chaveEndereco);db.prepare('UPDATE tentativa_login SET quantidade=quantidade-1 WHERE chave=? AND quantidade>1').run(chaveEndereco);});const identity=JSON.stringify([u.evento_id,u.id]);return send(res,200,{token,perfil:u.perfil,nome:u.nome,...(u.perfil==='avaliador'?{localScope:mac('w9:local-scope:v1:'+identity),localKey:mac('w9:local-key:v1:'+identity),chaveIndividual:estadoChave(db,u).estado==='ativa'?estadoChave(db,u).ultima.fingerprint:null,estadoChave:estadoChave(db,u).estado,chaveAnterior:estadoChave(db,u).ultima?.fingerprint??null,assinaturaObrigatoria:exigeAssinaturaIndividual(db,u.evento_id)}:{})});
   }
   if(m==='GET'&&path==='/api/planilhas')return send(res,200,snapshot(()=>{
    const u=session(req);
@@ -136,7 +149,7 @@ export function createApp({db,secret,tls=null}){
 if(process.argv[1]?.endsWith('server.js')){
  const rede=configuracaoRede(),db=openConfiguredDb();
  try{
-  const app=createApp({db,secret:process.env.W9_SIGNING_KEY,tls:rede.tls});
+  const app=createApp({db,secret:process.env.W9_SIGNING_KEY,tls:rede.tls,proxyConfiavel:rede.proxyConfiavel});
   app.once('close',()=>db.close());
   const supervisionado=process.env.W9_SUPERVISIONADO==='1'&&typeof process.send==='function';
   if(supervisionado){

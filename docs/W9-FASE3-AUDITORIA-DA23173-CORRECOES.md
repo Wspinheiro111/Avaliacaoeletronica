@@ -58,6 +58,26 @@ coordenação e a correção não tira pontos por si (o TPO volta a depender de 
 
 **Testes.** `fase2/test/tempo.test.js`, `postgres.e2e.mjs` e `navegador.e2e.mjs`.
 
+## 02 (P2): 30 logins em 10 minutos bloqueavam a entrada de todos
+
+**Antes.** O login contava toda tentativa, certa ou errada, por endereço da conexão. Atrás do Traefik todas as conexões vêm da
+própria máquina, então o limite de 30 era do evento inteiro.
+
+**Agora.**
+
+- Só falha conta. A tentativa é registrada antes de conferir o PIN, para pedidos simultâneos não passarem do limite, e devolvida
+  ao endereço quando o login dá certo. Um login certo não apaga as falhas anteriores do endereço.
+- Limite por endereço: 100 falhas em 10 minutos, porque a rede do evento costuma sair por um endereço só. O limite por conta
+  continua em 5 falhas (o achado 07, P3, continua aberto).
+- Com `W9_PROXY_CONFIAVEL=1` o endereço é a última entrada de `X-Forwarded-For`, a que o proxy escreve. O cabeçalho só vale em
+  conexão vinda da própria máquina, e a opção é recusada se o servidor escutar fora de loopback. Os dois `compose.vps.yml` ligam
+  a opção; sem ela nada muda. IPv6 conta pelo prefixo /64.
+
+**A conferir no deploy.** O endereço que o Traefik da VPS informa não foi observado (o site publicado não foi testado). Se houver
+outro proxy ou CDN na frente, o endereço será o dele, e o efeito é só um limite compartilhado de falhas, nunca de logins certos.
+
+**Testes.** `fase1/test/limite-login.test.js`, `fase2/test/servidor-integrado.test.js` e `fase3/test/servidor.test.js`.
+
 ---
 
 `docs/ESPECIFICACAO.md` ainda diz "Desconto de tempo (TPO) automático pelo cronômetro": vale a regra acima.

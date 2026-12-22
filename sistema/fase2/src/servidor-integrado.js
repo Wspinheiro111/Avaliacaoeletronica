@@ -13,8 +13,8 @@ export const CODIGO_INTEGRADO = 'W9_INTEGRADO_INCOMPLETO';
 
 // Monta o app integrado e valida cada requisito. Não escuta; quem chama decide a porta.
 // `montar` só existe para o teste provar a recusa quando a montagem não deixa a guarda registrada.
-export function criarAppIntegrado({ db, secret, tls = null, intervaloMs, montar = montarFase2 } = {}) {
-  const app = createApp({ db, secret, tls });
+export function criarAppIntegrado({ db, secret, tls = null, proxyConfiavel = false, intervaloMs, montar = montarFase2 } = {}) {
+  const app = createApp({ db, secret, tls, proxyConfiavel });
   try {
     const f2 = montar(app, { db, secret, ...(intervaloMs ? { intervaloMs } : {}) });
     if (typeof f2?.desativarGuardaManifesto !== 'function' || !guardaManifestoRegistrada(db, guardaManifesto)) {
@@ -27,11 +27,12 @@ export function criarAppIntegrado({ db, secret, tls = null, intervaloMs, montar 
   }
 }
 
-// Execução como programa: mesmas variáveis de ambiente da fase 1 (W9_DB ou W9_DB_BACKEND/W9_DATABASE_URL, W9_SIGNING_KEY, W9_HOST, PORT, W9_TLS_*).
+// Execução como programa: mesmas variáveis de ambiente da fase 1 (W9_DB ou W9_DB_BACKEND/W9_DATABASE_URL, W9_SIGNING_KEY, W9_HOST, PORT, W9_TLS_*,
+// W9_PROXY_CONFIAVEL).
 export async function iniciarIntegrado(env = process.env) {
   const rede = configuracaoRede(env), db = openConfiguredDb(env);
   try {
-    const { app } = criarAppIntegrado({ db, secret: env.W9_SIGNING_KEY, tls: rede.tls });
+    const { app } = criarAppIntegrado({ db, secret: env.W9_SIGNING_KEY, tls: rede.tls, proxyConfiavel: rede.proxyConfiavel });
     app.once('close', () => db.close());
     await new Promise((resolve, reject) => { app.once('error', reject); app.listen(rede.port, rede.host, resolve); });
     const url = (rede.tls ? 'https' : 'http') + '://' + (rede.host.includes(':') ? '[' + rede.host + ']' : rede.host) + ':' + app.address().port;

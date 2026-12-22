@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { instalarFase3 } from '../src/esquema.js';
+import { digest, openDb } from '../../fase1/src/fase1-db.js';
+import { criarBanco, SEGREDO } from '../../fase2/test/apoio.js';
+import { iniciarFase3 } from '../src/servidor.js';
 import { iniciar } from './apoio.js';
 
 test('PostgreSQL sem o schema w9_fase3: a fase 3 recusa o banco e não escreve nada', () => {
@@ -27,6 +30,18 @@ test('Servidor da fase 3: rotas das fases 1 e 2 continuam respondendo; páginas 
   }
   assert.equal((await req('/api/fase3/nada', 'GET', undefined, coord)).status, 404);
   assert.equal((await req('/api/fase3/config', 'PUT', { versao: 0, config: 'x' }, coord)).status, 400);
+});
+
+// Auditoria da23173, achado 02: o ponto de entrada que roda na VPS repassa W9_PROXY_CONFIAVEL até o login da fase 1.
+test('Auditoria da23173 (02): iniciarFase3 com W9_PROXY_CONFIAVEL=1 conta a falha de login no endereço de quem acessou', async t => {
+  const { db, dir } = criarBanco(t); db.close();
+  const { app, url } = await iniciarFase3({ W9_DB: dir + '/db.sqlite', W9_SIGNING_KEY: SEGREDO, PORT: '0', W9_PROXY_CONFIAVEL: '1' });
+  try {
+    const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.7' }, body: JSON.stringify({ evento: 'demo', login: 'nao-existe', pin: '000000' }) });
+    assert.equal(r.status, 401);
+  } finally { await new Promise(r => app.close(r)); }
+  const leitura = openDb(dir + '/db.sqlite');
+  try { assert.equal(leitura.prepare('SELECT quantidade FROM tentativa_login WHERE chave=?').get('ip:' + digest('203.0.113.7'))?.quantidade, 1); } finally { leitura.close(); }
 });
 
 // A fase 3 só consome contratos já públicos das fases 1 e 2. Esta lista é fechada: mudar exige revisão.

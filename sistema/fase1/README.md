@@ -92,6 +92,12 @@ a 5 s e a espera de uma operação no canal a 6,5 s. O startup tem prazo de 15 s
 é descartado e requer reinício supervisionado do processo. O ensaio da Rodada 3 mede esses
 limites em PostgreSQL real e cobre novos envios durante 60 s com 12 avaliadores.
 
+### Limite de logins
+
+Só falhas contam: 5 por conta e 100 por endereço em 10 minutos (depois, HTTP 429). O endereço é o da conexão; IPv6 conta pelo
+prefixo /64. Atrás de um proxy na mesma máquina (Traefik na VPS), defina `W9_PROXY_CONFIAVEL=1` (só aceito com `W9_HOST` de
+loopback): o endereço passa a ser a última entrada de `X-Forwarded-For`, escrita pelo proxy. Sem a variável o cabeçalho é ignorado.
+
 ### Durabilidade e supervisão
 
 O runtime e os CLIs PostgreSQL exigem `session_replication_role=origin`, `synchronous_commit=on`, `fsync=on` e `full_page_writes=on`. As conexões são verificadas na inicialização e a cada checkout; antes de COMMIT de escrita a sessão é novamente verificada, com `SET LOCAL synchronous_commit = 'on'` na transação. Divergência encerra o canal, sem repetir escrita nem confirmar sucesso. Não altere configurações de durabilidade durante a operação; administradores e armazenamento confiável continuam no perímetro de confiança. Corte de energia físico permanece portão da ADR 001.
