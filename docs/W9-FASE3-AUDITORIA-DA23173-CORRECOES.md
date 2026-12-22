@@ -17,7 +17,7 @@ desconto entrava na classificação ao encerrar o cronômetro, sem ninguém conf
 **Agora.**
 
 - O limite é por apresentação: 25 min quando o manifesto tem uma das cinco danças, senão o tempo do evento (`src/tempo.js`). A
-  tela 16 permite outro valor para rodeios com regra própria (`regras.tempoEspecialMinutos`); vazio vale 25. Configurações
+  tela 16 permite outro valor para rodeios com regra própria (`regras.tempoEspecialMinutos`); vazio vale 25, ou o tempo do evento se for maior. Configurações
   existentes continuam com o mesmo conteúdo e o mesmo hash.
 - O cronômetro só sugere. A tela 09 mostra "TPO sugerido" com o tempo medido e o limite, e a coordenação **confirma** ou
   **afasta** (afastar e mudar de decisão exigem motivo). Sem confirmação o desconto na classificação é zero e a etapa `tpo` fica
