@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { criarMovimentos, VALIDADE_MS } from '../public/movimento.js';
-import { estadoLigacao, painelValido, silencioExcessivo, comPrazo, GRAVIDADES, PRAZO_RESERVA_MS, SEM_SINAL_MS, SILENCIO_MS } from '../public/ligacao.js';
+import { estadoLigacao, painelValido, tempoNoTablado, silencioExcessivo, comPrazo, GRAVIDADES, PRAZO_RESERVA_MS, SEM_SINAL_MS, SILENCIO_MS } from '../public/ligacao.js';
 
 const L = (...pos) => pos.map(([chave, posicao]) => ({ chave, posicao }));
 
@@ -120,14 +120,14 @@ test('P3-F2-21: painelValido exige tudo o que a tela desenha (exemplo da reaudit
     assert.equal(painelValido(sem(...c)), false, 'sem ' + c.join('.'));
   for (const [campo, valor] of [['revisores', {}], ['proximo', null], ['homologacao', []], ['numeros', { ...num, dancaram: '0' }], ['tablado', 'x'], ['impedimento', {}], ['mapa', [null]], ['classificacao', [{}]]])
     assert.equal(painelValido({ ...completo(), [campo]: valor }), false, campo + ' = ' + JSON.stringify(valor));
-  assert.equal(painelValido({ ...completo(), tablado: { apresentacao_id: 'a', grupo: 'G', estado: 'em_curso', segundos: 3, limiteSegundos: null, tpoSugerido: null, dancasEspeciais: [] } }), true);
+  assert.equal(painelValido({ ...completo(), servidorEm: '2026-12-22T20:00:03.000Z', tablado: { apresentacao_id: 'a', grupo: 'G', estado: 'em_curso', ciclo: 1, inicio: '2026-12-22T20:00:00.000Z', segundos: 3, limiteSegundos: null, tpoSugerido: null, dancasEspeciais: [] } }), true);
   assert.equal(painelValido({ ...completo(), impedimento: { texto: 't' } }), true);
 });
 
 // ---- Rodada 5 ----
 const Q5 = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
 const painelCompleto = () => ({
-  versao: 'v',
+  versao: 'v', servidorEm: '2026-12-22T20:00:30.900Z',
   mapa: [{ apresentacao_id: 'a', grupo: 'G', etapa: 'Final', categoria: 'adulta', bloqueios: ['cronômetro não encerrado'], divergencias: [], tablado: { estado: 'encerrado', ciclo: 1, inicio: 'i', fim: 'f', segundos: 1210, limiteSegundos: 1200, tpoSugerido: 1, dancasEspeciais: [], encerramento: 'e', tpo: { estado: 'pendente', aplicado: 0 } },
     quesitos: Object.fromEntries(Q5.map(q => [q, { estado: 'avaliando', recebidas: 0, esperadas: 1, abertas: 0 }])) }],
   classificacao: [{ etapa: 'Final', categoria: 'adulta', aviso: 'demonstrativo', ranking: [{ apresentacao_id: 'a', grupo: 'G', posicao: 1, empate: false, resultado: { total: 9.5 }, situacao: 'em_revisao', tpoApurado: false, tpoSituacao: 'pendente', tpoSugerido: 1, regRegistrado: false }], aguardando: [{ grupo: 'H', motivo: 'm' }] }],
@@ -135,7 +135,7 @@ const painelCompleto = () => ({
   numeros: { apresentacoes: 1, dancaram: 1, revisaoConcluida: 0, prontasParaHomologar: 0, pendenciasRevisao: 0, avaliadoresComSessao: 0, avaliadores: 3, gruposPrevistos: 12 },
   revisores: [{ quesito: 'correcao', nome: 'R', revisorLigado: true, revisores: ['r1'], abertas: 2, aguardandoLiberacao: 1 }], proximo: { motivo: 'm' },
   homologacao: { revisadas: 0, total: 1, prontas: 0, motivo: 'm' },
-  tablado: { apresentacao_id: 'a', grupo: 'G', estado: 'em_curso', ciclo: 1, segundos: 30, limiteSegundos: 1200, tpoSugerido: 0, dancasEspeciais: ['Anu'], tpo: { estado: 'nao_apurado', aplicado: 0 } },
+  tablado: { apresentacao_id: 'a', grupo: 'G', estado: 'em_curso', ciclo: 1, inicio: '2026-12-22T20:00:00.000Z', segundos: 30, limiteSegundos: 1200, tpoSugerido: 0, dancasEspeciais: ['Anu'], tpo: { estado: 'nao_apurado', aplicado: 0 } },
   impedimento: null, configuracao: { versao: 2, hash: 'h', tipo: 'rodeio', tempoMinutos: 20, tempoEspecialMinutos: 25 },
 });
 const alterar = (caminho, valor) => { const p = painelCompleto(); let o = p; for (const k of caminho.slice(0, -1)) o = o[k]; if (valor === undefined) delete o[caminho.at(-1)]; else o[caminho.at(-1)] = valor; return p; };
@@ -185,6 +185,15 @@ test('P3-F2-21 (rodada 5): campos complementares do cronômetro, no mapa e no ta
   assert.equal(painelValido(alterar(['tablado', 'estado'], 'encerrado')), false, '"agora no tablado" é sempre um cronômetro em curso');
   for (const estado of ['aguardando', 'cancelado']) assert.equal(painelValido(alterar(['mapa', 0, 'tablado'], { estado, ciclo: 0 })), true, 'mapa: ' + estado + ' não tem tempo medido');
   assert.equal(painelValido(alterar(['mapa', 0, 'tablado'], { estado: 'em_curso' })), false, 'em curso exige o tempo medido');
+});
+
+test('Reauditoria do PR 24 (05): o painel com cronômetro em curso traz o ciclo e os horários que o pedido de encerrar devolve', () => {
+  for (const v of [undefined, null, '1', 0, 1.5]) assert.equal(painelValido(alterar(['tablado', 'ciclo'], v)), false, 'ciclo = ' + String(v));
+  for (const c of [['tablado', 'inicio'], ['servidorEm']]) for (const v of [undefined, null, '', 'ontem', 5]) assert.equal(painelValido(alterar(c, v)), false, c.join('.') + ' = ' + String(v));
+  const p = painelCompleto();
+  assert.equal(tempoNoTablado(p, 1000, 1000), 30_900);
+  assert.equal(tempoNoTablado(p, 1000, 3150.4), 33_050, 'soma só o que passou neste aparelho desde o painel, em ms inteiros');
+  assert.equal(tempoNoTablado({ ...p, servidorEm: '2026-12-22T19:59:59.000Z' }, 0, 0), 0, 'nunca negativo');
 });
 
 test('P3-F2-21 (rodada 5): histórico de movimentos pode ser restaurado quando o painel não é exibido', () => {

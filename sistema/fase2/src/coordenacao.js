@@ -201,9 +201,11 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
 }
 
 // Cronômetro do tablado. Chamar dentro de transaction() da fase 1. Horário do servidor local.
-// Encerrar pede confirmação na tela: vale o instante do primeiro toque, não o da confirmação. O navegador manda só quantos ms
-// se passaram (o relógio continua sendo o do servidor), até este limite.
+// Encerrar pede confirmação na tela e vale o tempo que ela mostrava no toque. O navegador devolve esse tempo, contado a partir do
+// início e do relógio do servidor: nem a confirmação nem a demora da rede entram no tempo do grupo. O pedido que chega tarde
+// demais (confirmação mais rede) é recusado e o cronômetro continua.
 export const CONFIRMACAO_MAX_MS = 30000;
+export const REDE_MAX_MS = 30000;
 export const CORRECAO_MAX_SEGUNDOS = 3 * 3600;
 export function acaoTablado(db, u, apresentacaoId, b) {
   exigirEsquema(db); coordenacao(u);
@@ -219,6 +221,13 @@ export function acaoTablado(db, u, apresentacaoId, b) {
     return { ...reg, ciclo, acao };
   };
   const motivo = erro => { ensure(typeof b.justificativa === 'string' && b.justificativa.trim() && b.justificativa.length <= 1000, 400, erro); return b.justificativa.trim(); };
+  // Encerrar e cancelar levam o ciclo que a pessoa viu. Se outra tela encerrou e retomou, ou cancelou e iniciou de novo, o ciclo é
+  // outro: a confirmação antiga não vale para ele.
+  const cicloVisto = () => {
+    if (!emCurso || emCurso[0] !== m.id) fail(409, 'Apresentação não está no tablado');
+    ensure(Number.isInteger(b.ciclo) && b.ciclo >= 1, 400, 'Esta tela está desatualizada: recarregue a página');
+    if (b.ciclo !== atual.ciclo) fail(409, 'Outra tela mudou o cronômetro desta apresentação. Nada foi gravado: volte e confira', { code: CODIGO_TEMPO_DESATUALIZADO });
+  };
   const ocupado = () => { if (emCurso) fail(409, emCurso[0] === m.id ? 'Apresentação já está no tablado' : 'Há outro grupo no tablado; encerre ou cancele antes'); };
 
   if (b.acao === 'iniciar') {
@@ -227,13 +236,14 @@ export function acaoTablado(db, u, apresentacaoId, b) {
     return gravar('iniciar', (atual?.ciclo ?? 0) + 1);
   }
   if (b.acao === 'encerrar') {
-    if (!emCurso || emCurso[0] !== m.id) fail(409, 'Apresentação não está no tablado');
-    const ms = b.confirmadoAposMs ?? 0;
-    ensure(Number.isInteger(ms) && ms >= 0 && ms <= CONFIRMACAO_MAX_MS, 400, 'Confirmação demorou demais: o cronômetro continua. Encerre de novo');
-    return gravar('encerrar', atual.ciclo, null, Math.max(Date.parse(atual.inicio), agora - ms), ms ? { confirmadoAposMs: ms } : {});
+    cicloVisto();
+    ensure(Number.isInteger(b.tempoMs) && b.tempoMs >= 0, 400, 'Esta tela está desatualizada: recarregue a página');
+    const inicio = Date.parse(atual.inicio), decorrido = Math.max(0, agora - inicio), tempoMs = Math.min(b.tempoMs, decorrido); // nunca no futuro
+    ensure(decorrido - tempoMs <= CONFIRMACAO_MAX_MS + REDE_MAX_MS, 400, 'Confirmação demorou demais: o cronômetro continua. Encerre de novo');
+    return gravar('encerrar', atual.ciclo, null, inicio + tempoMs, { tempoMs, recebidoAposMs: decorrido - tempoMs });
   }
   if (b.acao === 'cancelar' && !encerrada) {
-    if (!emCurso || emCurso[0] !== m.id) fail(409, 'Apresentação não está no tablado');
+    cicloVisto();
     return gravar('cancelar', atual.ciclo, motivo('Justifique o cancelamento'));
   }
 

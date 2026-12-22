@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { descontoTempo } from '../../fase1/src/calculo.js';
 import { situacaoTablado } from '../src/coordenacao.js';
-import { iniciar, novaApresentacao, enviarTodas, enviar, configRodeio, dancou } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, enviar, configRodeio, dancou, cronometroVisto } from './apoio.js';
 
 test('Cronômetro: estados e TPO sugerido exclusivamente por descontoTempo() da fase 1', () => {
   const t0 = Date.parse('2026-12-05T20:00:00.000Z');
@@ -39,8 +39,8 @@ test('HTTP: tablado com uma apresentação por vez, cancelamento justificado e p
   assert.equal((await tab(A, { acao: 'iniciar' })).status, 409);
   assert.equal((await tab(B, { acao: 'iniciar' })).status, 409);
   assert.equal((await tab(B, { acao: 'encerrar' })).status, 409);
-  assert.equal((await tab(A, { acao: 'cancelar' })).status, 400);
-  assert.equal((await tab(A, { acao: 'cancelar', justificativa: 'Cronômetro iniciado no grupo errado' })).status, 201);
+  assert.equal((await tab(A, { acao: 'cancelar', ciclo: 1 })).status, 400);
+  assert.equal((await tab(A, { acao: 'cancelar', ciclo: 1, justificativa: 'Cronômetro iniciado no grupo errado' })).status, 201);
   let p = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
   assert.equal(p.tablado, null);
   assert.equal(p.mapa.find(x => x.apresentacao_id === A.id).tablado.estado, 'cancelado');
@@ -48,7 +48,7 @@ test('HTTP: tablado com uma apresentação por vez, cancelamento justificado e p
   assert.equal(r2.status, 201); assert.equal(r2.dados.ciclo, 2);
   p = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
   assert.equal(p.tablado.apresentacao_id, A.id); assert.equal(p.tablado.estado, 'em_curso'); assert.equal(p.tablado.limiteSegundos, 1200);
-  assert.equal((await tab(A, { acao: 'encerrar' })).status, 201);
+  assert.equal((await tab(A, { acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
   assert.equal((await tab(A, { acao: 'iniciar' })).status, 409);
   assert.equal((await tab({ id: 'inexistente' }, { acao: 'iniciar' })).status, 404);
   assert.equal(db.prepare("SELECT count(*) n FROM auditoria WHERE acao LIKE 'f2_tablado_%'").get().n, 4);

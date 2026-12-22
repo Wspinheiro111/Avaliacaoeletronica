@@ -38,7 +38,11 @@ const classOk = c => obj(c) && texto(c.etapa) && texto(c.categoria) && texto(c.a
 const revisorOk = r => obj(r) && texto(r.nome) && lista(r.revisores) && r.revisores.every(texto) && bool(r.revisorLigado) && contagem(r.abertas) && contagem(r.aguardandoLiberacao);
 const alertaOk = a => obj(a) && texto(a.texto) && GRAVIDADES.includes(a.gravidade) && (a.minutos === undefined || contagem(a.minutos));
 const configuracaoOk = c => obj(c) && Number.isInteger(c.versao) && c.versao >= 1 && TIPOS.includes(c.tipo) && Number.isInteger(c.tempoMinutos) && c.tempoMinutos > 0 && Number.isInteger(c.tempoEspecialMinutos) && c.tempoEspecialMinutos >= c.tempoMinutos;
-const noTabladoOk = t => obj(t) && texto(t.apresentacao_id) && texto(t.grupo) && t.estado === 'em_curso' && medido(t);
+const instante = x => texto(x) && Number.isFinite(Date.parse(x));
+const noTabladoOk = t => obj(t) && texto(t.apresentacao_id) && texto(t.grupo) && t.estado === 'em_curso' && medido(t) && Number.isInteger(t.ciclo) && t.ciclo >= 1 && instante(t.inicio);
+// Tempo do cronômetro na tela, em ms: o que o servidor contou até montar o painel mais o que passou neste aparelho desde que ele
+// chegou (relógio monotônico). É o tempo mostrado e o que vai no pedido de encerrar; a demora da rede nunca o aumenta.
+export const tempoNoTablado = (p, recebidoEm, agora) => Math.max(0, Math.round(Date.parse(p.servidorEm) - Date.parse(p.tablado.inicio) + agora - recebidoEm));
 export function painelValido(p) {
   return obj(p) && texto(p.versao) && lista(p.mapa) && p.mapa.every(mapaOk) && lista(p.classificacao) && p.classificacao.every(classOk)
     && lista(p.alertas) && p.alertas.every(alertaOk)
@@ -46,7 +50,7 @@ export function painelValido(p) {
     && lista(p.revisores) && p.revisores.every(revisorOk)
     && obj(p.proximo) && texto(p.proximo.motivo)
     && obj(p.homologacao) && contagem(p.homologacao.revisadas) && contagem(p.homologacao.total) && contagem(p.homologacao.prontas) && texto(p.homologacao.motivo)
-    && ouNulo(p.tablado, noTabladoOk)
+    && ouNulo(p.tablado, t => noTabladoOk(t) && instante(p.servidorEm))
     && ouNulo(p.impedimento, i => obj(i) && texto(i.texto))
     && ouNulo(p.configuracao, configuracaoOk);
 }

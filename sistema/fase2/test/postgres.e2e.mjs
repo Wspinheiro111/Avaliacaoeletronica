@@ -15,7 +15,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, cronometroVisto } = await import('./apoio.js');
   const { adaptarBanco, instalarFase2 } = await import('../src/esquema.js');
   const { transaction } = await import('../../fase1/src/fase1-db.js');
   const { verificarSchemaFase2 } = await import('../src/esquema-pg.js');
@@ -88,7 +88,15 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     const tab = b => req('/api/fase2/tablado/' + m.id, 'POST', b, tokens.coord);
     assert.equal((await tab({ acao: 'iniciar' })).status, 201);
     assert.equal((await tab({ acao: 'iniciar' })).status, 409);
-    assert.equal((await tab({ acao: 'encerrar' })).status, 201);
+    // Duas telas (reauditoria do PR 24, 05): a confirmação aberta antes da retomada não mexe no ciclo novo.
+    const tela1 = await cronometroVisto(env), fim = await tab({ acao: 'encerrar', ...tela1 });
+    assert.equal(fim.status, 201, JSON.stringify(fim.dados));
+    assert.equal((await tab({ acao: 'retomar', encerramento: fim.dados.id, justificativa: 'Encerrado por engano' })).status, 201);
+    for (const b of [{ acao: 'encerrar', ...tela1 }, { acao: 'cancelar', ciclo: tela1.ciclo, justificativa: 'grupo errado' }]) {
+      const r = await tab(b); assert.equal(r.status, 409, b.acao); assert.equal(r.dados.codigo, 'W9_FASE2_TEMPO_DESATUALIZADO');
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM f2_tablado WHERE apresentacao_id=? AND ciclo=2').get(m.id).n, 1, 'a recusa não grava no ciclo retomado');
+    assert.equal((await tab({ acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
     const c = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
     assert.equal(c.numeros.apresentacoes, 1); assert.equal(c.numeros.dancaram, 1);
     assert.equal(c.mapa[0].tablado.estado, 'encerrado');

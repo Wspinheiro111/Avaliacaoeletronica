@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { dancasDoAno } from '../../../src/dancas.js';
 import { DANCAS_TEMPO_ESPECIAL, limiteDaApresentacao, tempoEspecialMinutos } from '../src/tempo.js';
 import { validarConfiguracao, derivados } from '../src/rodeio.js';
-import { iniciar, criarBanco, novaApresentacao, enviarTodas, configRodeio, catalogoEnart, dancou } from './apoio.js';
+import { iniciar, criarBanco, novaApresentacao, enviarTodas, configRodeio, catalogoEnart, dancou, cronometroVisto } from './apoio.js';
 
 const COMUNS = ['Balaio', 'Chimarrita', 'Rilo'], ESPECIAL = ['Balaio', 'Chimarrita', 'Pau de Fitas'];
 
@@ -135,22 +135,59 @@ test('Banco: a decisão é imutável, só da coordenação, só do encerramento 
 });
 
 // ---- Achado 05 da auditoria da23173: encerrar com confirmação e correção com motivo, sem apagar nada ----
-test('Encerrar: vale o instante do primeiro toque, com limite de 30 s e nunca antes do início', async t => {
+test('Encerrar: vale o tempo que a tela mostrou no toque; a confirmação e o atraso da rede não entram no tempo do grupo', async t => {
   const { env, linha } = await cenario(t);
   const m = await novaApresentacao(env, 'Confirmação', { dancas: COMUNS }), tab = (b, x = m) => env.req('/api/fase2/tablado/' + x.id, 'POST', b, env.tokens.coord);
-  // Iniciada há 10 min, direto no banco; a confirmação chega 12 s depois do toque.
-  const inicio = Date.now() - 600e3;
+  // Iniciada há 20:10. O toque foi aos 19:58; confirmação e rede levaram os 12 s seguintes: não houve excesso.
+  const inicio = Date.now() - 1210e3;
   env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(m.id, new Date(inicio).toISOString());
-  for (const v of [-1, 1.5, '5', 30001]) assert.equal((await tab({ acao: 'encerrar', confirmadoAposMs: v })).status, 400, String(v));
+  for (const v of [undefined, null, -1, 1.5, '5', NaN]) assert.equal((await tab({ acao: 'encerrar', ciclo: 1, tempoMs: v })).status, 400, 'tempoMs = ' + String(v));
+  const velho = await tab({ acao: 'encerrar', ciclo: 1, tempoMs: 1210e3 - 61e3 });
+  assert.equal(velho.status, 400); assert.match(velho.dados.erro, /demorou demais.*cronômetro continua/i);
   assert.equal((await linha(m)).tablado.estado, 'em_curso', 'recusada, o cronômetro continua');
-  const r = await tab({ acao: 'encerrar', confirmadoAposMs: 12000 });
+  const r = await tab({ acao: 'encerrar', ciclo: 1, tempoMs: 1198_400 });
   assert.equal(r.status, 201, JSON.stringify(r.dados));
-  const s = (await linha(m)).tablado.segundos;
-  assert.ok(s >= 587 && s <= 590, 'tempo do toque, não da confirmação: ' + s);
+  assert.equal(r.dados.em, new Date(inicio + 1198_400).toISOString(), 'fim = início + tempo visto, sem depender da hora em que o pedido chegou');
+  const l = (await linha(m)).tablado;
+  assert.equal(l.segundos, 1198); assert.equal(l.tpoSugerido, 0);
+  const aud = JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar'").get().depois);
+  assert.equal(aud.tempoMs, 1198_400); assert.ok(aud.recebidoAposMs >= 11_600 && aud.recebidoAposMs < 20_000, 'a demora fica registrada: ' + aud.recebidoAposMs);
+
+  // Relógio do aparelho adiantado: nunca registra fim no futuro.
   const outra = await novaApresentacao(env, 'Início recente', { dancas: COMUNS });
   assert.equal((await tab({ acao: 'iniciar' }, outra)).status, 201);
-  assert.equal((await tab({ acao: 'encerrar', confirmadoAposMs: 30000 }, outra)).status, 201);
-  assert.equal((await linha(outra)).tablado.segundos, 0);
+  assert.equal((await tab({ acao: 'encerrar', ciclo: 1, tempoMs: 600e3 }, outra)).status, 201);
+  const o = (await linha(outra)).tablado; assert.ok(o.segundos <= 2 && Date.parse(o.fim) <= Date.now());
+});
+
+// Reauditoria do PR 24 (05): duas telas abertas. O pedido vale só para o cronômetro que a pessoa viu.
+test('Duas telas: confirmação antiga não encerra nem cancela o cronômetro que outra tela retomou ou reiniciou', async t => {
+  const { env, linha } = await cenario(t);
+  const m = await novaApresentacao(env, 'Duas telas', { dancas: COMUNS }), tab = b => env.req('/api/fase2/tablado/' + m.id, 'POST', b, env.tokens.coord);
+  const linhas = () => env.db.prepare('SELECT count(*) n FROM f2_tablado').get().n, trilha = () => env.db.prepare("SELECT count(*) n FROM auditoria WHERE acao LIKE 'f2_tablado_%'").get().n;
+  assert.equal((await tab({ acao: 'iniciar' })).status, 201);
+  const tela1 = await cronometroVisto(env); // a tela 1 abre as caixas de encerrar e de cancelar e espera
+  const antigos = [{ acao: 'encerrar', ...tela1 }, { acao: 'cancelar', ciclo: tela1.ciclo, justificativa: 'grupo errado' }];
+  const recusar = async quando => {
+    const antes = [linhas(), trilha()];
+    for (const b of antigos) { const r = await tab(b); assert.equal(r.status, 409, `${quando}: ${b.acao} ${JSON.stringify(r.dados)}`); if (quando !== 'encerrado') assert.equal(r.dados.codigo, 'W9_FASE2_TEMPO_DESATUALIZADO'); }
+    assert.deepEqual([linhas(), trilha()], antes, quando + ': a recusa não grava nada');
+  };
+  // Tela 2 encerra e retoma.
+  assert.equal((await tab({ acao: 'encerrar', ...tela1 })).status, 201);
+  await recusar('encerrado');
+  assert.equal((await tab({ acao: 'retomar', encerramento: (await linha(m)).tablado.encerramento, justificativa: 'Encerrado por engano' })).status, 201);
+  await recusar('retomado');
+  assert.equal((await linha(m)).tablado.estado, 'em_curso'); assert.equal((await linha(m)).tablado.ciclo, 2);
+  // Tela 2 cancela e inicia de novo.
+  assert.equal((await tab({ acao: 'cancelar', ciclo: 2, justificativa: 'Som falhou' })).status, 201);
+  assert.equal((await tab({ acao: 'iniciar' })).status, 201);
+  antigos.push(...antigos.map(b => ({ ...b, ciclo: 2 })));
+  await recusar('reiniciado');
+  // Pedido sem o ciclo (tela antiga em cache) também não passa; com o ciclo atual, passa.
+  for (const b of [{ acao: 'encerrar', tempoMs: 0 }, { acao: 'cancelar', justificativa: 'm' }]) for (const ciclo of [undefined, null, '3', 0, 2.5]) assert.equal((await tab({ ...b, ciclo })).status, 400, b.acao + ' ciclo = ' + String(ciclo));
+  assert.equal((await linha(m)).tablado.estado, 'em_curso');
+  assert.equal((await tab({ acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
 });
 
 test('Correção do tempo: exige motivo e o encerramento visto, guarda o anterior e derruba a decisão de TPO', async t => {
@@ -187,7 +224,7 @@ test('Correção do tempo: exige motivo e o encerramento visto, guarda o anterio
 test('Cronômetro iniciado tarde: a correção recua o início e nunca registra fim no futuro', async t => {
   const { env, linha } = await cenario(t);
   const m = await novaApresentacao(env, 'Início tarde', { dancas: COMUNS }), tab = b => env.req('/api/fase2/tablado/' + m.id, 'POST', b, env.tokens.coord);
-  assert.equal((await tab({ acao: 'iniciar' })).status, 201); assert.equal((await tab({ acao: 'encerrar' })).status, 201);
+  assert.equal((await tab({ acao: 'iniciar' })).status, 201); assert.equal((await tab({ acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
   const antes = Date.now();
   assert.equal((await tab({ acao: 'corrigir', encerramento: (await linha(m)).tablado.encerramento, segundos: 1140, justificativa: 'Esqueci de iniciar' })).status, 201);
   const l = (await linha(m)).tablado;
@@ -203,12 +240,12 @@ test('Retomar conta desde o início original e respeita o tablado ocupado; anula
   const retomar = { acao: 'retomar', encerramento: encA, justificativa: 'Encerrado por engano' };
   assert.equal((await tab(A, retomar)).status, 409, 'outro grupo no tablado');
   assert.equal(env.db.prepare("SELECT count(*) n FROM f2_tablado WHERE apresentacao_id=? AND acao='cancelar'").get(A.id).n, 0, 'a recusa não deixa o ciclo cancelado');
-  assert.equal((await tab(B, { acao: 'cancelar', justificativa: 'grupo errado' })).status, 201);
+  assert.equal((await tab(B, { acao: 'cancelar', ciclo: 1, justificativa: 'grupo errado' })).status, 201);
   assert.equal((await tab(A, { ...retomar, justificativa: '' })).status, 400);
   assert.equal((await tab(A, retomar)).status, 201);
   let a = (await linha(A)).tablado;
   assert.equal(a.estado, 'em_curso'); assert.ok(a.segundos >= 300, 'conta desde o início original: ' + a.segundos);
-  assert.equal((await tab(A, { acao: 'encerrar' })).status, 201);
+  assert.equal((await tab(A, { acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
   a = (await linha(A)).tablado;
   assert.equal((await tab(A, { acao: 'cancelar', justificativa: 'sem encerramento' })).status, 409, 'anular exige o encerramento visto');
   assert.equal((await tab(A, { acao: 'cancelar', encerramento: a.encerramento, justificativa: 'O cronômetro era do grupo B' })).status, 201);

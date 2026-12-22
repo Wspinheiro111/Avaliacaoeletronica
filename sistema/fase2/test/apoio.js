@@ -84,6 +84,12 @@ export function dancou(db, m, segundos, { ciclo = 1, inicio = '2026-12-05T20:00:
   return encerramento;
 }
 
+// O que a tela 09 mostra do cronômetro em curso e devolve ao encerrar ou cancelar: o ciclo e o tempo na hora do toque.
+export async function cronometroVisto(env) {
+  const p = (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados;
+  return { ciclo: p.tablado.ciclo, tempoMs: Date.parse(p.servidorEm) - Date.parse(p.tablado.inicio) };
+}
+
 const zero = { estado: 'zero', ocorrencias: [], descritivo: '' };
 // Dados de ficha válidos para o motor de demonstração da fase 1.
 export function dados(q, o = {}) {

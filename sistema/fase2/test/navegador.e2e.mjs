@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
-import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou, cronometroVisto } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
 import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
@@ -540,7 +540,7 @@ test('Tela 09 (auditoria da23173, 05): encerrar pede confirmação com o tempo d
   await page.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
   const linha = async () => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
   let l = await linha();
-  assert.ok(Math.abs(l.segundos - segundosVistos) <= 1, `gravado ${l.segundos}, visto ${segundosVistos}`); assert.equal(l.tpoSugerido, 0);
+  assert.equal(l.segundos, segundosVistos, 'grava exatamente o tempo mostrado na caixa'); assert.equal(l.tpoSugerido, 0);
 
   // Corrigir: tempo inválido não sai do navegador; o válido vira novo registro com motivo.
   await page.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
@@ -569,6 +569,49 @@ test('Tela 09 (auditoria da23173, 05): encerrar pede confirmação com o tempo d
   assert.equal((await linha()).estado, 'cancelado');
   assert.equal(acoes(), 'iniciar encerrar cancelar iniciar encerrar cancelar iniciar encerrar cancelar');
   assert.deepEqual(dialogos, [], 'sem prompt() nem alert()'); assert.deepEqual(erros, []);
+});
+
+// Reauditoria do PR 24 (05): duas telas da coordenação abertas ao mesmo tempo e rede lenta.
+test('Tela 09 (reauditoria do PR 24, 05): confirmação aberta antes da retomada é recusada, e o atraso da rede não entra no tempo', async t => {
+  const { env, a } = await cenario(t, { intervaloMs: 300 });
+  const acoes = () => env.db.prepare('SELECT ciclo, acao FROM f2_tablado WHERE apresentacao_id=? ORDER BY ciclo, rowid').all(a.id).map(x => x.ciclo + x.acao).join(' ');
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(a.id, new Date(Date.now() - 1100e3).toISOString());
+  const telas = await Promise.all([1, 2].map(() => abrir(env, 'coordenacao', 'coord', PIN_COORD)));
+  t.after(() => Promise.all(telas.map(x => x.ctx.close())));
+  const [p1, p2] = telas.map(x => x.page), botao = (p, nome) => p.locator('#conteudo').getByRole('button', { name: nome }).first();
+  const recusada = async () => { await p1.click('#dialogo-confirmar'); await p1.waitForFunction(() => /Outra tela mudou o cronômetro/.test(document.querySelector('#dialogo .erro')?.textContent ?? '')); };
+  for (const p of [p1, p2]) await p.waitForSelector('#relogio');
+
+  await botao(p1, 'Encerrar apresentação').click();
+  await botao(p2, 'Encerrar apresentação').click(); await p2.click('#dialogo-confirmar');
+  await p2.waitForFunction(() => !document.querySelector('#relogio'));
+  await p2.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+  await p2.locator('#correcao').getByRole('button', { name: 'Retomar cronômetro' }).click();
+  await p2.locator('#dialogo textarea').fill('Encerrado antes da hora'); await p2.click('#dialogo-confirmar');
+  await p2.waitForSelector('#relogio');
+  await recusada();
+  await foto(p1, '09-confirmacao-antiga-recusada');
+  assert.equal(acoes(), '1iniciar 1encerrar 1cancelar 2iniciar', 'o ciclo retomado continua');
+
+  // O mesmo com "Cancelar cronômetro": a caixa do ciclo 2 não descarta o ciclo 3.
+  await p1.click('#dialogo-voltar');
+  await botao(p1, 'Cancelar cronômetro').click(); await p1.locator('#dialogo textarea').fill('Grupo errado');
+  const visto = await cronometroVisto(env), tab = b => env.req('/api/fase2/tablado/' + a.id, 'POST', b, env.tokens.coord), fim = await tab({ acao: 'encerrar', ...visto });
+  assert.equal(fim.status, 201); assert.equal((await tab({ acao: 'retomar', encerramento: fim.dados.id, justificativa: 'Ainda dançando' })).status, 201);
+  await recusada();
+  assert.equal(await p1.locator('#dialogo textarea').inputValue(), 'Grupo errado', 'o motivo digitado não se perde');
+  assert.equal(acoes(), '1iniciar 1encerrar 1cancelar 2iniciar 2encerrar 2cancelar 3iniciar');
+  await p1.click('#dialogo-voltar');
+
+  // Rede lenta: o pedido leva 8 s para chegar. Vale o tempo mostrado na caixa, sem somar a espera.
+  await p1.route('**/api/fase2/tablado/*', async r => { await espera(8000); await r.continue(); });
+  await botao(p1, 'Encerrar apresentação').click();
+  const h2 = (await p1.locator('#dialogo h2').textContent()).match(/em (\d+):(\d+)/), segundos = Number(h2[1]) * 60 + Number(h2[2]);
+  await p1.click('#dialogo-confirmar');
+  await p1.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
+  const l = (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
+  assert.equal(l.estado, 'encerrado'); assert.equal(l.segundos, segundos, 'o atraso de 8 s não entrou');
+  for (const x of telas) assert.deepEqual(x.erros, []);
 });
 
 // Achado 03: quando o PostgreSQL cai o processo sai e volta; nesse intervalo quem responde é o proxy, com uma página e não JSON.

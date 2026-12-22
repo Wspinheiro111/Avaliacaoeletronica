@@ -10,7 +10,7 @@ import { estadoQuesito, validarLiberacao, fichasDoQuesito, conferirLiberacao, co
 import { etapasDaApresentacao } from '../src/coordenacao.js';
 import { configuracaoVigente } from '../src/rodeio.js';
 import { escritorDeFluxo } from '../src/rotas.js';
-import { iniciar, novaApresentacao, enviarTodas, enviar, configRodeio, ROSTER, SEGREDO, PIN_EXTRA } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, enviar, configRodeio, ROSTER, SEGREDO, PIN_EXTRA, cronometroVisto } from './apoio.js';
 
 const REVISORES = { correcao: 'rev-correcao', interpretacao: 'rev-interpretacao', harmonia: 'rev-harmonia' };
 
@@ -44,7 +44,7 @@ test('P2-F2-01: etapas separadas; TPO pendente e REG sem registro nunca indicam 
 
   // Cronômetro encerrado dentro do tempo: não há TPO a decidir. Mesmo assim REG continua sem registro: não fica pronta.
   assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord)).status, 201);
-  assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar' }, tokens.coord)).status, 201);
+  assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar', ...await cronometroVisto(env) }, tokens.coord)).status, 201);
   const p = await painelCoord(env);
   linha = p.mapa[0];
   assert.equal(linha.etapas.tpo.ok, true); assert.equal(linha.etapas.configuracao.ok, true); assert.equal(linha.etapas.fichas.ok, true);
@@ -81,7 +81,7 @@ test('P2-F2-02: manifesto com 3 avaliadores de Interpretação numa configuraç�
   await enviarTodas(env, m);
   await liberarTudo(env, m);
   await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord);
-  await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar' }, tokens.coord);
+  await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar', ...await cronometroVisto(env) }, tokens.coord);
   const p = await painelCoord(env), linha = p.mapa[0];
   assert.equal(linha.revisaoConcluida, true, 'as três fichas foram verificadas e liberadas');
   assert.deepEqual(linha.divergencias, [{ quesito: 'interpretacao', configurado: 5, manifesto: 3 }]);
@@ -531,7 +531,7 @@ test('P3-F2-21: o painel real do servidor passa na validação do cliente em tod
   assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord)).status, 201);
   const p = await painel();
   assert.equal(painelValido(p), true, 'com fichas e cronômetro em curso');
-  assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar' }, tokens.coord)).status, 201);
+  assert.equal((await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'encerrar', ...await cronometroVisto(env) }, tokens.coord)).status, 201);
   assert.equal(painelValido(await painel()), true, 'com cronômetro encerrado');
   for (const k of ['revisores', 'proximo', 'homologacao', 'numeros', 'mapa', 'classificacao', 'alertas', 'versao']) {
     const q = structuredClone(p); delete q[k];

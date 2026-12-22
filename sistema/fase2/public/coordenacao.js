@@ -3,7 +3,7 @@
 import { $, h, limpar, n3, mmss, hora, tag, api, exigirLogin, sair, sessao, perderSessao, repetir, controle, liberarControle } from './comum.js';
 import { criarMovimentos } from './movimento.js';
 import { abrirDialogo } from './dialogo.js';
-import { painelValido, estadoLigacao, motivoDeDerrubar, comPrazo, SEM_SINAL_MS, SILENCIO_MS, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS, PRAZO_RESERVA_MS } from './ligacao.js';
+import { painelValido, tempoNoTablado, estadoLigacao, motivoDeDerrubar, comPrazo, SEM_SINAL_MS, SILENCIO_MS, PRAZO_CABECALHOS_MS, PRAZO_PAINEL_MS, PRAZO_RESERVA_MS } from './ligacao.js';
 
 const Q = ['correcao', 'interpretacao', 'harmonia', 'musica', 'indumentaria', 'entrada', 'saida'];
 const CURTO = { correcao: 'Correção', interpretacao: 'Interpretação', harmonia: 'Harmonia', musica: 'Música', indumentaria: 'Indument.', entrada: 'Entrada', saida: 'Saída' };
@@ -95,7 +95,7 @@ function receber(p, doFluxo) {
   const agora = Date.now(), anterior = painel, recebidoAntes = recebidoEm, movAntes = movimentos.copiar();
   const pnAntes = painelNaConexao, sinalAntes = ultimoSinal;
   movimentos.atualizar(p.classificacao.flatMap(c => c.ranking.map(r => ({ chave: c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, posicao: r.posicao }))), agora);
-  painel = p; recebidoEm = agora;
+  painel = p; recebidoEm = performance.now();
   if (doFluxo) { ultimoSinal = agora; painelNaConexao = true; }
   try { desenhar(); } catch (e) { painel = anterior; recebidoEm = recebidoAntes; painelNaConexao = pnAntes; ultimoSinal = sinalAntes; movimentos.restaurar(movAntes); status('painel recebido não pôde ser exibido'); return; }
   if (doFluxo) atualizarIndicador();
@@ -111,6 +111,7 @@ function vigia() {
   status('reconectando (' + motivo + ')'); conexaoAtual.abort();
   return true;
 }
+const tempoNaTela = () => tempoNoTablado(painel, recebidoEm, performance.now());
 function tique() {
   if (!ativo) return;
   if (vigia() || !painel) return; // o vigia roda mesmo antes do primeiro painel (P2-F2-19)
@@ -119,7 +120,7 @@ function tique() {
   const el = $('#relogio'), aviso = $('#relogio-aviso');
   if (!el || !painel.tablado) return;
   const desatualizado = !aberta || !painelNaConexao || semSinalMs() > SEM_SINAL;
-  const s = painel.tablado.segundos + Math.floor((Date.now() - recebidoEm) / 1000);
+  const s = Math.floor(tempoNaTela() / 1000);
   el.textContent = mmss(s);
   el.classList.toggle('excedido', painel.tablado.limiteSegundos != null && s > painel.tablado.limiteSegundos);
   el.classList.toggle('desatualizado', desatualizado);
@@ -176,25 +177,25 @@ const textoTpo = (estado, sugerido) => ({
   confirmado: () => ` · TPO −${n3(sugerido)}`,
   afastado: () => h('span', { class: 'muted' }, ` · TPO −${n3(sugerido)} afastado`),
 })[estado]();
-// Encerrar: a caixa mostra o tempo do primeiro toque e é ele que vale; enquanto não confirmar, o cronômetro segue.
+// Encerrar: a caixa mostra o tempo do primeiro toque e é ele que vale; enquanto não confirmar, o cronômetro segue. O pedido leva
+// esse tempo e o ciclo visto: se outra tela mexeu no cronômetro nesse meio-tempo, o servidor recusa.
 function encerrar(t) {
-  const tocado = performance.now(), segundos = t.segundos + Math.floor((Date.now() - recebidoEm) / 1000);
+  const tocado = performance.now(), tempoMs = tempoNaTela();
   abrirDialogo({
-    titulo: `Encerrar ${t.grupo} em ${mmss(segundos)}?`,
+    titulo: `Encerrar ${t.grupo} em ${mmss(Math.floor(tempoMs / 1000))}?`,
     corpo: [h('div', {}, t.limiteSegundos ? `Limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}.` : 'Tempo por grupo não configurado.'),
       h('div', { class: 'aviso' }, 'Vale o tempo do toque em "Encerrar apresentação". O cronômetro continua se você voltar.')],
     confirmar: 'Encerrar apresentação',
     enviar: async () => {
-      const ms = Math.round(performance.now() - tocado);
-      if (ms > CONFIRMACAO_MAX_MS) throw new Error('Passaram mais de 30 segundos e o cronômetro continuou. Volte e encerre de novo.');
-      await acaoTablado(t.apresentacao_id, { acao: 'encerrar', confirmadoAposMs: ms });
+      if (performance.now() - tocado > CONFIRMACAO_MAX_MS) throw new Error('Passaram mais de 30 segundos e o cronômetro continuou. Volte e encerre de novo.');
+      await acaoTablado(t.apresentacao_id, { acao: 'encerrar', ciclo: t.ciclo, tempoMs });
     },
   });
 }
 const cancelar = t => abrirDialogo({
   titulo: `Cancelar o cronômetro de ${t.grupo}?`, corpo: [h('div', {}, 'O tempo contado até aqui é descartado e o grupo poderá ser iniciado de novo.')],
   campos: [{ nome: 'justificativa', rotulo: 'Motivo', obrigatorio: true }], confirmar: 'Cancelar cronômetro', perigo: true,
-  enviar: v => acaoTablado(t.apresentacao_id, { acao: 'cancelar', justificativa: v.justificativa }),
+  enviar: v => acaoTablado(t.apresentacao_id, { acao: 'cancelar', ciclo: t.ciclo, justificativa: v.justificativa }),
 });
 
 // Grupo selecionado no mapa e já encerrado: corrigir o tempo, retomar (encerrado antes da hora) ou anular (grupo errado).
@@ -261,7 +262,12 @@ const numero = (v, r) => h('div', { class: 'numero' }, h('b', {}, String(v)), h(
 // Depois de gravar, busca o painel. Se só essa busca falhar, a gravação já valeu e o fluxo ao vivo atualiza a tela.
 async function atualizar() { try { receber(await api('fase2/coordenacao')); } catch { /* o fluxo ao vivo traz o painel */ } }
 
-async function acaoTablado(ap, pedido) { await api('fase2/tablado/' + encodeURIComponent(ap), 'POST', pedido); await atualizar(); }
+// Recusa por conflito (409) também busca o painel: ao voltar, a pessoa vê a situação atual e não a que motivou o pedido.
+async function acaoTablado(ap, pedido) {
+  try { await api('fase2/tablado/' + encodeURIComponent(ap), 'POST', pedido); }
+  catch (e) { if (e.status === 409) await atualizar(); throw e; }
+  await atualizar();
+}
 async function iniciar(ap) {
   try { await acaoTablado(ap, { acao: 'iniciar' }); }
   catch (e) { if (e.status !== 401 && e.status !== 403) alert(e.message); }
