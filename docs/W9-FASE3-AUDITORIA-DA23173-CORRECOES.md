@@ -204,6 +204,13 @@ se perderia (7 tabelas) e restauração certificada do backup num banco novo com
 Depois, a versão anterior no ar sobre o banco restaurado (15/15) e a versão nova publicada de novo sobre ele (16/16, com a conferência do proxy).
 **Testes.** `fase2/test/importar.e2e.mjs` e `fase3/test/importar-fase3.e2e.mjs`.
 
+### Limpeza dos testes de navegador
+
+Os testes do Chromium da fase 2 às vezes não terminavam: a tela 09 reconecta 1 s depois de cair e abria um fluxo novo no servidor do
+teste que já estava fechando. `fecharServidor`, em `fase2/test/apoio.js`, corta o que restar depois de 1 s. Só o ambiente de teste
+mudou. Em operação nada espera por esses fluxos: na queda do banco o processo sai em no máximo 3 s (`fase1/src/queda-banco.js`), e o
+servidor que tem a tela 09 não usa esse fechamento para desligar.
+
 ### O que só a VPS responde
 
 1. A saída de `conferir-proxy.mjs` com o Traefik real (o deploy mostra).
