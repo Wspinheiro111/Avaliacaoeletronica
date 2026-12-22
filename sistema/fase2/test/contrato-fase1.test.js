@@ -88,9 +88,14 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/src/postgres-worker.js', // 03: idem, sem pedido em curso
   'sistema/fase1/src/queda-banco.js', // 03: encerra o processo com erro para ser reiniciado
   'sistema/fase1/src/rede-local.js', // 02: endereço de quem acessa, quando a conexão vem do proxy da própria máquina
+  'sistema/fase1/scripts/sincronizar-local.mjs', // reauditoria do PR 24 (P2-DA23-01): avisa central sem a migração de tipos
+  'sistema/fase1/scripts/validar-cli-sync-tls.mjs', // idem: ensaio do CLI com central antigo
   'sistema/fase1/src/server.js', // 02: limite de logins conta só falhas; 03: encerra sem o banco
+  'sistema/fase1/src/sync-central.js', // P2-DA23-01: confere no central o tipo antes de gravar
+  'sistema/fase1/src/sync-cursor.js', // idem: estado próprio, sem quarentena
   'sistema/fase1/test/limite-login.test.js', // 02
   'sistema/fase1/test/queda-banco.test.js', // 03
+  'sistema/fase1/test/sync-falha-operacional.test.js', // P2-DA23-01
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.

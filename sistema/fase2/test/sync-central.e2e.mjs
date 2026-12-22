@@ -3,7 +3,7 @@
 // Rodar: W9_PG_TEST_DISPOSABLE=1 PGHOST=127.0.0.1 PGDATABASE=w9_test_xxx PGUSER=... node --test test/sync-central.e2e.mjs
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +14,11 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg, papelRuntime } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, SEGREDO } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, cronometroVisto, SEGREDO } = await import('./apoio.js');
   const { adaptarBanco } = await import('../src/esquema.js');
-  const { ingerir } = await import('../../fase1/src/sync-central.js');
-  const { lerProximoEvento, cursorInicial, cursorDoEnvelope, validarEnvelope, TIPOS_FASE2 } = await import('../../fase1/src/sync-outbox.js');
+  const { ingerir, tiposAusentesNoCentral } = await import('../../fase1/src/sync-central.js');
+  const { abrirCursor, sincronizarUm } = await import('../../fase1/src/sync-cursor.js');
+  const { lerProximoEvento, cursorInicial, cursorDoEnvelope, validarEnvelope, TIPOS, TIPOS_FASE2 } = await import('../../fase1/src/sync-outbox.js');
   const driver = (await import('../../fase1/node_modules/pg/lib/index.js')).default;
   const SQL = new URL('../../fase1/sql/', import.meta.url);
 
@@ -69,10 +70,10 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.equal(lib.status, 201, JSON.stringify(lib.dados));
     const tab = (id, b) => req('/api/fase2/tablado/' + id, 'POST', b, tokens.coord);
     assert.equal((await tab(m.id, { acao: 'iniciar' })).status, 201);
-    assert.equal((await tab(m.id, { acao: 'encerrar' })).status, 201);
+    assert.equal((await tab(m.id, { acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
     const m2 = await novaApresentacao(env, 'Grupo cancelado');
     assert.equal((await tab(m2.id, { acao: 'iniciar' })).status, 201);
-    assert.equal((await tab(m2.id, { acao: 'cancelar', justificativa: 'queda de energia' })).status, 201);
+    assert.equal((await tab(m2.id, { acao: 'cancelar', ciclo: 1, justificativa: 'queda de energia' })).status, 201);
 
     // TPO: o cronômetro só sugere; a decisão da coordenação também segue para o central.
     const m3 = await novaApresentacao(env, 'Grupo acima do tempo');
@@ -106,5 +107,37 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     // Os registros imutáveis f2_* citados na auditoria existem na origem (o `depois` carrega o hash/id do registro).
     const lic = JSON.parse(validarEnvelope(enviados.find(e => validarEnvelope(e).tipo === 'f2_liberar_quesito')).depois);
     assert.equal(origem.prepare('SELECT count(*) AS n FROM w9_fase2.f2_liberacao WHERE id=? AND hash=?').get(lic.liberacao_id, lic.hash).n, 1);
+  });
+
+  // Reauditoria do PR 24 (P2-DA23-01): central com o CHECK do main da23173, que ainda não conhece f2_tpo_decidir.
+  test('Central sem a migração: a fila anda até o tipo novo, para com aviso próprio e continua depois de migrar', async t => {
+    const atual = readFileSync(new URL('sync-central.sql', SQL), 'utf8'), antigo = atual.replace(",'f2_tpo_decidir'", '');
+    assert.notEqual(antigo, atual);
+    const [org, regulamento, versao] = pg('-F', '|', '-c', 'SELECT org, regulamento, versao_regulamento FROM w9_sync.autoridade').split('|');
+    const dir = mkdtempSync(join(tmpdir(), 'w9-f2central-')), sqlAntigo = join(dir, 'central-antigo.sql');
+    writeFileSync(sqlAntigo, antigo);
+    pg('-c', 'DROP SCHEMA w9_sync CASCADE'); pg('-f', sqlAntigo);
+    pg('-v', 'sync_role=' + ingestao.user, '-f', fileURLToPath(new URL('sync-central-permissoes.sql', SQL)));
+    pg('-c', `INSERT INTO w9_sync.autoridade(org,evento,epoca,papel,regulamento,versao_regulamento) VALUES('${org}','demo',1,'${ingestao.user}','${regulamento}','${versao}')`);
+    const source = openPostgres(amb.dsn), cursor = abrirCursor(join(dir, 'cursor.sqlite'), { org, evento: 'demo', epoca: 1 }, { criar: true });
+    t.after(() => { cursor.close(); source.close(); rmSync(dir, { recursive: true, force: true }); });
+    const tipos = source.prepare(`SELECT acao FROM auditoria WHERE evento_id='demo' AND acao IN (${TIPOS.map(() => '?').join(',')}) ORDER BY id`).all(...TIPOS).map(r => r.acao);
+    const primeiro = tipos.indexOf('f2_tpo_decidir');
+    assert.ok(primeiro > 0, 'há uma decisão de TPO real no meio da fila');
+    const um = () => sincronizarUm({ source, cursor, secret: SEGREDO, ingestao: e => ingerir(cliente, e) });
+    const drenar = async () => { let n = 0, r; while ((r = await um()).estado === 'confirmado') n++; return { n, r }; };
+
+    assert.deepEqual(await tiposAusentesNoCentral(cliente), ['f2_tpo_decidir'], 'a falta é visível antes de existir decisão de TPO');
+    const parou = { n: primeiro, r: { estado: 'central_desatualizada', tipos: ['f2_tpo_decidir'] } };
+    assert.deepEqual(await drenar(), parou, 'o que o central aceita continua sendo enviado');
+    assert.deepEqual(await um(), parou.r, 'repetir dá o mesmo aviso, sem espera nem quarentena');
+    const e = cursor.estado();
+    assert.deepEqual([e.cursor.seq, e.pendente, e.tentativas, e.proxima, e.bloqueio], [primeiro, true, 0, 0, null]);
+    assert.equal(pg('-c', "SELECT seq || ' ' || bloqueada || ' ' || (SELECT count(*) FROM w9_sync.quarentena) FROM w9_sync.autoridade"), primeiro + ' false 0');
+
+    pg('-f', fileURLToPath(new URL('sync-central-migracao-f2.sql', SQL)));
+    assert.deepEqual(await tiposAusentesNoCentral(cliente), []);
+    assert.deepEqual(await drenar(), { n: tipos.length - primeiro, r: { estado: 'sem_envio' } }, 'a mesma pendência segue, sem reconstruir o cursor');
+    assert.deepEqual(pg('-c', "SELECT string_agg(tipo, ',' ORDER BY seq) FROM w9_sync.evento").split(','), tipos);
   });
 }

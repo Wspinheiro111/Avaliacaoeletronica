@@ -32,6 +32,9 @@ Intactos: `src/calculo.js` (`MOTOR.sha256` confere), fórmulas, regulamentos, pr
 Só existe o schema `w9_sync` (migração `20261206025033`): `autoridade`, `evento`, `quarentena` com RLS ligada, 0 linhas, papéis
 `anon`, `authenticated` e `service_role` sem USO do schema. O CHECK de tipos ainda é o antigo (sem `f2_*`) e não existe `w9_fase2`.
 Portanto, **antes de sincronizar ações da fase 2 para o Supabase é preciso aplicar `sync-central-migracao-f2.sql`**; isso não foi feito.
+A ordem é sempre **central primeiro, servidor local depois**: a migração só acrescenta tipos, então o central novo aceita o servidor
+antigo, mas o central antigo recusa o tipo novo do servidor novo (`f2_tpo_decidir`). Desde a reauditoria do PR 24 o sincronizador
+confere isso no próprio central e avisa antes de ativar ou de gravar (`W9_SYNC_CENTRAL_DESATUALIZADA`), sem quarentena e sem perder a fila.
 O schema `w9_avaliacao` e o `w9_fase2` de produção também não existem lá: o Supabase hoje é apenas réplica central.
 
 ## Itens que dependem do Will

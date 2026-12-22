@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createInterface} from 'node:readline';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -81,14 +81,29 @@ export async function validarCliSyncTls(roles){
   const rec=(await cli('reconciliar'))[0];assert.equal(rec.total,105);assert.equal(rec.pendenciasLocais,false);
   assert.equal((await cli('drenar'))[0].confirmados,0);
   console.log('CLI TLS: queda real de transporte, retry, 105 eventos em lotes, reconciliação e parada por SIGTERM; ms='+ (Date.now()-inicio));
+  // Central com o CHECK do main da23173 (reauditoria do PR 24, P2-DA23-01), que não conhece f2_tpo_decidir.
+  const tipos=readFileSync(join(root,'sql/sync-central.sql'),'utf8').match(/CHECK\(tipo IN \(([^)]*)\)\)/)[1].replace(",'f2_tpo_decidir'",'');
+  const nome=pg('-c',"SELECT conname FROM pg_constraint WHERE conrelid='w9_sync.evento'::regclass AND contype='c' AND pg_get_constraintdef(oid) LIKE '%provisionar_demo%'");
+  pg('-c','ALTER TABLE w9_sync.evento DROP CONSTRAINT '+nome+', ADD CONSTRAINT '+nome+' CHECK(tipo IN ('+tipos+'))');
+  const vazia=(await cli('drenar'))[0];assert.deepEqual([vazia.estado,vazia.tiposAusentesNoCentral],['sem_envio',['f2_tpo_decidir']],'o aviso vem antes do primeiro evento recusado');
+  env.W9_SYNC_CURSOR=join(dir,'outro.sqlite');
+  await assert.rejects(()=>cli('iniciar'),/W9_SYNC_CENTRAL_DESATUALIZADA/,'ativação nova é impedida');
+  assert.equal(existsSync(env.W9_SYNC_CURSOR),false);env.W9_SYNC_CURSOR=cursor;
+  db=openPostgres(sourceDsn);
+  transaction(db,()=>audit(db,{id:'coord',evento_id:evento},'f2_tpo_decidir','ap-ficticia',null,{decisao:'confirmar',sugerido:2}));
+  db.close();db=null;
+  for(let i=0;i<2;i++){const log=(await cli('drenar',2))[0];assert.deepEqual([log.estado,log.cursor.seq,log.pendente,log.backlog,log.bloqueio,log.tentativas,log.tiposAusentesNoCentral],['central_desatualizada',105,true,1,null,0,['f2_tpo_decidir']]);}
+  pg('-f',join(root,'sql/sync-central-migracao-f2.sql'));
+  const seguiu=(await cli('drenar'))[0];assert.deepEqual([seguiu.confirmados,seguiu.cursor.seq,seguiu.backlog,seguiu.tiposAusentesNoCentral],[1,106,0,undefined]);
+  console.log('CLI TLS: central antigo avisado antes do uso, ativação nova impedida, fila parada com aviso próprio e retomada depois da migração');
   db=openPostgres(sourceDsn);
   transaction(db,()=>audit(db,{id:'coord',evento_id:evento},'preparacao_grupo','cli-fixture-105',null,{id:'cli-fixture-105'}));
   db.close();db=null;
   pg('-c','CREATE POLICY cli_drift ON w9_sync.evento USING(true)');
-  try{const log=(await cli('drenar',2))[0];assert.equal(log.bloqueio,'PRIVILEGIOS');assert.equal(log.cursor.seq,105);assert.equal(log.backlog,1);}
+  try{const log=(await cli('drenar',2))[0];assert.equal(log.bloqueio,'PRIVILEGIOS');assert.equal(log.cursor.seq,106);assert.equal(log.backlog,1);}
   finally{pg('-c','DROP POLICY cli_drift ON w9_sync.evento');}
-  const bloqueado=(await cli('acompanhar',2))[0];assert.equal(bloqueado.estado,'quarentena');assert.equal(bloqueado.bloqueio,'PRIVILEGIOS');assert.equal(bloqueado.cursor.seq,105);
-  assert.equal(pg('-c',"SELECT count(*) FROM w9_sync.evento WHERE org='org-demo' AND evento='demo'"),'105');
+  const bloqueado=(await cli('acompanhar',2))[0];assert.equal(bloqueado.estado,'quarentena');assert.equal(bloqueado.bloqueio,'PRIVILEGIOS');assert.equal(bloqueado.cursor.seq,106);
+  assert.equal(pg('-c',"SELECT count(*) FROM w9_sync.evento WHERE org='org-demo' AND evento='demo'"),'106');
   console.log('CLI TLS: drift bloqueia checkpoint; reinício não libera fila; central preservada');
  }finally{
   child?.kill('SIGKILL');db?.close();fechar();if(server?.listening)await new Promise(r=>server.close(r));

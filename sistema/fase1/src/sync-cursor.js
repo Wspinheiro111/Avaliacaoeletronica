@@ -57,6 +57,8 @@ export async function sincronizarUm({source,cursor,secret,ingestao,agora=Date.no
  const e=cursor.reservar(source,secret,agora);if(!e)return {estado:'sem_envio'};
  let ack;try{ack=await ingestao(e);}catch(err){
   if(err?.code==='W9_SYNC_PRIVILEGIOS'){cursor.bloquear(e,'PRIVILEGIOS');return {estado:'quarentena'};}
+  // Só a migração do central resolve: a pendência fica como está e segue na próxima tentativa depois dela.
+  if(err?.code==='W9_SYNC_CENTRAL_DESATUALIZADA')return {estado:'central_desatualizada',tipos:err.tipos};
   cursor.falha(e,agora);return {estado:'retry'};
  }
  if(ack?.status==='conflito'||ack?.status==='negado'){cursor.bloquear(e,ack.codigo??'AUTORIDADE');return {estado:'quarentena'};}
