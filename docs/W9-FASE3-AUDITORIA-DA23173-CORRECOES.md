@@ -4,6 +4,10 @@ Auditoria própria do sistema inteiro no commit `da23173468edd8868f20630548f9755
 (P2) e 8 leves (P3). O Will autorizou em 22/12/2026 corrigir o grave e os quatro moderados em um PR rascunho, sem merge nem
 deploy. Os oito P3 continuam abertos.
 
+O GPT auditou o commit `03a9957` no mesmo dia: 8,3, reprovado para merge, com o 05 aberto, um achado novo (P2-DA23-01) e ressalvas
+no 02, 03, 04 e na migração. O que mudou por causa disso está na [segunda rodada](#segunda-rodada-reauditoria-do-gpt); as seções
+abaixo já descrevem o comportamento atual.
+
 No mesmo dia o Will fixou a regra: **"o sistema nunca deve retirar pontos, apenas sugerir"**. O levantamento do código achou um
 único lugar em que o sistema descontava sozinho: o TPO da tela 09. Os demais descontos são lançados por uma pessoa (avaliador
 na ficha, coordenação na prévia) e não mudaram, como também não mudaram as regras de cálculo do regulamento no motor protegido.
@@ -31,7 +35,7 @@ desconto entrava na classificação ao encerrar o cronômetro, sem ninguém conf
 **Banco.** Schema `w9_fase2` **v3**: uma tabela, uma função, quatro gatilhos e um índice novos, nada alterado. O servidor novo
 recusa o banco v2 e o servidor anterior recusa o v3. `deploy/importar.sh` faz backup, migra e confere as permissões, e se
 recupera de interrupção em qualquer ponto. **Volta atrás:** `sql/fase2-postgres-v3-reverter.sql`, recusado se houver decisão
-registrada; nesse caso, só com o backup. O CHECK do central (`sync-central-migracao-f2.sql`) ganhou o tipo novo e continua
+registrada; ver "Voltar atrás" em `sistema/fase3/deploy/README.md`. O CHECK do central (`sync-central-migracao-f2.sql`) ganhou o tipo novo e continua
 **preparado e não aplicado**.
 
 **Testes.** `fase2/test/tempo.test.js`, `coordenacao.test.js`, `cliente.test.js`, `postgres.e2e.mjs` (migrações, reversão, regras
@@ -43,14 +47,15 @@ do banco), `importar.e2e.mjs`, `sync-central.e2e.mjs` e `navegador.e2e.mjs`.
 
 **Agora.**
 
-- Encerrar abre uma confirmação com o tempo do toque, e é esse tempo que vale, não o da confirmação. O navegador manda só
-  quantos milissegundos se passaram (`confirmadoAposMs`, até 30 s); o relógio continua sendo o do servidor. Voltar não para o
-  cronômetro.
+- Encerrar abre uma confirmação com o tempo do toque, e é esse tempo que vale, não o da confirmação nem o da chegada do pedido. A
+  tela conta a partir do início e do relógio do servidor e devolve o tempo que mostrava (`tempoMs`). Voltar não para o cronômetro.
+- Encerrar e cancelar levam o `ciclo` que a pessoa viu. Se outra tela encerrou e retomou nesse meio-tempo, o servidor recusa com 409
+  `W9_FASE2_TEMPO_DESATUALIZADO` e a tela busca a situação atual.
 - Com o grupo selecionado no mapa, a coordenação pode **corrigir o tempo**, **retomar o cronômetro** (encerrado antes da hora,
   conta desde o início original) ou **anular** (cronômetro do grupo errado). Sempre com motivo.
 - Nada é apagado: o ciclo encerrado é cancelado e um novo ciclo registra o tempo certo; a auditoria guarda o tempo anterior. A
   decisão de TPO pertence ao encerramento antigo, então precisa ser tomada de novo. Sem tabela nem coluna nova.
-- API: `acao` aceita `corrigir` (`segundos`) e `retomar`, e `cancelar` vale para apresentação encerrada; os três exigem
+- API: `encerrar` exige `ciclo` e `tempoMs`, e `cancelar` em curso exige `ciclo`; `acao` aceita `corrigir` (`segundos`) e `retomar`, e `cancelar` vale para apresentação encerrada; os três últimos exigem
   `justificativa` e o `encerramento` visto (409 `W9_FASE2_TEMPO_DESATUALIZADO` se mudou).
 
 **Diferença da recomendação do relatório.** O segundo responsável não foi criado: muitos eventos têm uma só conta de
@@ -74,10 +79,10 @@ própria máquina, então o limite de 30 era do evento inteiro.
   conexão vinda da própria máquina, e a opção é recusada se o servidor escutar fora de loopback. Os dois `compose.vps.yml` ligam
   a opção; sem ela nada muda. IPv6 conta pelo prefixo /64.
 
-**A conferir no deploy.** O endereço que o Traefik da VPS informa não foi observado (o site publicado não foi testado). Se houver
-outro proxy ou CDN na frente, o endereço será o dele, e o efeito é só um limite compartilhado de falhas, nunca de logins certos.
+**Conferido pelo próprio deploy.** O endereço que o Traefik da VPS informa ainda não foi observado (o site publicado não foi
+testado). `fase3/deploy/conferir-proxy.mjs` responde isso no fim de cada publicação (ver a segunda rodada).
 
-**Testes.** `fase1/test/limite-login.test.js`, `fase2/test/servidor-integrado.test.js` e `fase3/test/servidor.test.js`.
+**Testes.** `fase1/test/limite-login.test.js`, `fase2/test/servidor-integrado.test.js`, `fase3/test/servidor.test.js` e `conferir-proxy.test.js`.
 
 ## 03 (P2): o sistema não voltava sozinho depois de queda do PostgreSQL
 
@@ -91,7 +96,7 @@ já de volta.
   pontos de entrada (`fase1/src/server.js`, `fase2/src/servidor-integrado.js`, `fase3/src/servidor.js`).
 - A conexão perdida continua nunca sendo reaberta no mesmo processo, e nenhuma gravação é repetida: uma gravação sem resposta pode
   ou não ter sido feita, e quem gravava confere antes de reenviar. As sessões ficam no banco e continuam valendo.
-- Enquanto o processo reinicia quem responde é o Traefik, com uma página em vez de JSON. As telas mostram "Servidor indisponível no
+- Enquanto o processo reinicia quem responde é o Traefik, com 404 ou 502 e sem JSON. As telas mostram "Servidor indisponível no
   momento" no lugar de um erro técnico. A regra da fase 1 não mudou: resposta HTTP, mesmo de erro, não abre a cópia offline.
 
 **Ensaio local** com o cluster PostgreSQL 16 parado por 7 s: o processo saiu 0,1 s depois da parada e o login voltou a
@@ -127,12 +132,83 @@ R$ 380,00 passava a constar com R$ 620,00 quando a tabela mudava. E quem pagou p
 
 **Pagamentos já confirmados.** Os registros antigos não têm o valor. Ele é refeito pelo que valia na hora da confirmação, com
 dados que também só aceitam inclusão: o número de dançarinos do último rascunho salvo antes dela e a versão da configuração
-vigente naquele instante (`reconstruido: true`). Um grupo já aprovado com diferença continua aprovado e a diferença aparece na
+vigente naquele instante (`reconstruido: true`). É um cálculo, **não a prova do valor recebido**, e as telas dizem isso. Um grupo já aprovado com diferença continua aprovado e a diferença aparece na
 conferência vigente.
 
 **Banco.** Nenhuma mudança de schema.
 
-**Testes.** `fase3/test/pagamento.test.js` (os sete falham no `da23173`) e `navegador.e2e.mjs`.
+**Testes.** `fase3/test/pagamento.test.js` (os sete da primeira rodada falham no `da23173`) e `navegador.e2e.mjs`.
+
+## Segunda rodada: reauditoria do GPT
+
+Cada ponto foi reproduzido no `03a9957` antes de mudar o código. Os oito P3 continuam fora.
+
+### 05: confirmação antiga encerrava o ciclo retomado, e a rede entrava no tempo
+
+**Causa.** O pedido de encerrar não dizia a qual ciclo se referia: com a caixa aberta numa tela, outra coordenação podia encerrar e
+retomar, e a confirmação antiga encerrava o ciclo novo. O mesmo valia para cancelar. E o tempo era "agora no servidor menos o tempo
+da confirmação", então a demora da rede entrava no tempo do grupo.
+
+**Correção.** Encerrar e cancelar levam o `ciclo` visto, conferido dentro da transação. O tempo gravado é o que a tela mostrava no
+toque, nunca maior que o decorrido no servidor. O pedido que chega mais de 60 s depois do toque (30 s de confirmação e 30 s de rede)
+é recusado e o cronômetro continua. A auditoria guarda `tempoMs` e `recebidoAposMs`. Uma tela aberta desde antes da atualização recebe
+"recarregue a página". A demora do painel até chegar à tela pode deixar o tempo mostrado um pouco menor que o real, nunca maior; vale
+o que a pessoa viu, e "corrigir o tempo" continua disponível.
+
+**Testes.** `fase2/test/tempo.test.js`, `coordenacao.test.js`, `rodada2.test.js`, `cliente.test.js`, `postgres.e2e.mjs` e `navegador.e2e.mjs` (duas telas
+de verdade, e rede atrasada). Os novos falham no `03a9957`.
+
+### P2-DA23-01: central sem a migração parava a fila
+
+**Causa.** O central com o CHECK antigo recusa `f2_tpo_decidir` só na gravação. O sincronizador tratava como falha de rede e repetia
+sem fim: tudo o que vinha depois ficava parado, sem aviso do motivo.
+
+**Correção.** O sincronizador lê no próprio central quais tipos ele aceita. Na ativação, recusa antes de criar o cursor. Em
+operação, avisa ao conectar, mesmo antes de o tipo novo aparecer; quando chega nele, para com estado próprio (`central_desatualizada`), sem quarentena e
+sem gastar tentativas, e segue do mesmo ponto depois da migração. O que é anterior continua sendo enviado. A ordem está em
+`W9-FASE2-FECHAMENTO-FASE1.md`: **central primeiro, servidor local depois**. A sincronização hoje é manual e nenhum deploy a liga; a migração do
+central continua preparada e **não aplicada**.
+
+**Testes.** `fase1/test/sync-falha-operacional.test.js`, `fase2/test/sync-central.e2e.mjs` (central com o CHECK antigo, fila parada e retomada) e
+o ensaio do CLI com PostgreSQL 17 e TLS (`fase1/scripts/validar-cli-sync-tls.mjs`).
+
+### 02: que endereço o Traefik entrega
+
+Ensaio com o `compose.vps.yml` real e o Traefik 3.8.3 e 3.4.0, inclusive aceitando cabeçalhos de qualquer cliente
+(`forwardedHeaders.insecure`): as falhas contaram por quem acessou, e o endereço inventado e o do proxy ficaram em zero. Na versão
+`da23173` a mesma conferência dá `FALHA` (todos juntos). `conferir-proxy.mjs` repete a prova na VPS no fim de cada deploy.
+**Testes.** `fase3/test/conferir-proxy.test.js` (duas formas certas, quatro configurações erradas e loopback).
+
+### 03: queda real e reinício do Docker
+
+Ensaio com o compose real: `docker restart` do banco, login de volta em 3,4 s; banco parado por 8 s, de volta em 16 s no total; `kill -9` no
+PostgreSQL, 14,5 s; reinício do serviço Docker inteiro, 3,9 s. O app foi reerguido pelo Docker todas as vezes. O ensaio mostrou que, com
+o container parado, o Traefik responde **404** e não 502, e a tela dizia "Falha 404". Agora toda resposta de erro sem JSON aparece como
+"Servidor indisponível no momento". **Testes.** `fase2/test/navegador.e2e.mjs` (404 e 502).
+
+### 04: valor calculado não é comprovante
+
+Onde o valor de um pagamento antigo foi refeito, as telas dizem "Valor pago (calculado)", explicam que não é prova do valor recebido e
+pedem para conferir o comprovante antes de cobrar diferença ou aprovar. A gestão mostra quanto do total é calculado, e o botão "Comprovante
+conferido: gravar R$ X" registra o valor de verdade. A lista da gestão ganhou `reconstruido`. As regras de aprovação não mudaram.
+**Testes.** `fase3/test/pagamento.test.js` e `navegador.e2e.mjs`.
+
+### Migração v2 -> v3 e volta atrás
+
+- `importar.sh` recusa migrar com o app conectado, antes do backup e de novo antes de mudar o schema.
+- Com as três fases no banco, o backup é o oficial (dump, inventário e sha256), aceito pela restauração certificada.
+- `dados-depois-do-backup.sh` lista o que se perderia ao voltar a um backup. O plano está em "Voltar atrás" no `sistema/fase3/deploy/README.md`.
+
+Ensaio completo com dados: migração, volta sem decisão de TPO (nada perdido), nova migração, volta recusada com decisão, lista do que
+se perderia (7 tabelas) e restauração certificada do backup num banco novo com as ferramentas da versão anterior (12/12), sem tocar no banco em uso.
+Depois, a versão anterior no ar sobre o banco restaurado (15/15) e a versão nova publicada de novo sobre ele (16/16, com a conferência do proxy).
+**Testes.** `fase2/test/importar.e2e.mjs` e `fase3/test/importar-fase3.e2e.mjs`.
+
+### O que só a VPS responde
+
+1. A saída de `conferir-proxy.mjs` com o Traefik real (o deploy mostra).
+2. Uma queda do banco e um reinício do Docker no servidor de verdade, em horário combinado.
+3. A janela da publicação, porque o sistema fica fora do ar durante a migração.
 
 ---
 
