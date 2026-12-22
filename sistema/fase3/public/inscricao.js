@@ -1,7 +1,7 @@
 // Tela 17 — portal da entidade: inscrição do grupo em 6 etapas, com conferência automática do regulamento.
 // A conferência mostrada é a do servidor (última versão salva). Edições locais ficam marcadas até salvar.
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, conferenciasDaAprovacao, lerArquivo, baixar, etiquetaDocumento,
-  ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, situacaoPagamento, linhasQuitacao, listaConferencia, conferenciasDaAprovacao, lerArquivo, baixar, etiquetaDocumento,
+  ROTULO_PAR, ROTULO_CATEGORIA } from './fase3.js';
 
 const PASSOS = ['Entidade', 'Modalidade', 'Grupo e dançarinos', 'Documentos', 'Pagamento', 'Conferir'];
 const subs = {}, subForm = {};
@@ -318,8 +318,9 @@ function cartaoSubstituicao(i) {
 
 function passoPagamento(i) {
   return h('div', { class: 'card' }, h('h2', {}, '5 · Pagamento'),
-    h('div', { class: 'resumo' }, ...[['Inscrição do grupo', reais(i.taxa.grupo)], [`Dançarinos (${i.taxa.dancarinos} × ${reais(i.taxa.porDancarino)})`, reais(i.taxa.porDancarino * i.taxa.dancarinos)], ['Total', reais(i.taxa.total)], ['Situação', ROTULO_PAGAMENTO[i.pagamento]]]
-      .map(([k, v]) => h('div', {}, h('span', {}, k), h('b', {}, v)))),
+    h('div', { class: 'resumo' }, ...[['Inscrição do grupo', reais(i.taxa.grupo)], [`Dançarinos (${i.taxa.dancarinos} × ${reais(i.taxa.porDancarino)})`, reais(i.taxa.porDancarino * i.taxa.dancarinos)], ['Total', reais(i.taxa.total)], ['Situação', situacaoPagamento(i)], ...linhasQuitacao(i)]
+      .map(([k, v, id]) => h('div', { 'data-valor': id ?? null }, h('span', {}, k), h('b', {}, v)))),
+    i.pagamento === 'confirmado' && i.quitacao.falta > 0 ? h('div', { class: 'aviso', id: 'diferenca' }, 'A taxa ficou maior que o valor já pago: faltam ' + reais(i.quitacao.falta) + '. ' + (i.situacao === 'aprovada' ? 'Combine com a organização.' : 'Pague a diferença e anexe o comprovante.')) : null,
     form.sujo ? h('div', { class: 'aviso' }, 'Salve o rascunho antes de anexar o comprovante.') : null,
     h('p', { class: 'muted', style: 'margin-top:8px' }, 'Anexe o comprovante. A organização confere e dá a baixa.'),
     seletor(i, 'comprovante_pagamento', null, 'comprovante'),
@@ -345,7 +346,7 @@ function lateral(i) {
       ...[['Entidade', i.entidade.nome], ['Região', i.entidade.regiao], ['Patrão', i.dados.patrao.nome || '—'], ['Instrutor', i.dados.instrutor.nome || '—'],
         ['Modalidade', i.modalidadeNome + ' · ' + (ROTULO_CATEGORIA[i.categoria] ?? i.categoria)], ['Situação', '']]
         .map(([k, v]) => h('div', {}, h('span', {}, k), k === 'Situação' ? etiqueta(i.situacao) : h('b', {}, v)))),
-    h('div', { class: 'card resumo' }, h('h2', {}, 'Taxas'), ...[['Inscrição do grupo', reais(i.taxa.grupo)], [`Dançarinos (${i.taxa.dancarinos} × ${reais(i.taxa.porDancarino)})`, reais(i.taxa.porDancarino * i.taxa.dancarinos)], ['Total', reais(i.taxa.total)]]
+    h('div', { class: 'card resumo' }, h('h2', {}, 'Taxas'), ...[['Inscrição do grupo', reais(i.taxa.grupo)], [`Dançarinos (${i.taxa.dancarinos} × ${reais(i.taxa.porDancarino)})`, reais(i.taxa.porDancarino * i.taxa.dancarinos)], ['Total', reais(i.taxa.total)], ...linhasQuitacao(i)]
       .map(([k, v]) => h('div', {}, h('span', {}, k), h('b', { id: k === 'Total' ? 'total' : null }, v))), h('p', { class: 'muted' }, 'Valores definidos pela organização do evento.')),
     h('div', { class: 'card resumo', id: 'pendencias' }, h('h2', {}, 'Pendências para concluir'),
       pend.length ? pend.map(x => h('div', {}, h('span', {}, x.rotulo), etiqueta(x.estado === 'bloqueio' ? 'bloqueio' : 'pendencia_item', x.estado === 'bloqueio' ? 'corrigir' : 'pendente'))) : h('div', {}, h('span', {}, 'Nenhuma'), etiqueta('ok', '✓'))),

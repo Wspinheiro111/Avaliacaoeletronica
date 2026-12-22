@@ -1,6 +1,6 @@
 // Tela 18 — gestão das inscrições pela organização: números, lista, análise com devolução e aprovação, baixa de pagamento,
 // prazos, contas das entidades e configuração das inscrições (prazos, taxas e regras por modalidade).
-import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, listaConferencia, conferenciasDaAprovacao, baixar,
+import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataHora, dataCurta, dataBr, etiqueta, etiquetaPagamento, situacaoPagamento, linhasQuitacao, listaConferencia, conferenciasDaAprovacao, baixar,
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 let painel = null, cfg = null, entidades = [], sel = null, detalhe = null, historico = [], mensagem = null, ocupado = false, geracao = 0, pinNovo = null, formCfg = null, aba = 'inscricoes';
@@ -58,7 +58,7 @@ function telaInscricoes() {
       h('td', {}, h('b', {}, i.entidade.nome)), h('td', {}, i.entidade.regiao), h('td', {}, i.modalidadeNome + ' · ' + (ROTULO_CATEGORIA[i.categoria] ?? i.categoria)),
       h('td', { class: 'num' }, String(i.dancarinos)),
       h('td', {}, i.documentosFaltando ? etiqueta('pendencia_item', i.documentosFaltando + ' faltando') : etiqueta('ok', 'ok')),
-      h('td', {}, etiqueta(i.pagamento)), h('td', {}, etiqueta(i.situacao)))));
+      h('td', {}, etiquetaPagamento(i.pagamento, i.falta)), h('td', {}, etiqueta(i.situacao)))));
   const p = painel.config.config.prazos;
   const prazos = h('div', { class: 'card resumo', id: 'prazos' }, h('h2', {}, 'Prazos'),
     ...[['Inscrição', p.inscricao], ['Substituição de dançarino', p.substituicao], ['Entrega da pesquisa de indumentária', p.pesquisaIndumentaria], ['Sorteio da ordem', p.sorteio]]
@@ -75,13 +75,15 @@ function analise() {
   const i = detalhe, emAnalise = i.situacao === 'em_analise';
   const sugestao = i.conferencia.itens.filter(x => x.estado !== 'ok').map(x => x.rotulo + (x.detalhe ? ': ' + x.detalhe : '')).join('. ');
   const texto = h('textarea', { id: 'mensagem-entidade', maxlength: 2000, disabled: !emAnalise || ocupado, placeholder: 'Mensagem à entidade (obrigatória para devolver)' }, emAnalise && sugestao ? sugestao + '.' : '');
-  const pag = (situacao, rotulo) => h('button', { type: 'button', class: 'sec', 'data-pagamento': situacao, disabled: ocupado || i.situacao === 'aprovada' || i.pagamento === situacao,
-    onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao, versao: i.versao }), 'Pagamento: ' + ROTULO_PAGAMENTO[situacao] + '.') }, rotulo);
+  // A confirmação leva o valor que está na tela: se a taxa mudou, o servidor recusa e a tela recarrega.
+  const falta = i.pagamento === 'confirmado' ? i.quitacao.falta : 0;
+  const pag = (situacao, rotulo, extra = {}) => h('button', { type: 'button', class: 'sec', 'data-pagamento': situacao, disabled: ocupado || i.situacao === 'aprovada' || (i.pagamento === situacao && !(situacao === 'confirmado' && falta)),
+    onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao, versao: i.versao, ...extra }), 'Pagamento: ' + ROTULO_PAGAMENTO[situacao] + (extra.valor === undefined ? '' : ' · ' + reais(extra.valor)) + '.') }, rotulo);
   return h('div', { style: 'display:grid;gap:16px' },
     h('div', { class: 'card', id: 'analise' }, h('h2', {}, i.entidade.nome + ' · análise'),
       h('div', { class: 'linha muted' }, i.modalidadeNome + ' · ' + (ROTULO_CATEGORIA[i.categoria] ?? i.categoria) + ' · ', etiqueta(i.situacao), ' · enviada ' + dataHora(i.enviado_em)),
       h('div', { class: 'resumo', style: 'margin-top:8px' }, ...[['Cidade / região / estado', `${i.entidade.cidade} · ${i.entidade.regiao} · ${i.entidade.estado}`], ['Patrão', i.dados.patrao.nome || '—'], ['Instrutor', i.dados.instrutor.nome || '—'],
-        ['Taxa', reais(i.taxa.total)], ['Pagamento', ROTULO_PAGAMENTO[i.pagamento]]].map(([k, v]) => h('div', {}, h('span', {}, k), h('b', {}, v)))),
+        ['Taxa', reais(i.taxa.total)], ['Pagamento', situacaoPagamento(i)], ...linhasQuitacao(i)].map(([k, v, id]) => h('div', { 'data-valor': id ?? null }, h('span', {}, k), h('b', {}, v)))),
       h('h2', { style: 'margin-top:12px' }, 'Conferência'), ...conferenciasDaAprovacao(i)),
     h('div', { class: 'card' }, h('h2', {}, 'Mensagem à entidade'), texto,
       h('div', { class: 'acoes', style: 'margin-top:10px' },
@@ -89,7 +91,7 @@ function analise() {
         h('button', { type: 'button', id: 'aprovar', disabled: !emAnalise || !i.conferencia.podeAprovar || ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }), 'Inscrição aprovada.') }, 'Aprovar inscrição')),
       emAnalise && !i.conferencia.podeAprovar ? h('p', { class: 'muted', style: 'margin-top:6px' }, 'Aprovar exige todos os itens da conferência em dia, inclusive o pagamento.') : null),
     h('div', { class: 'card' }, h('h2', {}, 'Pagamento e anexos'),
-      h('div', { class: 'acoes' }, pag('confirmado', 'Confirmar pagamento'), pag('isento', 'Isentar'), pag('pendente', 'Voltar a pendente')),
+      h('div', { class: 'acoes' }, pag('confirmado', falta ? 'Confirmar diferença de ' + reais(falta) : i.pagamento === 'confirmado' ? 'Pagamento confirmado' : 'Confirmar pagamento de ' + reais(i.taxa.total), { valor: i.taxa.total }), pag('isento', 'Isentar'), pag('pendente', 'Voltar a pendente')),
       h('div', { style: 'margin-top:10px;display:grid;gap:6px' }, i.anexos.length ? i.anexos.map(a => h('div', { class: 'linha' },
         h('button', { type: 'button', class: 'sec', onclick: () => baixar(a).catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓ ' + a.nome),
         h('span', { class: 'muted' }, (a.tipo === 'comprovante_pagamento' ? 'comprovante' : 'autorização · doc. ' + a.referencia + (a.identidade_atual === false ? ' (dados anteriores, não vale)' : '')) + ' · ' + Math.ceil(a.tamanho / 1024) + ' KB'))) : h('span', { class: 'muted' }, 'Sem anexos.'))),
@@ -97,7 +99,7 @@ function analise() {
       h('table', {}, h('tr', {}, ['#', 'Nome', 'Par', 'Nascimento', 'Documento'].map(t => h('th', {}, t))),
         i.dados.dancarinos.map((d, k) => h('tr', {}, h('td', {}, String(k + 1)), h('td', {}, d.nome), h('td', {}, ROTULO_PAR[d.par] ?? '—'), h('td', {}, dataBr(d.nascimento)), h('td', {}, d.documento)))),
       i.dados.musicos.length ? h('p', { class: 'muted', style: 'margin-top:8px' }, i.dados.musicos.map(m => m.nome + ' (' + m.instrumento + ')').join(' · ')) : null),
-    h('div', { class: 'card' }, h('h2', {}, 'Histórico'), h('table', { id: 'historico' }, historico.map(x => h('tr', {}, h('td', {}, dataHora(x.em)), h('td', {}, x.usuario), h('td', {}, x.acao.replace(/_/g, ' '), x.detalhe?.mensagem ? ': ' + x.detalhe.mensagem : ''))))));
+    h('div', { class: 'card' }, h('h2', {}, 'Histórico'), h('table', { id: 'historico' }, historico.map(x => h('tr', {}, h('td', {}, dataHora(x.em)), h('td', {}, x.usuario), h('td', {}, x.acao.replace(/_/g, ' '), x.detalhe?.mensagem ? ': ' + x.detalhe.mensagem : x.acao === 'pagamento' ? ': ' + (ROTULO_PAGAMENTO[x.detalhe.depois] ?? x.detalhe.depois) + (x.detalhe.valor === undefined ? '' : ' · ' + reais(x.detalhe.valor)) : ''))))));
 }
 
 function telaEntidades() {
@@ -154,5 +156,5 @@ function telaConfig() {
     h('div', { class: 'acoes', style: 'margin-top:12px' },
       h('button', { type: 'button', id: 'salvar-config', disabled: ocupado, onclick: () => acao(() => api('fase3/config', 'PUT', { versao: formCfg.base, config: formCfg.c }), 'Configuração salva.', () => { formCfg = null; }) }, vig ? 'Salvar nova versão' : 'Abrir inscrições'),
       h('button', { type: 'button', class: 'sec', disabled: ocupado, onclick: () => { formCfg = null; desenhar(); } }, 'Descartar alterações')),
-    h('p', { class: 'muted', style: 'margin-top:8px' }, 'Cada gravação cria uma nova versão; as inscrições passam a ser conferidas pela versão vigente. Inscrições aprovadas não mudam.'));
+    h('p', { class: 'muted', style: 'margin-top:8px' }, 'Cada gravação cria uma nova versão; as inscrições passam a ser conferidas pela versão vigente. Inscrições aprovadas não mudam. Se a taxa subir, quem já pagou e ainda não foi aprovado fica com a diferença pendente.'));
 }

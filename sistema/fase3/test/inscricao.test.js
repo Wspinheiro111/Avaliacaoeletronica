@@ -55,7 +55,7 @@ test('Inscrição: fluxo completo rascunho → envio → devolução → reenvio
   assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png'); assert.match(r.headers.get('content-disposition'), /^attachment/);
   assert.deepEqual(Buffer.from(r.dados), Buffer.from(PNG, 'base64'));
 
-  r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); i = r.dados;
+  r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, coord); i = r.dados;
   assert.equal(i.pagamento, 'confirmado'); assert.equal(i.conferencia.podeAprovar, true);
   r = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
   assert.equal(r.status, 200); i = r.dados; assert.equal(i.situacao, 'aprovada');

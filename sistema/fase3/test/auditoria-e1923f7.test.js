@@ -90,7 +90,7 @@ test('P2-E19-02: data de referência alterada depois do envio impede a aprovaç�
   r = await env.req('/api/fase3/inscricoes/' + i.id + '/anexos', 'POST', { tipo: 'autorizacao_menor', referencia: dados.dancarinos[1].documento, nome: 'aut.pdf', mime: 'application/pdf', conteudo: PDF, versao: i.versao }, e.token);
   assert.equal(r.status, 201); i = r.dados;
   i = (await env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
-  i = (await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, env.coord)).dados;
+  i = (await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, env.coord)).dados;
   assert.equal(i.conferencia.podeAprovar, true, 'premissa: antes da troca da referência a inscrição pode ser aprovada');
   // A organização corrige a data de referência para 2026-01-01: o nascimento de 2026-09-01 fica depois dela (idade −1).
   assert.equal((await env.req('/api/fase3/config', 'PUT', { versao: cfg.versao, config: configExemplo({ dataReferenciaIdade: '2026-01-01' }) }, env.coord)).status, 200);

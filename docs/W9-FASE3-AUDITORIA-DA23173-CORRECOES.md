@@ -104,6 +104,36 @@ operação, que também encerra o processo quando o banco trava sem cair.
 **Testes.** `fase1/test/queda-banco.test.js`; queda de conexão real nos dois `postgres.e2e.mjs` (ensaio em
 `fase2/test/queda-pg.js`: sem uso e no meio de uma gravação); `fase2/test/navegador.e2e.mjs`.
 
+## 04 (P2): valor pago não era gravado e mudava com a taxa
+
+**Antes.** Confirmar o pagamento guardava só a situação "pago". Os totais eram recalculados pela taxa do dia: um grupo que pagou
+R$ 380,00 passava a constar com R$ 620,00 quando a tabela mudava. E quem pagou por 4 dançarinos, foi devolvido e voltou com 8
+(taxa de R$ 460,00) era aprovado sem ninguém ver que faltavam R$ 80,00.
+
+**Agora.**
+
+- Confirmar grava o valor em centavos, a taxa que o formou, o valor anterior e a versão da configuração, no registro
+  `pagamento` do `f3_historico` (que só aceita inclusão). "Valor pago" nos totais e nas telas é sempre esse valor.
+- Se a taxa devida ficar maior que o valor pago (grupo cresceu ou tabela subiu), o item "Pagamento" da conferência vira
+  **pendência** com a conta ("pago R$ 380,00 de R$ 460,00, falta R$ 80,00"). A entidade ainda pode enviar; a organização só aprova
+  depois de **confirmar a diferença** ou isentar. As telas 17 e 18 mostram o valor pago e o que falta.
+- Se a taxa ficar menor, a tela mostra quanto foi pago a mais e nada bloqueia. O sistema não calcula devolução.
+- **Inscrição aprovada não muda.** Ela fica com a taxa da configuração com que foi aprovada, então mudar a tabela depois não gera
+  cobrança nova.
+- A tela manda o valor que a pessoa viu ao confirmar. Se a taxa mudou nesse meio-tempo, o servidor recusa com 409
+  `W9_FASE3_CONFLITO` e a tela recarrega com o valor novo.
+- API: `POST /api/fase3/inscricoes/:id/pagamento` exige `valor` (centavos) com `confirmado` e só nele; a inscrição ganhou `quitacao`
+  (`devido`, `pago`, `falta`, `aMais`, `confirmado_em`, `reconstruido`) e a lista da gestão ganhou `pago` e `falta`.
+
+**Pagamentos já confirmados.** Os registros antigos não têm o valor. Ele é refeito pelo que valia na hora da confirmação, com
+dados que também só aceitam inclusão: o número de dançarinos do último rascunho salvo antes dela e a versão da configuração
+vigente naquele instante (`reconstruido: true`). Um grupo já aprovado com diferença continua aprovado e a diferença aparece na
+conferência vigente.
+
+**Banco.** Nenhuma mudança de schema.
+
+**Testes.** `fase3/test/pagamento.test.js` (os sete falham no `da23173`) e `navegador.e2e.mjs`.
+
 ---
 
 `docs/ESPECIFICACAO.md` ainda diz "Desconto de tempo (TPO) automático pelo cronômetro": vale a regra acima.

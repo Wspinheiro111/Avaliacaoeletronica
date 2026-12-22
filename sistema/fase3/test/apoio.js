@@ -122,7 +122,7 @@ export async function iniciar(t) {
     let r = await req('/api/fase3/inscricoes', 'POST', { modalidade, categoria }, e.token); let i = r.dados;
     r = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(4, docBase), versao: i.versao }, e.token); i = r.dados; docBase += 10;
     r = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token); i = r.dados;
-    r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); i = r.dados;
+    r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, coord); i = r.dados;
     r = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
     if (r.status !== 200) throw Error('aprovar: ' + JSON.stringify(r.dados));
     return { ...e, inscricao: r.dados };
