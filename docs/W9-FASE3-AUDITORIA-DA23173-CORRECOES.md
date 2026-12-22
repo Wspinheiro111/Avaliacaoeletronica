@@ -67,6 +67,7 @@ própria máquina, então o limite de 30 era do evento inteiro.
 
 - Só falha conta. A tentativa é registrada antes de conferir o PIN, para pedidos simultâneos não passarem do limite, e devolvida
   ao endereço quando o login dá certo. Um login certo não apaga as falhas anteriores do endereço.
+- Insistir numa conta já travada não confere PIN e também não gasta o limite do endereço.
 - Limite por endereço: 100 falhas em 10 minutos, porque a rede do evento costuma sair por um endereço só. O limite por conta
   continua em 5 falhas (o achado 07, P3, continua aberto).
 - Com `W9_PROXY_CONFIAVEL=1` o endereço é a última entrada de `X-Forwarded-For`, a que o proxy escreve. O cabeçalho só vale em

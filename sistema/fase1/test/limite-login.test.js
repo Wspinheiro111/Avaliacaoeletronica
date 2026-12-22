@@ -45,6 +45,14 @@ test('Limite por conta continua em 5 falhas, também com logins certos de outras
  assert.equal(await entrar('a1',pins[0]),429);
 });
 
+test('Insistir numa conta travada não gasta o limite do endereço: quem está na mesma rede continua entrando',async t=>{
+ const {entrar,falhas}=await subir(t);
+ for(let i=0;i<5;i++)assert.equal(await entrar('a1','000000'),401);
+ for(let i=0;i<8;i++)assert.equal(await entrar('a1',pins[0]),429);
+ assert.equal(falhas('127.0.0.1'),5);
+ assert.equal(await entrar('a2',pins[1]),200);
+});
+
 test('Atrás do proxy local, o bloqueio de um endereço não alcança os outros',async t=>{
  const {entrar,falhas,forcar}=await subir(t,{proxyConfiavel:true});
  assert.equal(await entrar('nao-existe','000000','203.0.113.7'),401);

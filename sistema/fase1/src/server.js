@@ -78,10 +78,9 @@ export function createApp({db,secret,tls=null,proxyConfiavel=false}){
     db.prepare('DELETE FROM tentativa_login WHERE desde<=?').run(t-LOGIN_JANELA_MS);
     const bump=db.prepare('INSERT INTO tentativa_login VALUES(?,?,1) ON CONFLICT(chave) DO UPDATE SET quantidade=tentativa_login.quantidade+1');
     const count=k=>get('SELECT quantidade FROM tentativa_login WHERE chave=?',k)?.quantidade||0;
-    if(count(chaveEndereco)>=LOGIN_MAX_ENDERECO)return false;
-    bump.run(chaveEndereco,t);
-    if(count(chaveConta)>=LOGIN_MAX_CONTA)return false;
-    bump.run(chaveConta,t);
+    // Insistir numa conta já travada não confere PIN nenhum, então também não gasta o limite do endereço.
+    if(count(chaveEndereco)>=LOGIN_MAX_ENDERECO||count(chaveConta)>=LOGIN_MAX_CONTA)return false;
+    bump.run(chaveEndereco,t);bump.run(chaveConta,t);
     return true;
    });
    if(!allowed)fail(429,'Muitas tentativas; aguarde 10 minutos');
