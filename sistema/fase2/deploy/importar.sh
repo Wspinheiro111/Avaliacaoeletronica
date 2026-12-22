@@ -13,11 +13,12 @@ if [ -f "$D/importado" ]; then
   # Banco já importado. Leva o schema w9_fase2 ao v3 conferindo o estado COMPLETO, não só a existência de uma tabela:
   #   1) faltam as tabelas da D3 (v2) ou a das decisões de TPO (v3)? Faz ANTES o backup completo do banco (pg_dump formato
   #      custom, 0600, volume privado `dados`, conferido com pg_restore -l) e aplica SÓ as migrações aditivas que faltam,
-  #      na ordem (o runtime v3 recusa bancos v1 e v2 pelo manifesto);
+  #      na ordem (o runtime v3 recusa bancos v1 e v2 pelo manifesto). Só com o sistema PARADO: com o runtime conectado o
+  #      script recusa antes do backup, porque o que fosse gravado entre o backup e a migração ficaria fora do backup;
   #   2) o papel de runtime tem SELECT/INSERT nas tabelas acrescentadas e USAGE nas sequências? Se não, reaplica as
   #      permissões, que são idempotentes (só concedem). Assim uma interrupção em qualquer ponto é recuperada na próxima
   #      execução. Nenhum dado é apagado nem alterado.
-  # Voltar ao código anterior exige sql/fase2-postgres-v3-reverter.sql (só enquanto não houver decisão de TPO) ou o backup.
+  # Voltar ao código anterior: ver "Voltar atrás" em sistema/fase3/deploy/README.md.
   existem() { P -At -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='w9_fase2' AND c.relkind='r' AND c.relname IN ($1)"; }
   V2="$(existem "'f2_reabertura','f2_ficha_versao'")"; V3="$(existem "'f2_tpo_decisao'")"
   case "$V2$V3" in
@@ -25,12 +26,24 @@ if [ -f "$D/importado" ]; then
     *) echo 'Schema w9_fase2 em estado parcial (tabelas da D3 ou de TPO incompletas); intervenção manual necessária.' >&2; exit 1;;
   esac
   FEITO=''
+  parado() {
+    N="$(P -At -c "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='w9_runtime'")"
+    [ "$N" = "0" ] || { echo "O sistema está no ar ($N conexão(ões) do runtime). Pare o app (docker compose stop app) e rode de novo. O schema não foi mudado." >&2; exit 1; }
+  }
   if [ "$V3" = "0" ]; then
+    parado
     mkdir -p "$D/backups"
-    B="$D/backups/antes-fase2-v3-$(date -u +%Y%m%dT%H%M%SZ).dump"
-    pg_dump -Fc -f "$B" "$PGDATABASE"
-    pg_restore -l "$B" > /dev/null
-    echo "Backup feito antes de mudar o banco: $(basename "$B") ($(wc -c < "$B") bytes)."
+    if [ "$(P -At -c "SELECT count(*) FROM pg_namespace WHERE nspname='w9_fase3'")" = "1" ]; then
+      # Com as três fases no banco: backup oficial (dump, inventário e sha256), aceito pela recuperação certificada.
+      echo 'Backup feito antes de mudar o banco:'
+      sh "$S/sistema/fase3/deploy/fazer-backup.sh" "$D/backups"
+    else
+      B="$D/backups/antes-fase2-v3-$(date -u +%Y%m%dT%H%M%SZ).dump"
+      pg_dump -Fc -f "$B" "$PGDATABASE"
+      pg_restore -l "$B" > /dev/null
+      echo "Backup feito antes de mudar o banco: $(basename "$B") ($(wc -c < "$B") bytes)."
+    fi
+    parado
     [ "$V2" = "2" ] || P -f "$S/sistema/fase2/sql/fase2-postgres-migracao-v1-v2.sql"
     P -f "$S/sistema/fase2/sql/fase2-postgres-migracao-v2-v3.sql"
     FEITO='migrado'

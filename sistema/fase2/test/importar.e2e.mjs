@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, readdirSync, existsSync, statSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
@@ -66,11 +66,23 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.match(importar(), /nada a fazer/);
   });
 
-  test('importar.sh leva ao v3 o banco v2 da demonstração publicada: backup conferido ANTES, migração, permissões e marcador', () => {
+  test('importar.sh leva ao v3 o banco v2 da demonstração publicada: só com o app parado, backup conferido ANTES, migração, permissões e marcador', async () => {
     demo('-c', 'DROP SCHEMA w9_fase2 CASCADE');
     demo('-f', arq('./fixtures/fase2-postgres-v1.sql'));
     demo('-f', arq('../sql/fase2-postgres-migracao-v1-v2.sql'));
     demo('-c', permissoesV1);
+    // Reauditoria do PR 24: com o runtime conectado, o que fosse gravado entre o backup e a migração ficaria fora do backup.
+    // O script recusa antes de fazer o backup e antes de mudar o schema; sem a conexão, segue.
+    demo('-c', "ALTER ROLE w9_runtime LOGIN PASSWORD 'so_teste'");
+    const conectados = () => Number(adminPostgres(`SELECT count(*) FROM pg_stat_activity WHERE datname='${nomeDemo}' AND usename='w9_runtime'`));
+    const esperarConexoes = async n => { for (let i = 0; i < 100 && conectados() !== n; i++) await new Promise(r => setTimeout(r, 100)); assert.equal(conectados(), n); };
+    const app = spawn('psql', ['-X', '-q', '-d', nomeDemo], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, PGUSER: 'w9_runtime', PGPASSWORD: 'so_teste' } });
+    try {
+      await esperarConexoes(1);
+      assert.throws(() => importar(), e => e.status === 1 && /O sistema está no ar \(1 conexão/.test(e.stderr?.toString() ?? '') && /schema não foi mudado/.test(e.stderr.toString()));
+      assert.equal(temV3(), false, 'schema como estava'); assert.deepEqual(backups(), [], 'nenhum backup de um banco em uso');
+    } finally { app.stdin.end(); }
+    await esperarConexoes(0);
     // Sem backup não há migração: pg_dump falhando encerra o script com o banco como estava.
     const bin = mkdtempSync(join(tmpdir(), 'w9-bin-'));
     try {

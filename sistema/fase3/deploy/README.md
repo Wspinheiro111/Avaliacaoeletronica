@@ -1,14 +1,71 @@
 # Deploy da fase 3 na VPS (demonstração sintética)
 Ver `docs/W9-FASE3-POSTGRES-E-DEPLOY.md`. `compose.vps.yml` substitui o compose da fase 2 no projeto `avaliacao-sistema`
 (mesmos volumes). `importar-fase3.sh` faz backup do banco e aplica só o que falta (fase 1 v9, schema `w9_fase3`, `w9_fase3` v2), confere e completa as permissões do runtime e só então grava os marcadores (pode ser repetido depois de uma interrupção); `verificar-no-ar.mjs` roda a
-verificação da fase 2 e as rotas da fase 3. Segredos continuam só no volume `dados`; nada é impresso.
+verificação da fase 2, as rotas da fase 3 e, com o endereço público, a conferência do proxy (abaixo). Segredos continuam só no volume `dados`; nada é impresso.
+
+## Endereço de quem acessa atrás do Traefik
+
+O limite de logins conta as falhas pelo endereço que o Traefik informa. `conferir-proxy.mjs` prova isso no servidor publicado e
+roda sozinho no fim do deploy (serviço `verificar`). Para repetir à mão, na própria VPS:
+
+```
+node conferir-proxy.mjs /w9/dados https://avaliacao.w9sistemas.com.br
+```
+
+Ele faz uma tentativa de login de uma conta que não existe, com um `X-Forwarded-For` inventado, e lê no banco em qual contador
+ela caiu. Não usa conta real e a contagem expira em 10 minutos.
+
+| Saída | Significado | O que fazer |
+|---|---|---|
+| `OK` (0) | Conta por quem acessa e ignora endereço inventado | nada |
+| `FALHA` (1) | Todos contam juntos, ou vale o endereço que o cliente inventa | conferir `W9_PROXY_CONFIAVEL=1` e o Traefik antes do evento |
+| `INCONCLUSIVO` (2) | Outro proxy ou CDN na frente, ou o site não respondeu | descobrir quem está na frente; até lá o limite é compartilhado |
+
+Nos dois últimos casos o sistema continua no ar e logins certos nunca contam; só o limite de falhas fica compartilhado ou contornável.
 
 ## Queda do PostgreSQL
 
 Se o banco reinicia ou a conexão cai, o processo da aplicação sai com erro e o Docker (`restart: unless-stopped`) sobe outro. Com o
 banco fora, cada subida falha e o Docker tenta de novo com intervalo crescente (até cerca de 1 minuto); nada precisa ser feito à
-mão. Nesse intervalo o Traefik responde 502 e as telas mostram "Servidor indisponível". Gravações sem resposta não são repetidas
-pelo sistema: quem gravava confere e reenvia.
+mão. Nesse intervalo quem responde é o Traefik, com 404 (container parado, a rota some) ou 502 (container subindo), e as telas mostram
+"Servidor indisponível" nos dois casos. Gravações sem resposta não são repetidas pelo sistema: quem gravava confere e reenvia.
+
+## Publicar a versão que leva o banco ao v3 (`w9_fase2`)
+
+A versão nova recusa o banco v2 e a anterior recusa o v3, então a troca é feita com o sistema fora do ar, fora de horário de prova.
+
+1. Publicar o compose com o novo `W9_REF`. O Compose para o app antigo antes de `importar` rodar. Se ainda houver conexão do app,
+   `importar.sh` recusa ("O sistema está no ar") antes do backup e sem mudar nada: assim nada é gravado entre o backup e a migração.
+2. `importar.sh` faz o backup oficial em `dados/backups` (dump, inventário e sha256), migra e confere as permissões. Copie os três
+   arquivos para fora da VPS.
+3. `verificar` roda no fim. Só libere o uso com todas as linhas em `OK`.
+
+Se `importar` recusar ou falhar, o app novo não sobe e o antigo já foi parado. Com o banco ainda no v2, publique de novo o `W9_REF`
+anterior, ou feche a conexão que sobrou (`docker compose stop app`) e repita.
+
+## Voltar atrás
+
+Pare o app (`docker compose stop app`) e escolha pelo que foi gravado depois da troca:
+
+**A. Nenhuma decisão de TPO registrada** (situação normal logo depois da troca). Nada se perde:
+
+1. fazer um backup novo (`fazer-backup.sh`);
+2. rodar `sistema/fase2/sql/fase2-postgres-v3-reverter.sql` como administrador. Ele só remove a tabela nova, e recusa se houver decisão;
+3. publicar o `W9_REF` anterior.
+
+**B. Já há decisão de TPO.** O script recusa, porque a decisão é histórico de pontuação. O caminho é **corrigir para a frente**, com
+uma versão nova sobre o banco v3. Voltar ao backup só em último caso, porque descarta tudo o que foi gravado depois dele:
+
+1. listar o que se perderia: `PGDATABASE=w9_demo_sistema deploy/dados-depois-do-backup.sh <pasta>/w9-<UTC>.inventario`. Compara tabela
+   por tabela com o backup, só lê, e termina com código 0 (nada mudou), 3 (lista o que mudou) ou 1 (não deu para comparar, trate como perda);
+2. mostrar a lista ao responsável pelo evento. Sem a decisão dele, parar aqui;
+3. fazer um backup do estado atual (v3) e guardar fora da VPS;
+4. restaurar o backup v2 num banco **novo**, com `restaurar-backup.sh` da versão **anterior** (ela confere o manifesto v2). O banco em
+   operação não é escrito e continua disponível para consulta;
+5. trocar os nomes, como administrador conectado ao banco `postgres`: `ALTER DATABASE w9_demo_sistema RENAME TO w9_demo_sistema_v3;` e
+   `ALTER DATABASE <restaurado> RENAME TO w9_demo_sistema;`. O compose migra e confere sempre `w9_demo_sistema`; apontar só
+   `W9_DATABASE_URL` para outro nome faria a próxima publicação migrar o banco errado;
+6. publicar o `W9_REF` anterior. O que estava na lista precisa ser lançado de novo; o banco `_v3` fica guardado e a troca de nomes pode ser desfeita.
 
 ## Backup e recuperação oficial (PostgreSQL 16, auditoria geral P2-GERAL-12)
 
@@ -49,8 +106,8 @@ Conectado como proprietário dos schemas (PGHOST/PGUSER/PGPASSWORD do administra
    nome e mesmo conteúdo noutra instância é recusado). A marca é apagada no fim. Depois, runtime real como o papel de runtime: manifestos das fases 1, 2 e 3, auditoria HMAC de fichas, classificações e
    manifestos com a chave do evento ("chave comprovada" só com ao menos um registro assinado conferido; sem nenhum, o
    relatório diz que a chave NÃO foi comprovada), escritor único, páginas e API (`deploy/verificar-restauracao.mjs`);
-7. relatório. **Voltar à operação é manual**: apontar `W9_DATABASE_URL` para o banco novo, reiniciar e conferir com
-   `verificar-no-ar.mjs`. Num servidor novo, crie antes os papéis (proprietário e `w9_runtime`).
+7. relatório. **Voltar à operação é manual**: com o app parado, trocar os nomes dos bancos (ver "Voltar atrás", B.5), publicar e
+   conferir com `verificar-no-ar.mjs`. Num servidor novo, crie antes os papéis (proprietário e `w9_runtime`).
 
 Teste automatizado ponta a ponta (positivo, emergencial e recusas: dump truncado ou adulterado, sem manifesto, sem
 inventário, manifesto incompleto, arquivos trocados entre backups, papel diferente da DSN, banco existente, inventário

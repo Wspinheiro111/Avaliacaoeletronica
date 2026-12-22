@@ -144,3 +144,32 @@ test('P2-GERAL-04: parada depois das permissões e antes do marcador: a execuç�
   const r = importar(amb);
   assert.equal(r.status, 0, r.saida); assert.ok(permissoesOk(amb)); assert.ok(marcador(amb)); assert.equal(backups(amb), 1);
 });
+
+// Reauditoria do PR 24 (migração v2 -> v3): com as três fases no banco, o backup feito antes da migração é o OFICIAL
+// (dump, inventário e sha256), e deploy/dados-depois-do-backup.sh diz o que se perderia ao voltar a ele.
+test('Migração v2 -> v3 com as três fases: backup oficial antes de mudar o banco, e lista do que foi gravado depois dele', opcoes, async t => {
+  const amb = await ambiente(t);
+  assert.equal(importar(amb).status, 0);
+  const pasta = join(amb.dados, 'backups'), antes = new Set(readdirSync(pasta));
+  psql(amb.banco, '-f', join(RAIZ, 'sistema/fase2/sql/fase2-postgres-v3-reverter.sql')); // banco como o da versão publicada (v2)
+  const sh = (script, ...args) => { const r = spawnSync('sh', [join(RAIZ, 'sistema', script), ...args], { encoding: 'utf8', env: { ...process.env, PGDATABASE: amb.banco, W9_DADOS: amb.dados, W9_SRC: RAIZ } }); return { status: r.status, saida: r.stdout + r.stderr }; };
+  writeFileSync(join(amb.dados, 'preparado'), 'teste\n');
+  const r = sh('fase2/deploy/importar.sh');
+  assert.equal(r.status, 0, r.saida); assert.match(r.saida, /migrado e permissões reaplicadas/);
+  const novos = readdirSync(pasta).filter(n => !antes.has(n)).sort();
+  assert.deepEqual(novos.map(n => n.replace(/^w9-\d{8}T\d{6}Z/, '')), ['.dump', '.inventario', '.sha256'], novos.join(', '));
+  execFileSync('sha256sum', ['-c', '--status', novos[2]], { cwd: pasta });
+  const inventario = join(pasta, novos[1]), depois = () => sh('fase3/deploy/dados-depois-do-backup.sh', inventario);
+  assert.doesNotMatch(readFileSync(inventario, 'utf8'), /f2_tpo_decisao/, 'o backup é do banco ANTES da v3');
+  // Só a tabela nova, vazia, foi criada: nada se perde ao voltar.
+  let d = depois(); assert.equal(d.status, 0, d.saida); assert.match(d.saida, /Nenhum dado gravado depois do backup/);
+  // Um registro novo depois do backup aparece com a contagem dos dois lados.
+  const n = Number(psql(amb.banco, '-c', 'SELECT count(*) FROM w9_fase2.f2_config_evento'));
+  psql(amb.banco, '-c', "INSERT INTO w9_fase2.f2_config_evento(evento_id,versao,payload,hash,usuario_id,criado_em) SELECT evento_id,1,'{}',encode(sha256(convert_to('{}','UTF8')),'hex'),id,'2026-12-22T00:00:00Z' FROM w9_avaliacao.usuario ORDER BY id LIMIT 1");
+  d = depois(); assert.equal(d.status, 3, d.saida);
+  assert.ok(d.saida.includes(`w9_fase2.f2_config_evento: linhas no backup: ${n}; agora: ${n + 1}`), d.saida);
+  assert.equal(d.saida.trim().split('\n').length, 2, 'só o que mudou é listado: ' + d.saida);
+  // Inventário desconhecido: não compara e não diz que está tudo bem.
+  writeFileSync(join(amb.dados, 'outro'), 'x\n'); d = sh('fase3/deploy/dados-depois-do-backup.sh', join(amb.dados, 'outro'));
+  assert.equal(d.status, 1); assert.match(d.saida, /formato desconhecido/);
+});

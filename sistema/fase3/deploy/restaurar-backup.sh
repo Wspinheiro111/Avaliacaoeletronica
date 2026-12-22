@@ -179,4 +179,4 @@ if [ "$MODO" = emergencial ]; then
   exit 10
 fi
 echo "RESTAURAÇÃO CONFERIDA (certificada: manifesto e inventário): banco $NOVO apto. Voltar à operação é manual:"
-echo "aponte W9_DATABASE_URL para $NOVO, reinicie o serviço e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."
+echo "com o app parado, troque os nomes dos bancos (deploy/README.md, 'Voltar atrás'), publique e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."
