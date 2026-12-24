@@ -68,6 +68,7 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
   // Um cálculo do painel por evento e intervalo, compartilhado por todas as conexões ao vivo,
   // para não bloquear o servidor local (que também recebe os envios dos tablets).
   const cache = new Map();
+  const toques = new Map(); // toques em "Encerrar" ainda não confirmados (coordenacao.js)
   const painelCompartilhado = u => {
     const c = cache.get(u.evento_id);
     if (c && performance.now() - c.em < intervaloMs * 0.9) return c.painel;
@@ -199,7 +200,12 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       if (m === 'GET' && rf) return enviar(res, 200, leitura(() => fichaParaReconfirmar(db, u, secret, rf[1]))), true;
       if (m === 'POST' && rb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => reabrirFicha(db, x, verificar, rb[1], b))), true; }
       if (m === 'POST' && rs) { const b = await corpo(req, 128000); return enviar(res, 200, escrever(req, u, x => reassinarFicha(db, x, secret, rs[1], b))), true; }
-      if (m === 'POST' && tb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => acaoTablado(db, x, tb[1], b))), true; }
+      // O toque não grava nada: não espera a vez de escrita, para o servidor anotar a chegada sem demora.
+      if (m === 'POST' && tb) {
+        const b = await corpo(req);
+        if (b?.acao === 'tocar') return enviar(res, 202, leitura(() => acaoTablado(db, usuarioDaSessao(db, req), tb[1], b, toques))), true;
+        return enviar(res, 201, escrever(req, u, x => acaoTablado(db, x, tb[1], b, toques))), true;
+      }
       if (m === 'POST' && tp) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => decidirTpo(db, x, tp[1], b))), true; }
       fail(404, 'Não encontrado');
     } catch (e) {

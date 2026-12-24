@@ -22,7 +22,7 @@ const TIPOS = ['rodeio', 'enart'];
 // Cronômetro: sem tempo medido ("aguardando"/"cancelado") só há o estado; com tempo medido ("em_curso"/"encerrado")
 // a tela lê segundos, limiteSegundos, tpoSugerido e, depois de encerrado, a situação da decisão da coordenação (tpo).
 const medido = t => contagem(t.segundos) && ouNulo(t.limiteSegundos, x => contagem(x) && x > 0) && ouNulo(t.tpoSugerido, x => num(x) && x >= 0) && lista(t.dancasEspeciais) && t.dancasEspeciais.every(texto)
-  && (t.correcao === undefined || texto(t.correcao));
+  && (t.correcao === undefined || texto(t.correcao)) && (t.ressalva === undefined || texto(t.ressalva));
 export const SITUACOES_TPO = ['nao_apurado', 'sem_excesso', 'pendente', 'confirmado', 'afastado'];
 const tpoOk = t => texto(t.encerramento) && obj(t.tpo) && SITUACOES_TPO.includes(t.tpo.estado)
   && (!['pendente', 'confirmado', 'afastado'].includes(t.tpo.estado) || (num(t.tpoSugerido) && t.tpoSugerido > 0))

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { dancasDoAno } from '../../../src/dancas.js';
 import { DANCAS_TEMPO_ESPECIAL, limiteDaApresentacao, tempoEspecialMinutos } from '../src/tempo.js';
 import { validarConfiguracao, derivados } from '../src/rodeio.js';
+import { acaoTablado } from '../src/coordenacao.js';
 import { iniciar, criarBanco, novaApresentacao, enviarTodas, configRodeio, catalogoEnart, dancou, cronometroVisto } from './apoio.js';
 
 const COMUNS = ['Balaio', 'Chimarrita', 'Rilo'], ESPECIAL = ['Balaio', 'Chimarrita', 'Pau de Fitas'];
@@ -158,6 +159,86 @@ test('Encerrar: vale o tempo que a tela mostrou no toque; a confirmação e o at
   assert.equal((await tab({ acao: 'iniciar' }, outra)).status, 201);
   assert.equal((await tab({ acao: 'encerrar', ciclo: 1, tempoMs: 600e3 }, outra)).status, 201);
   const o = (await linha(outra)).tablado; assert.ok(o.segundos <= 2 && Date.parse(o.fim) <= Date.now());
+});
+
+// Reauditoria do PR 24, terceira rodada (05): a hora do toque nasce no aparelho. O servidor anota quando soube dela e diz quando não pôde conferir.
+test('Toque avisado na hora: o servidor confere pela chegada, a confirmação não troca o tempo e a demora de quem confirma não gera ressalva', async t => {
+  const { env, linha } = await cenario(t);
+  const m = await novaApresentacao(env, 'Toque', { dancas: COMUNS }), tab = (b, tk = env.tokens.coord) => env.req('/api/fase2/tablado/' + m.id, 'POST', b, tk);
+  const linhas = () => env.db.prepare('SELECT count(*) n FROM f2_tablado').get().n, trilha = () => env.db.prepare("SELECT count(*) n FROM auditoria WHERE acao LIKE 'f2_tablado_%'").get().n;
+  const inicio = Date.now() - 1190e3;
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(m.id, new Date(inicio).toISOString());
+  const visto = await cronometroVisto(env), antes = [linhas(), trilha()];
+  for (const tk of ['a1', 'rev-interpretacao']) assert.equal((await tab({ acao: 'tocar', ...visto }, env.tokens[tk])).status, 403, tk);
+  assert.equal((await tab({ acao: 'tocar', ...visto }, null)).status, 401);
+  for (const b of [{ ciclo: 1 }, { ciclo: 1, tempoMs: -1 }, { tempoMs: 5 }]) assert.equal((await tab({ acao: 'tocar', ...b })).status, 400, JSON.stringify(b));
+  assert.equal((await tab({ acao: 'tocar', ...visto, ciclo: 2 })).status, 409);
+  const r = await tab({ acao: 'tocar', ...visto });
+  assert.equal(r.status, 202, JSON.stringify(r.dados)); assert.deepEqual(r.dados, { acao: 'tocar', ...visto });
+  assert.deepEqual([linhas(), trilha()], antes, 'o toque não grava e não encerra'); assert.equal((await linha(m)).tablado.estado, 'em_curso');
+  await new Promise(ok => setTimeout(ok, 3300)); // a pessoa lê a caixa por mais tempo que a folga do servidor
+  assert.equal((await tab({ acao: 'encerrar', ...visto })).status, 201);
+  const l = (await linha(m)).tablado, aud = JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar'").get().depois);
+  assert.equal(l.fim, new Date(inicio + visto.tempoMs).toISOString()); assert.equal('ressalva' in l, false);
+  assert.equal(aud.conferido, true); assert.ok(aud.recebidoAposMs >= 3300 && aud.toqueAposMs < 3000, JSON.stringify(aud));
+});
+
+// O servidor é chamado direto para mover o relógio do início sem esperar de verdade.
+test('Sem prova do toque o tempo vale do mesmo jeito, com ressalva; trocar o tempo depois do toque também gera ressalva', async t => {
+  const { env, linha } = await cenario(t);
+  const coord = env.db.prepare("SELECT * FROM usuario WHERE id='coord'").get(), toques = new Map();
+  let n = 0;
+  const caso = async (haMs, avisar, tempoMs) => {
+    const m = await novaApresentacao(env, 'Caso ' + (++n), { dancas: COMUNS }), inicio = Date.now() - haMs;
+    env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES(?,'demo',?,1,'iniciar','coord',?)").run('i' + n, m.id, new Date(inicio).toISOString());
+    if (avisar != null) acaoTablado(env.db, coord, m.id, { acao: 'tocar', ciclo: 1, tempoMs: avisar }, toques);
+    acaoTablado(env.db, coord, m.id, { acao: 'encerrar', ciclo: 1, tempoMs }, toques);
+    const l = (await linha(m)).tablado, aud = JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar' AND alvo=?").get(m.id).depois);
+    return { m, l, aud, fim: Date.parse(l.fim) - inicio };
+  };
+  // Aviso perdido: 11,6 s sem o servidor saber. Vale o toque (nenhum TPO) e a ressalva diz o que houve.
+  let x = await caso(1210e3, null, 1198_400);
+  assert.equal(x.fim, 1198_400); assert.equal(x.l.tpoSugerido, 0); assert.equal(x.aud.conferido, false); assert.equal(x.aud.toqueAposMs, null);
+  assert.match(x.l.ressalva, /não conferido pelo servidor: o aviso do toque não chegou e a confirmação veio 12 s depois/);
+  // Aviso atrasado pela rede: vale o toque, com ressalva própria.
+  x = await caso(1210e3, 1203e3, 1203e3);
+  assert.equal(x.fim, 1203e3); assert.match(x.l.ressalva, /o aviso do toque chegou [78] s depois/);
+  // Dentro da folga: conferido. Com aviso, o limite é a chegada do aviso.
+  x = await caso(1210e3, 1208e3, 1208e3); assert.equal(x.aud.conferido, true); assert.equal(x.l.ressalva, undefined);
+  // Quem confirma manda um tempo diferente do avisado: o aviso não serve de prova.
+  x = await caso(1210e3, 1209_500, 1190e3); assert.equal(x.fim, 1190e3); assert.match(x.l.ressalva, /o aviso do toque não chegou/);
+  // Toque do ciclo anterior com o mesmo tempo não prova o ciclo atual.
+  const r = await novaApresentacao(env, 'Reiniciado', { dancas: COMUNS }), por = (id, ciclo, haMs) => env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES(?,'demo',?,?,'iniciar','coord',?)").run(id, r.id, ciclo, new Date(Date.now() - haMs).toISOString());
+  por('r1', 1, 1210e3); acaoTablado(env.db, coord, r.id, { acao: 'tocar', ciclo: 1, tempoMs: 1209_500 }, toques);
+  acaoTablado(env.db, coord, r.id, { acao: 'cancelar', ciclo: 1, justificativa: 'som' }, toques); por('r2', 2, 1230e3);
+  acaoTablado(env.db, coord, r.id, { acao: 'encerrar', ciclo: 2, tempoMs: 1209_500 }, toques);
+  assert.match((await linha(r)).tablado.ressalva, /o aviso do toque não chegou e a confirmação veio 21 s depois/);
+  // Aparelho adiantado: o tempo não passa da chegada do toque, mesmo confirmado depois.
+  const m = await novaApresentacao(env, 'Adiantado', { dancas: COMUNS }), inicio = Date.now() - 1199e3;
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('ia','demo',?,1,'iniciar','coord',?)").run(m.id, new Date(inicio).toISOString());
+  acaoTablado(env.db, coord, m.id, { acao: 'tocar', ciclo: 1, tempoMs: 1300e3 }, toques);
+  const chegada = Date.now() - inicio;
+  await new Promise(ok => setTimeout(ok, 1500));
+  acaoTablado(env.db, coord, m.id, { acao: 'encerrar', ciclo: 1, tempoMs: 1300e3 }, toques);
+  const l = (await linha(m)).tablado; assert.ok(Date.parse(l.fim) - inicio <= chegada && l.tpoSugerido === 0, 'o aparelho adiantado não prejudica o grupo');
+});
+
+test('Ressalva: aparece no alerta do TPO e sai quando a pessoa assume o mesmo tempo com motivo', async t => {
+  const { env, painel, linha } = await cenario(t);
+  const m = await novaApresentacao(env, 'Ressalva', { dancas: COMUNS }), tab = b => env.req('/api/fase2/tablado/' + m.id, 'POST', b, env.tokens.coord);
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(m.id, new Date(Date.now() - 1275e3).toISOString());
+  assert.equal((await tab({ acao: 'encerrar', ciclo: 1, tempoMs: 1265e3 })).status, 201);
+  let l = (await linha(m)).tablado;
+  assert.equal(l.tpoSugerido, 2); assert.ok(l.ressalva); assert.match((await painel()).alertas.find(a => a.tipo === 'tpo').texto, /Tempo não conferido pelo servidor: confira antes de decidir/);
+  assert.equal((await tab({ acao: 'corrigir', encerramento: l.encerramento, segundos: 1265, justificativa: 'Vídeo confirma 21:05' })).status, 201);
+  l = (await linha(m)).tablado;
+  assert.equal(l.segundos, 1265); assert.equal(l.ressalva, undefined); assert.equal(l.correcao, 'Vídeo confirma 21:05');
+  assert.equal((await tab({ acao: 'corrigir', encerramento: l.encerramento, segundos: 1265, justificativa: 'de novo' })).status, 409, 'sem ressalva, o mesmo tempo não é correção');
+  // Retomado: a ressalva do novo encerramento aparece mesmo com o motivo da retomada no início do ciclo.
+  assert.equal((await tab({ acao: 'retomar', encerramento: l.encerramento, justificativa: 'Encerrado por engano' })).status, 201);
+  const visto = await cronometroVisto(env), tempoMs = visto.tempoMs - 9000;
+  assert.equal((await tab({ acao: 'encerrar', ciclo: visto.ciclo, tempoMs })).status, 201);
+  l = (await linha(m)).tablado; assert.equal(l.correcao, 'Encerrado por engano'); assert.match(l.ressalva, /confirmação veio/);
 });
 
 // Reauditoria do PR 24 (05): duas telas abertas. O pedido vale só para o cronômetro que a pessoa viu.

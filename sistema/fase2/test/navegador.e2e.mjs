@@ -541,6 +541,8 @@ test('Tela 09 (auditoria da23173, 05): encerrar pede confirmação com o tempo d
   const linha = async () => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
   let l = await linha();
   assert.equal(l.segundos, segundosVistos, 'grava exatamente o tempo mostrado na caixa'); assert.equal(l.tpoSugerido, 0);
+  // O toque foi avisado na hora: os 12 s de leitura da caixa não geram ressalva.
+  assert.equal(l.ressalva, undefined); assert.equal(await page.locator('.t-conferir').count(), 0);
 
   // Corrigir: tempo inválido não sai do navegador; o válido vira novo registro com motivo.
   await page.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
@@ -611,6 +613,19 @@ test('Tela 09 (reauditoria do PR 24, 05): confirmação aberta antes da retomada
   await p1.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
   const l = (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
   assert.equal(l.estado, 'encerrado'); assert.equal(l.segundos, segundos, 'o atraso de 8 s não entrou');
+  // Terceira rodada (05): o aviso do toque também levou 8 s, então o servidor não pôde conferir. O tempo vale e a tela diz isso.
+  assert.match(l.ressalva, /o aviso do toque chegou (9|1\d) s depois/);
+  await p1.unroute('**/api/fase2/tablado/*');
+  assert.equal(await p1.locator('#conteudo .t-conferir').count(), 1);
+  await p1.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+  assert.match(await p1.locator('#correcao .ressalva').textContent(), /não conferido pelo servidor.*Confira por outro registro/);
+  await foto(p1, '09-tempo-com-ressalva');
+  // A pessoa conferiu e assume o mesmo tempo: a ressalva sai e o motivo fica.
+  await p1.locator('#correcao').getByRole('button', { name: 'Corrigir tempo' }).click();
+  await p1.locator('#dialogo input[name=tempo]').fill(`${Math.floor(segundos / 60)}:${String(segundos % 60).padStart(2, '0')}`);
+  await p1.locator('#dialogo textarea').fill('Conferido com a mesa'); await p1.click('#dialogo-confirmar');
+  await p1.waitForFunction(() => /Motivo: Conferido com a mesa/.test(document.querySelector('#correcao')?.textContent ?? ''));
+  assert.equal(await p1.locator('.ressalva').count(), 0); assert.equal(await p1.locator('.t-conferir').count(), 0);
   for (const x of telas) assert.deepEqual(x.erros, []);
 });
 

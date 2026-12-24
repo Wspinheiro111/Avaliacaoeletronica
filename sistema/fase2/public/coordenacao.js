@@ -144,7 +144,7 @@ function desenhar() {
         h('td', { class: 'celula', title: x.bloqueios.length ? 'Bloqueios: ' + x.bloqueios.join('; ') : 'Pronta para homologar', onclick: () => { selecionada = x.apresentacao_id; desenhar(); } }, x.grupo, x.divergencias.length ? h('div', {}, tag('urgente'), ' escala ≠ configuração') : null),
         h('td', {}, `${x.etapa} · ${x.categoria}`),
         Q.map(q => { const c = x.quesitos[q]; return h('td', { class: 'celula', title: `${c.recebidas}/${c.esperadas} fichas`, onclick: () => { if (c.estado !== 'sem_escala') open(`/fase2/revisor?ap=${encodeURIComponent(x.apresentacao_id)}&quesito=${q}`, '_blank', 'noopener'); } }, c.estado === 'liberado' || c.estado === 'dispensado' ? '✓' : tag(c.estado)); }),
-        h('td', {}, x.tablado.estado === 'encerrado' ? [mmss(x.tablado.segundos), textoTpo(x.tablado.tpo.estado, x.tablado.tpoSugerido)] : tag(x.tablado.estado))))));
+        h('td', {}, x.tablado.estado === 'encerrado' ? [mmss(x.tablado.segundos), x.tablado.ressalva ? h('span', { title: x.tablado.ressalva }, ' ', tag('conferir')) : null, textoTpo(x.tablado.tpo.estado, x.tablado.tpoSugerido)] : tag(x.tablado.estado))))));
   const classificacao = p.classificacao.map(c => h('div', { class: 'card' }, h('h2', {}, `Classificação ao vivo · ${c.etapa} · ${c.categoria}`), h('div', { class: 'aviso' }, tag('demonstrativo'), ' ' + c.aviso),
     h('table', {}, h('tr', {}, h('th', {}, 'Clas.'), h('th', {}, 'Entidade'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Situação'), h('th', {}, 'Mov.')),
       c.ranking.map(r => { const mv = movimentos.seta(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, Date.now()); return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), textoTpo(r.tpoSituacao, r.tpoSugerido), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
@@ -179,8 +179,11 @@ const textoTpo = (estado, sugerido) => ({
 })[estado]();
 // Encerrar: a caixa mostra o tempo do primeiro toque e é ele que vale; enquanto não confirmar, o cronômetro segue. O pedido leva
 // esse tempo e o ciclo visto: se outra tela mexeu no cronômetro nesse meio-tempo, o servidor recusa.
+// O toque é avisado na hora, sem esperar a pessoa: o servidor anota quando ele chegou e a confirmação não muda mais o tempo. Se o
+// aviso se perder, o encerramento vale do mesmo jeito e a tela mostra a ressalva de que o servidor não conferiu.
 function encerrar(t) {
-  const tocado = performance.now(), tempoMs = tempoNaTela();
+  const tocado = performance.now(), tempoMs = tempoNaTela(), visto = { ciclo: t.ciclo, tempoMs };
+  api('fase2/tablado/' + encodeURIComponent(t.apresentacao_id), 'POST', { acao: 'tocar', ...visto }).catch(() => {});
   abrirDialogo({
     titulo: `Encerrar ${t.grupo} em ${mmss(Math.floor(tempoMs / 1000))}?`,
     corpo: [h('div', {}, t.limiteSegundos ? `Limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}.` : 'Tempo por grupo não configurado.'),
@@ -188,7 +191,7 @@ function encerrar(t) {
     confirmar: 'Encerrar apresentação',
     enviar: async () => {
       if (performance.now() - tocado > CONFIRMACAO_MAX_MS) throw new Error('Passaram mais de 30 segundos e o cronômetro continuou. Volte e encerre de novo.');
-      await acaoTablado(t.apresentacao_id, { acao: 'encerrar', ciclo: t.ciclo, tempoMs });
+      await acaoTablado(t.apresentacao_id, { acao: 'encerrar', ...visto });
     },
   });
 }
@@ -198,11 +201,13 @@ const cancelar = t => abrirDialogo({
   enviar: v => acaoTablado(t.apresentacao_id, { acao: 'cancelar', ciclo: t.ciclo, justificativa: v.justificativa }),
 });
 
+// O servidor não recebeu o toque a tempo de conferir. Não é erro nem punição: a pessoa confere e, se quiser, assume o tempo.
+const ressalvaDoTempo = t => t.ressalva ? h('div', { class: 'aviso ressalva' }, t.ressalva + ' Confira por outro registro (mesa ou vídeo). Com o grupo selecionado no mapa, use "Corrigir tempo"; se estiver certo, repita o mesmo tempo.') : null;
 // Grupo selecionado no mapa e já encerrado: corrigir o tempo, retomar (encerrado antes da hora) ou anular (grupo errado).
 function cartaoCorrecao(x, livre) {
   const t = x.tablado;
   return h('div', { class: 'pend', id: 'correcao' },
-    h('div', {}, h('b', {}, x.grupo), ` · encerrado em ${mmss(t.segundos)}`), t.correcao ? h('div', { class: 'muted' }, `Tempo corrigido. Motivo: ${t.correcao}`) : null,
+    h('div', {}, h('b', {}, x.grupo), ` · encerrado em ${mmss(t.segundos)}`), t.correcao ? h('div', { class: 'muted' }, `Tempo corrigido. Motivo: ${t.correcao}`) : null, ressalvaDoTempo(t),
     h('div', { class: 'linha' },
       h('button', { type: 'button', class: 'sec', onclick: () => corrigir(x, 'corrigir') }, 'Corrigir tempo'),
       livre ? h('button', { type: 'button', class: 'sec', onclick: () => corrigir(x, 'retomar') }, 'Retomar cronômetro') : null,
@@ -234,7 +239,7 @@ function cartaoTpo(x) {
   const t = x.tablado, d = t.tpo, pendente = d.estado === 'pendente';
   return h('div', { class: 'pend', 'data-tpo': x.apresentacao_id },
     h('div', { class: 'linha' }, h('b', {}, x.grupo), h('div', { class: 'grow' }), pendente ? tag('tpo_pendente') : tag('ok')),
-    h('div', {}, `Dançou ${mmss(t.segundos)} para um limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}: sugestão de −${n3(t.tpoSugerido)}.`),
+    h('div', {}, `Dançou ${mmss(t.segundos)} para um limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}: sugestão de −${n3(t.tpoSugerido)}.`), ressalvaDoTempo(t),
     pendente ? null : h('div', {}, `${d.estado === 'confirmado' ? 'Desconto confirmado' : 'Desconto afastado'} por ${d.por} às ${hora(d.em)}.`, d.justificativa ? ` Motivo: ${d.justificativa}` : ''),
     h('div', { class: 'linha' },
       d.estado === 'confirmado' ? null : h('button', { type: 'button', onclick: () => decidirTpo(x, 'confirmar') }, 'Confirmar desconto'),
@@ -246,7 +251,7 @@ function decidirTpo(x, decisao) {
   const t = x.tablado, mudanca = t.tpo.estado !== 'pendente', confirmar = decisao === 'confirmar';
   abrirDialogo({
     titulo: confirmar ? `Descontar ${n3(t.tpoSugerido)} de ${x.grupo}?` : `Afastar o TPO de ${x.grupo}?`,
-    corpo: [h('div', {}, `Tempo medido ${mmss(t.segundos)}, limite ${mmss(t.limiteSegundos)}${motivoLimite(t)}.`),
+    corpo: [h('div', {}, `Tempo medido ${mmss(t.segundos)}, limite ${mmss(t.limiteSegundos)}${motivoLimite(t)}.`), t.ressalva ? h('div', { class: 'aviso ressalva' }, t.ressalva) : null,
       h('div', { class: 'aviso' }, confirmar ? `O desconto de ${n3(t.tpoSugerido)} passa a contar na classificação, com o seu nome.` : 'Nenhum ponto será descontado por tempo. A decisão fica registrada com o seu nome.')],
     campos: [{ nome: 'justificativa', rotulo: confirmar && !mudanca ? 'Observação (opcional)' : 'Motivo', obrigatorio: !confirmar || mudanca }],
     confirmar: confirmar ? 'Confirmar desconto' : 'Afastar desconto', perigo: confirmar,

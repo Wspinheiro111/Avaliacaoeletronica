@@ -25,9 +25,10 @@ function tabladoDoEvento(db, eventoId) {
   const out = new Map();
   for (const r of rows) {
     const t = out.get(r.apresentacao_id) ?? { ciclo: 0 };
-    if (r.ciclo > t.ciclo) Object.assign(t, { ciclo: r.ciclo, inicio: null, fim: null, cancelado: null, encerramento: null, correcao: null });
+    if (r.ciclo > t.ciclo) Object.assign(t, { ciclo: r.ciclo, inicio: null, fim: null, cancelado: null, encerramento: null, correcao: null, ressalva: null });
     if (r.acao === 'iniciar') Object.assign(t, { inicio: r.em, correcao: r.justificativa }); // só um ciclo aberto por correção tem motivo no início
-    if (r.acao === 'encerrar') Object.assign(t, { fim: r.em, encerramento: r.id });
+    // Encerramento de correção repete o motivo do início; texto diferente é a ressalva que o próprio servidor escreveu ao encerrar.
+    if (r.acao === 'encerrar') Object.assign(t, { fim: r.em, encerramento: r.id, ressalva: r.justificativa !== t.correcao ? r.justificativa : null });
     if (r.acao === 'cancelar') t.cancelado = { em: r.em, justificativa: r.justificativa };
     out.set(r.apresentacao_id, t);
   }
@@ -42,7 +43,7 @@ export function situacaoTablado(t, limiteMin, agoraMs) {
     estado: t.fim ? 'encerrado' : 'em_curso', ciclo: t.ciclo, inicio: t.inicio, fim: t.fim ?? null, segundos,
     limiteSegundos: limiteMin == null ? null : limiteMin * 60,
     tpoSugerido: limiteMin == null ? null : descontoTempo(segundos, limiteMin),
-    ...(t.fim ? { encerramento: t.encerramento ?? null } : {}), ...(t.correcao ? { correcao: t.correcao } : {}),
+    ...(t.fim ? { encerramento: t.encerramento ?? null } : {}), ...(t.correcao ? { correcao: t.correcao } : {}), ...(t.ressalva ? { ressalva: t.ressalva } : {}),
   };
 }
 
@@ -139,7 +140,7 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
     const limite = limiteDaApresentacao(config, m.dancas);
     const tab = { ...situacaoTablado(tablado.get(m.id), limite.minutos, agoraMs), dancasEspeciais: limite.dancasEspeciais };
     tab.tpo = situacaoTpo(tab, decisoes.get(tab.encerramento), nomes);
-    if (tab.tpo.estado === 'pendente') alertas.push(alerta('tpo', 'aberto', `${m.grupo}: TPO sugerido −${decimal(tab.tpoSugerido)} (${tempoTexto(tab)}) aguarda decisão da coordenação; nada foi descontado`, { apresentacao_id: m.id, em: tab.fim }));
+    if (tab.tpo.estado === 'pendente') alertas.push(alerta('tpo', 'aberto', `${m.grupo}: TPO sugerido −${decimal(tab.tpoSugerido)} (${tempoTexto(tab)}) aguarda decisão da coordenação; nada foi descontado${tab.ressalva ? '. Tempo não conferido pelo servidor: confira antes de decidir' : ''}`, { apresentacao_id: m.id, em: tab.fim }));
     if (tab.tpo.estado === 'confirmado') alertas.push(alerta('tpo', 'ok', `${m.grupo}: TPO −${decimal(tab.tpoSugerido)} confirmado por ${tab.tpo.por}`, { apresentacao_id: m.id, em: tab.tpo.em }));
     if (tab.tpo.estado === 'afastado') alertas.push(alerta('tpo', 'ok', `${m.grupo}: TPO sugerido −${decimal(tab.tpoSugerido)} afastado por ${tab.tpo.por}, sem desconto`, { apresentacao_id: m.id, em: tab.tpo.em }));
     const etapas = etapasDaApresentacao(quesitos, config, div, tab, impedimento);
@@ -204,13 +205,22 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
 // Encerrar pede confirmação na tela e vale o tempo que ela mostrava no toque. O navegador devolve esse tempo, contado a partir do
 // início e do relógio do servidor: nem a confirmação nem a demora da rede entram no tempo do grupo. O pedido que chega tarde
 // demais (confirmação mais rede) é recusado e o cronômetro continua.
+//
+// LIMITE CONHECIDO: a hora do toque nasce no aparelho e o servidor não tem como prová-la; só sabe quando soube dela. Por isso a
+// tela avisa o toque na hora ("tocar") e o servidor anota a chegada pelo relógio dele. O tempo gravado nunca passa dessa chegada.
+// Até CONFERIDO_MAX_MS entre o tempo do toque e a chegada, o tempo é dado como conferido. Acima disso, ou se o aviso não chegou, o
+// tempo do toque vale do mesmo jeito (a rede não prejudica o grupo), mas fica gravado com ressalva para a coordenação conferir.
 export const CONFIRMACAO_MAX_MS = 30000;
 export const REDE_MAX_MS = 30000;
+export const CONFERIDO_MAX_MS = 3000;
 export const CORRECAO_MAX_SEGUNDOS = 3 * 3600;
-export function acaoTablado(db, u, apresentacaoId, b) {
+// toques: último toque de cada pessoa em cada apresentação, só na memória do servidor (Map). Não encerra nada e não é registro: se o
+// servidor reiniciar entre o toque e a confirmação, o encerramento sai com ressalva.
+const chaveToque = (u, apresentacaoId) => [u.evento_id, u.id, apresentacaoId].join('\u0000');
+export function acaoTablado(db, u, apresentacaoId, b, toques = new Map()) {
   exigirEsquema(db); coordenacao(u);
   const m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
-  ensure(b && ['iniciar', 'encerrar', 'cancelar', 'corrigir', 'retomar'].includes(b.acao), 400, 'Ação de tablado inválida');
+  ensure(b && ['iniciar', 'tocar', 'encerrar', 'cancelar', 'corrigir', 'retomar'].includes(b.acao), 400, 'Ação de tablado inválida');
   const t = tabladoDoEvento(db, u.evento_id), atual = t.get(m.id), agora = Date.now();
   const emCurso = [...t.entries()].find(([, x]) => x.inicio && !x.fim && !x.cancelado);
   const encerrada = !!atual?.fim && !atual.cancelado;
@@ -235,12 +245,18 @@ export function acaoTablado(db, u, apresentacaoId, b) {
     if (atual && !atual.cancelado) fail(409, 'Apresentação já encerrada');
     return gravar('iniciar', (atual?.ciclo ?? 0) + 1);
   }
-  if (b.acao === 'encerrar') {
+  if (b.acao === 'tocar' || b.acao === 'encerrar') {
     cicloVisto();
     ensure(Number.isInteger(b.tempoMs) && b.tempoMs >= 0, 400, 'Esta tela está desatualizada: recarregue a página');
-    const inicio = Date.parse(atual.inicio), decorrido = Math.max(0, agora - inicio), tempoMs = Math.min(b.tempoMs, decorrido); // nunca no futuro
+    const inicio = Date.parse(atual.inicio), decorrido = Math.max(0, agora - inicio), chave = chaveToque(u, m.id);
+    if (b.acao === 'tocar') { toques.set(chave, { ciclo: atual.ciclo, tempoMs: b.tempoMs, chegada: decorrido }); return { acao: 'tocar', ciclo: atual.ciclo, tempoMs: b.tempoMs }; }
+    // Só vale o toque igual ao pedido: quem confirma não troca o tempo depois. Sem ele, a chegada é a da própria confirmação.
+    const guardado = toques.get(chave), toque = guardado?.ciclo === atual.ciclo && guardado.tempoMs === b.tempoMs ? guardado : null;
+    const chegada = Math.min(toque?.chegada ?? decorrido, decorrido), tempoMs = Math.min(b.tempoMs, chegada), atraso = chegada - tempoMs;
     ensure(decorrido - tempoMs <= CONFIRMACAO_MAX_MS + REDE_MAX_MS, 400, 'Confirmação demorou demais: o cronômetro continua. Encerre de novo');
-    return gravar('encerrar', atual.ciclo, null, inicio + tempoMs, { tempoMs, recebidoAposMs: decorrido - tempoMs });
+    const conferido = atraso <= CONFERIDO_MAX_MS, seg = Math.ceil(atraso / 1000);
+    const ressalva = conferido ? null : 'Tempo informado pelo aparelho e não conferido pelo servidor: ' + (toque ? `o aviso do toque chegou ${seg} s depois.` : `o aviso do toque não chegou e a confirmação veio ${seg} s depois.`);
+    return gravar('encerrar', atual.ciclo, ressalva, inicio + tempoMs, { tempoMs, recebidoAposMs: decorrido - tempoMs, toqueAposMs: toque ? atraso : null, conferido });
   }
   if (b.acao === 'cancelar' && !encerrada) {
     cicloVisto();
@@ -261,7 +277,8 @@ export function acaoTablado(db, u, apresentacaoId, b) {
     return gravar('iniciar', atual.ciclo + 1, justificativa, Date.parse(atual.inicio), correcao); // o grupo não parou: vale o início original
   }
   ensure(Number.isInteger(b.segundos) && b.segundos >= 1 && b.segundos <= CORRECAO_MAX_SEGUNDOS, 400, 'Informe o tempo correto, de 00:01 a 180:00');
-  if (b.segundos === correcao.segundosAnteriores) fail(409, 'O tempo informado é igual ao já registrado');
+  // Repetir o mesmo tempo só faz sentido para tirar a ressalva: a pessoa conferiu e assume o tempo com o motivo.
+  if (b.segundos === correcao.segundosAnteriores && !atual.ressalva) fail(409, 'O tempo informado é igual ao já registrado');
   // Mantém o início registrado; se com ele o fim cairia no futuro (cronômetro iniciado tarde), recua o início.
   const fim = Math.min(agora, Date.parse(atual.inicio) + b.segundos * 1000);
   gravar('cancelar', atual.ciclo, justificativa, agora, correcao);
