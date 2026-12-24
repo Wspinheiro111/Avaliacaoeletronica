@@ -208,8 +208,10 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
 //
 // LIMITE CONHECIDO: a hora do toque nasce no aparelho e o servidor não tem como prová-la; só sabe quando soube dela. Por isso a
 // tela avisa o toque na hora ("tocar") e o servidor anota a chegada pelo relógio dele. O tempo gravado nunca passa dessa chegada.
-// Até CONFERIDO_MAX_MS entre o tempo do toque e a chegada, o tempo é dado como conferido. Acima disso, ou se o aviso não chegou, o
-// tempo do toque vale do mesmo jeito (a rede não prejudica o grupo), mas fica gravado com ressalva para a coordenação conferir.
+// Até CONFERIDO_MAX_MS entre o tempo do toque e a chegada, o tempo é dado como conferido. Acima disso, se o aviso não chegou ou se a
+// confirmação demorou mais do que a tela permite, o tempo do toque vale do mesmo jeito (a rede não prejudica o grupo), mas fica
+// gravado com ressalva para a coordenação conferir. "Conferido" prova quando o toque aconteceu, não que o grupo terminou ali: quem
+// toca antes do fim e confirma dentro do prazo grava o tempo do toque. A demora até a confirmação fica na auditoria (recebidoAposMs).
 export const CONFIRMACAO_MAX_MS = 30000;
 export const REDE_MAX_MS = 30000;
 export const CONFERIDO_MAX_MS = 3000;
@@ -253,10 +255,12 @@ export function acaoTablado(db, u, apresentacaoId, b, toques = new Map()) {
     // Só vale o toque igual ao pedido: quem confirma não troca o tempo depois. Sem ele, a chegada é a da própria confirmação.
     const guardado = toques.get(chave), toque = guardado?.ciclo === atual.ciclo && guardado.tempoMs === b.tempoMs ? guardado : null;
     const chegada = Math.min(toque?.chegada ?? decorrido, decorrido), tempoMs = Math.min(b.tempoMs, chegada), atraso = chegada - tempoMs;
-    ensure(decorrido - tempoMs <= CONFIRMACAO_MAX_MS + REDE_MAX_MS, 400, 'Confirmação demorou demais: o cronômetro continua. Encerre de novo');
-    const conferido = atraso <= CONFERIDO_MAX_MS, seg = Math.ceil(atraso / 1000);
-    const ressalva = conferido ? null : 'Tempo informado pelo aparelho e não conferido pelo servidor: ' + (toque ? `o aviso do toque chegou ${seg} s depois.` : `o aviso do toque não chegou e a confirmação veio ${seg} s depois.`);
-    return gravar('encerrar', atual.ciclo, ressalva, inicio + tempoMs, { tempoMs, recebidoAposMs: decorrido - tempoMs, toqueAposMs: toque ? atraso : null, conferido });
+    const demora = decorrido - tempoMs, seg = ms => Math.ceil(ms / 1000);
+    ensure(demora <= CONFIRMACAO_MAX_MS + REDE_MAX_MS, 400, 'Confirmação demorou demais: o cronômetro continua. Encerre de novo');
+    const conferido = atraso <= CONFERIDO_MAX_MS && demora <= CONFIRMACAO_MAX_MS + CONFERIDO_MAX_MS;
+    const ressalva = conferido ? null : 'Tempo informado pelo aparelho e não conferido pelo servidor: ' + (!toque ? `o aviso do toque não chegou e a confirmação veio ${seg(demora)} s depois.`
+      : atraso > CONFERIDO_MAX_MS ? `o aviso do toque chegou ${seg(atraso)} s depois.` : `a confirmação veio ${seg(demora)} s depois do toque, mais do que a tela permite.`);
+    return gravar('encerrar', atual.ciclo, ressalva, inicio + tempoMs, { tempoMs, recebidoAposMs: demora, toqueAposMs: toque ? atraso : null, conferido });
   }
   if (b.acao === 'cancelar' && !encerrada) {
     cicloVisto();

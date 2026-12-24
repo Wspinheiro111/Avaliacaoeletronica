@@ -223,6 +223,27 @@ test('Sem prova do toque o tempo vale do mesmo jeito, com ressalva; trocar o tem
   const l = (await linha(m)).tablado; assert.ok(Date.parse(l.fim) - inicio <= chegada && l.tpoSugerido === 0, 'o aparelho adiantado não prejudica o grupo');
 });
 
+// A tela só deixa confirmar até 30 s depois do toque. Um aparelho adulterado pode avisar o toque cedo e confirmar perto do limite do servidor.
+test('Toque avisado cedo e confirmado depois do que a tela permite: vale o tempo, com ressalva; dentro do que ela permite, conferido', async t => {
+  const { env, linha } = await cenario(t);
+  const coord = env.db.prepare("SELECT * FROM usuario WHERE id='coord'").get(), toques = new Map(), base = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: base });
+  let n = 0;
+  const caso = async demora => {
+    t.mock.timers.setTime(base);
+    const m = await novaApresentacao(env, 'Demora ' + (++n), { dancas: COMUNS });
+    env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES(?,'demo',?,1,'iniciar','coord',?)").run('d' + n, m.id, new Date(base - 1200e3).toISOString());
+    acaoTablado(env.db, coord, m.id, { acao: 'tocar', ciclo: 1, tempoMs: 1200e3 }, toques);
+    t.mock.timers.setTime(base + demora);
+    acaoTablado(env.db, coord, m.id, { acao: 'encerrar', ciclo: 1, tempoMs: 1200e3 }, toques);
+    const l = (await linha(m)).tablado, aud = JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar' AND alvo=?").get(m.id).depois);
+    assert.equal(l.segundos, 1200); assert.equal(aud.recebidoAposMs, demora); assert.equal(aud.toqueAposMs, 0);
+    return { l, aud };
+  };
+  for (const demora of [0, 29e3, 33e3]) { const x = await caso(demora); assert.equal(x.aud.conferido, true, demora); assert.equal(x.l.ressalva, undefined, demora); }
+  for (const demora of [33_001, 58e3]) { const x = await caso(demora); assert.equal(x.aud.conferido, false, demora); assert.match(x.l.ressalva, new RegExp(`não conferido pelo servidor: a confirmação veio ${Math.ceil(demora / 1000)} s depois do toque, mais do que a tela permite`), demora); }
+});
+
 test('Ressalva: aparece no alerta do TPO e sai quando a pessoa assume o mesmo tempo com motivo', async t => {
   const { env, painel, linha } = await cenario(t);
   const m = await novaApresentacao(env, 'Ressalva', { dancas: COMUNS }), tab = b => env.req('/api/fase2/tablado/' + m.id, 'POST', b, env.tokens.coord);

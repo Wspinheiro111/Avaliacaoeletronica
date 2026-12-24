@@ -50,7 +50,7 @@ do banco), `importar.e2e.mjs`, `sync-central.e2e.mjs` e `navegador.e2e.mjs`.
 
 - Encerrar abre uma confirmação com o tempo do toque, e é esse tempo que vale, não o da confirmação nem o da chegada do pedido. A
   tela conta a partir do início e do relógio do servidor e devolve o tempo que mostrava (`tempoMs`). Voltar não para o cronômetro.
-- O toque também avisa o servidor na hora. Se o tempo confirmado não bate com a chegada desse aviso (mais de 3 s), ele vale, mas fica
+- O toque também avisa o servidor na hora. Se o tempo confirmado não bate com a chegada desse aviso (mais de 3 s), ou a confirmação demora demais, ele vale, mas fica
   marcado como **não conferido** no mapa, no TPO e na auditoria (ver a terceira rodada).
 - Encerrar e cancelar levam o `ciclo` que a pessoa viu. Se outra tela encerrou e retomou nesse meio-tempo, o servidor recusa com 409
   `W9_FASE2_TEMPO_DESATUALIZADO` e a tela busca a situação atual.
@@ -229,7 +229,8 @@ adulterado podia informar um tempo até 60 s menor, e isso não aparecia em luga
 
 - o tempo gravado continua sendo o do toque e nunca passa da hora em que o aviso chegou ao servidor;
 - se a diferença entre os dois for de até 3 s, o tempo está **conferido**;
-- se for maior, ou se o aviso não chegou, o tempo vale do mesmo jeito, com a ressalva "não conferido pelo servidor" no registro do
+- se for maior, se o aviso não chegou ou se a confirmação demorou mais do que a tela permite (30 s, com 3 s de folga), o tempo vale do
+  mesmo jeito, com a ressalva "não conferido pelo servidor" no registro do
   encerramento, no mapa, no cartão do TPO e na auditoria (`toqueAposMs`, `conferido`). O coordenador confere e, se for o caso, corrige;
 - quem corrige com o mesmo tempo assume esse tempo com motivo, e a ressalva sai.
 
@@ -237,11 +238,16 @@ adulterado podia informar um tempo até 60 s menor, e isso não aparecia em luga
 tira ponto; o TPO continua sendo sugestão que a coordenação confirma ou afasta.
 
 **Limitação registrada.** Só o aparelho sabe o instante do toque. O servidor sabe quando o aviso chegou, e essa chegada é a melhor prova
-que existe de fora. Um aparelho adulterado ainda pode informar até 3 s a menos sem deixar marca. Acima disso, fica marcado. Baixar o
-limite marcaria redes comuns de evento; ele está em `CONFERIDO_MAX_MS` (`fase2/src/coordenacao.js`). O aviso fica em memória: se o
-servidor reiniciar entre o toque e a confirmação, o tempo sai com ressalva, não errado.
+que existe de fora. "Conferido" prova quando o toque aconteceu, não que o grupo terminou ali. Sobram dois casos sem ressalva:
 
-**Testes.** `fase2/test/tempo.test.js` (três novos), `cliente.test.js` e `navegador.e2e.mjs` (aviso que chega, atrasa e se perde).
+- um aparelho adulterado pode informar até 3 s a menos. Baixar esse limite marcaria redes comuns de evento (`CONFERIDO_MAX_MS`, em
+  `fase2/src/coordenacao.js`);
+- quem toca antes do fim e confirma em até 33 s (30 s da tela e 3 s de folga) grava o tempo do toque, em qualquer aparelho, porque é assim
+  que a tela funciona. A auditoria guarda quanto a confirmação demorou (`recebidoAposMs`).
+
+O aviso fica em memória: se o servidor reiniciar entre o toque e a confirmação, o tempo sai com ressalva, não errado.
+
+**Testes.** `fase2/test/tempo.test.js` (quatro novos), `cliente.test.js` e `navegador.e2e.mjs` (aviso que chega, atrasa e se perde).
 
 ### P2-DA23-01: contrato da restrição do central, e não só os nomes
 
