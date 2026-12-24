@@ -1,6 +1,7 @@
 // Ingestão exclusiva servidor-servidor. A conexão pg deve pertencer a um LOGIN
 // dedicado à organização/evento (RLS), não ao proprietário do schema.
-import {validarEnvelope,TIPOS} from './sync-outbox.js';
+import {validarEnvelope} from './sync-outbox.js';
+import {exigirCentral} from './sync-contrato-central.js';
 import {verificarPapelCentral} from './sync-privilegios.js';
 import {validarAssinaturaCentral} from './sync-assinatura-central.js';
 const confirm=(e,hash,repeticao=false)=>({status:'confirmado',seq:e.seq,auditId:e.auditId,hash,repeticao});
@@ -9,17 +10,6 @@ async function verificarDurabilidade(client){
  const {rows:[r]}=await client.query("SELECT current_setting('synchronous_commit') AS sinc,current_setting('fsync') AS fsync,current_setting('full_page_writes') AS paginas,current_setting('session_replication_role') AS papel");
  if(!r||r.sinc!=='on'||r.fsync!=='on'||r.paginas!=='on'||r.papel!=='origin')throw Error('Durabilidade central não confirmada');
 }
-// O central só guarda os tipos do CHECK de w9_sync.evento. Sem sql/sync-central-migracao-f2.sql, um tipo novo seria recusado
-// só na gravação e a fila pararia atrás dele. Aqui a falta é lida do próprio banco, antes de gravar.
-export async function tiposAusentesNoCentral(client,tipos=TIPOS){
- const {rows}=await client.query("SELECT pg_get_constraintdef(k.oid) AS def FROM pg_constraint k WHERE k.conrelid='w9_sync.evento'::regclass AND k.contype='c' AND pg_get_constraintdef(k.oid) LIKE '%provisionar_demo%'");
- const aceitos=new Set(rows.length===1?[...rows[0].def.matchAll(/'([^']*)'/g)].map(m=>m[1]):[]);
- return tipos.filter(t=>!aceitos.has(t));
-}
-export async function exigirTiposCentral(client,tipos=TIPOS){
- const faltam=await tiposAusentesNoCentral(client,tipos);
- if(faltam.length)throw Object.assign(Error('Central sem a migração de tipos'),{code:'W9_SYNC_CENTRAL_DESATUALIZADA',tipos:faltam});
-}
 export async function ingerir(client,envelope){
  const e=validarEnvelope(envelope),key=[e.org,e.evento],ep=[...key,e.epoca];
  await client.query('BEGIN');
@@ -27,7 +17,9 @@ export async function ingerir(client,envelope){
   await client.query("SET LOCAL synchronous_commit='on'");
   await verificarDurabilidade(client);
   await verificarPapelCentral(client);
-  await exigirTiposCentral(client,[e.tipo]);
+  // Um tipo que o central não aceita, ou uma regra fora do contrato, só apareceria como erro na gravação e a fila repetiria sem fim.
+  // Aqui a causa é lida do próprio banco antes de gravar.
+  await exigirCentral(client,[e.tipo]);
   const {rows:[a]}=await client.query('SELECT epoca,regulamento,versao_regulamento,ativa,bloqueada,seq,audit_id,hash FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user FOR UPDATE',key);
   // Nenhuma informação sobre outro tenant; autoridade nunca é transferida automaticamente.
   if(!a||!a.ativa||n(a.epoca)!==e.epoca||a.regulamento!==e.regulamento||a.versao_regulamento!==e.versaoRegulamento){await client.query('ROLLBACK');return {status:'negado',codigo:'AUTORIDADE'};}

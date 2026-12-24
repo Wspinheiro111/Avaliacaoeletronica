@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {sincronizarUm} from '../src/sync-cursor.js';
-import {tiposAusentesNoCentral,exigirTiposCentral} from '../src/sync-central.js';
+import {conferirCentral,exigirCentral} from '../src/sync-contrato-central.js';
 import {TIPOS} from '../src/sync-outbox.js';
 function fixture(){
  const envelope={corpo:'teste',hash:'teste'},calls=[];
@@ -28,14 +28,33 @@ test('central desatualizada tem estado próprio e não mexe no cursor: basta mig
  assert.deepEqual(result,{estado:'central_desatualizada',tipos:['f2_tpo_decidir']});
  assert.deepEqual(calls,[],'sem quarentena e sem espera acumulada');
 });
-test('tipos que o central não aceita saem do CHECK real; restrição ausente ou duplicada conta como desatualizada',async()=>{
- const client=(...defs)=>({query:async()=>({rows:defs.map(def=>({def}))})}),check=tipos=>"CHECK ((tipo = ANY (ARRAY["+tipos.map(t=>`'${t}'::text`).join(', ')+"])))";
- assert.deepEqual(await tiposAusentesNoCentral(client(check(TIPOS))),[]);
- assert.deepEqual(await tiposAusentesNoCentral(client(check(TIPOS.filter(t=>t!=='f2_tpo_decidir')))),['f2_tpo_decidir']);
- assert.deepEqual(await tiposAusentesNoCentral(client(check(['f2_tpo_decidir_x','xf2_tpo_decidir'])),['f2_tpo_decidir']),['f2_tpo_decidir'],'nome parecido não serve');
- for(const c of [client(),client(check(TIPOS),check(TIPOS))])assert.deepEqual(await tiposAusentesNoCentral(c),[...TIPOS]);
- await exigirTiposCentral(client(check(TIPOS)));
- await assert.rejects(()=>exigirTiposCentral(client(check(['enviar'])),['enviar','salvar']),e=>e.code==='W9_SYNC_CENTRAL_DESATUALIZADA'&&JSON.stringify(e.tipos)==='["salvar"]');
+test('central fora do contrato também tem estado próprio, com as restrições que diferem',async()=>{
+ const {cursor,calls}=fixture();
+ const result=await sincronizarUm({source:null,cursor,secret:null,agora:123,ingestao:async()=>{throw Object.assign(Error('central'),{code:'W9_SYNC_CENTRAL_FORA_DO_CONTRATO',restricoes:['regra_a_mais']});}});
+ assert.deepEqual(result,{estado:'central_fora_do_contrato',restricoes:['regra_a_mais']});assert.deepEqual(calls,[]);
+});
+// Terceira rodada: não basta o nome do tipo aparecer na regra. As regras reais do PostgreSQL são provadas em fase2/test/sync-central.e2e.mjs.
+test('contrato do central: formato inteiro da lista de tipos e conjunto exato das demais regras',async()=>{
+ const lista=tipos=>tipos.map(t=>`'${t}'::text`).join(', '),check=tipos=>`CHECK ((tipo = ANY (ARRAY[${lista(tipos)}])))`;
+ const central=(...defs)=>({query:async()=>({rows:defs.map((def,i)=>({nome:'r'+i,def}))})});
+ const {restricoes:todas}=await conferirCentral(central()),outras=todas.filter(x=>x.startsWith('falta CHECK')).map(x=>x.slice(6));
+ assert.equal(outras.length,9);assert.ok(todas.includes('falta a lista de tipos aceitos'));
+ assert.deepEqual(await conferirCentral(central(check(TIPOS),...outras)),{restricoes:[],tipos:[]});
+ assert.deepEqual(await conferirCentral(central(...outras,check(TIPOS.filter(t=>t!=='f2_tpo_decidir')))),{restricoes:[],tipos:['f2_tpo_decidir']});
+ assert.deepEqual(await conferirCentral(central(check(['f2_tpo_decidir_x','xf2_tpo_decidir']),...outras),['f2_tpo_decidir']),{restricoes:[],tipos:['f2_tpo_decidir']},'nome parecido não serve');
+ assert.deepEqual(await conferirCentral(central(check([...TIPOS,'tipo_futuro']),...outras)),{restricoes:[],tipos:[]},'central mais novo que o servidor serve');
+ // Todos os nomes estão no texto e nenhuma destas regras os aceita como o servidor precisa.
+ const l=lista(TIPOS);
+ for(const def of [`CHECK ((NOT (tipo = ANY (ARRAY[${l}]))))`,`CHECK ((tipo <> ALL (ARRAY[${l}])))`,`CHECK (((tipo = ANY (ARRAY[${l}])) AND (tipo <> 'f2_tpo_decidir'::text)))`,`CHECK (((tipo = ANY (ARRAY[${l}])) OR (alvo = 'x'::text)))`,
+  check(TIPOS)+' NOT VALID',check(TIPOS)+' NO INHERIT',`CHECK ((alvo = ANY (ARRAY[${l}])))`,`CHECK (((tipo)::text = ANY (ARRAY[${l}])))`]){
+  const r=await conferirCentral(central(def,...outras));assert.deepEqual(r,{restricoes:['r0','falta a lista de tipos aceitos'],tipos:[...TIPOS]},def.slice(0,60));
+ }
+ assert.deepEqual((await conferirCentral(central(check(TIPOS),check(TIPOS),...outras))).restricoes,['r0','r1'],'duas listas valem ao mesmo tempo');
+ assert.deepEqual((await conferirCentral(central(check(TIPOS),...outras,"CHECK ((tipo <> 'enviar'::text))"))).restricoes,['r10'],'regra a mais');
+ assert.deepEqual((await conferirCentral(central(check(TIPOS),...outras.slice(1)))).restricoes,['falta '+outras[0]],'regra a menos');
+ await exigirCentral(central(check(TIPOS),...outras));
+ await assert.rejects(()=>exigirCentral(central(check(['enviar']),...outras),['enviar','salvar']),e=>e.code==='W9_SYNC_CENTRAL_DESATUALIZADA'&&JSON.stringify(e.tipos)==='["salvar"]');
+ await assert.rejects(()=>exigirCentral(central(check(['enviar']),...outras.slice(1)),['enviar']),e=>e.code==='W9_SYNC_CENTRAL_FORA_DO_CONTRATO'&&e.restricoes.length===1&&e.tipos===undefined);
 });
 test('instalação nova e migração do central aceitam todos os tipos que este servidor produz',()=>{
  for(const f of ['sync-central.sql','sync-central-migracao-f2.sql']){

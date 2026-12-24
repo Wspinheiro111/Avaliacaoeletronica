@@ -5,12 +5,16 @@ import {abrirCursor,reconstruirCursor,sincronizarUm} from '../src/sync-cursor.js
 import {identidade,TIPOS} from '../src/sync-outbox.js';
 import {setTimeout as esperar} from 'node:timers/promises';
 import {reconciliarPrefixo} from '../src/sync-reconciliacao.js';
-import {ingerir,exigirTiposCentral,tiposAusentesNoCentral} from '../src/sync-central.js';
+import {ingerir} from '../src/sync-central.js';
+import {conferirCentral,exigirCentral} from '../src/sync-contrato-central.js';
 import {verificarPapelCentral} from '../src/sync-privilegios.js';
 const env=process.env;
+const CENTRAL=['central_desatualizada','central_fora_do_contrato'];
 let source,cursor;
 const fail=m=>{throw Error(m);};
 const MIGRAR='Central desatualizada: aplique sql/sync-central-migracao-f2.sql no central. Nada se perde; a fila continua do mesmo ponto.';
+const CONTRATO='Central fora do contrato: as regras de w9_sync.evento não são as de sql/sync-central.sql. Compare as restrições listadas e corrija o central; se a diferença for só na lista de tipos, sql/sync-central-migracao-f2.sql a refaz. Nada se perde; a fila continua do mesmo ponto.';
+const avisar=c=>{if(c.restricoes.length)console.error(CONTRATO+' Restrições: '+c.restricoes.join('; '));else if(c.tipos.length)console.error(MIGRAR);};
 function urlCentral(value){
  let u;try{u=new URL(value);}catch{fail('URL central inválida');}
  if(!['postgresql:','postgres:'].includes(u.protocol)||!u.hostname||!u.username||!u.password||!u.pathname.slice(1)||u.hash||
@@ -37,7 +41,7 @@ try{
   // Impede criar checkpoint novo sobre origem/autoridade já em uso ou incompatível.
   const c=await connect();
   try{
-   await exigirTiposCentral(c);
+   await exigirCentral(c);
    const {rows:[a]}=await c.query('SELECT epoca,seq,ativa,bloqueada,regulamento,versao_regulamento FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user',[scope.org,scope.evento]);
    const e=source.prepare('SELECT e.regulamento_id,r.versao FROM evento e JOIN regulamento r ON r.id=e.regulamento_id AND r.org_id=e.org_id WHERE e.id=? AND e.org_id=?').get(scope.evento,scope.org);
    if(!e||!a||!a.ativa||a.bloqueada||Number(a.epoca)!==scope.epoca||Number(a.seq)!==0||a.regulamento!==e.regulamento_id||a.versao_regulamento!==e.versao)fail('Autoridade inicial ou regulamento incompatível; reconciliação obrigatória');
@@ -46,12 +50,13 @@ try{
   }finally{await c.end();}
  }else if(acao==='drenar'||acao==='acompanhar'){
   cursor=abrirCursor(env.W9_SYNC_CURSOR,scope);
-  let parar=false,ultimoAck=null,c=null,faltam=[];
+  let parar=false,ultimoAck=null,c=null,central={restricoes:[],tipos:[]};
   const stop=()=>{parar=true;};
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   const fechar=async()=>{const old=c;c=null;if(old)await old.end().catch(()=>{});};
-  // A cada conexão confere se o central aceita todos os tipos deste servidor e avisa, mesmo antes de o tipo novo entrar na fila.
-  const conectar=async()=>{c=await connect();const antes=faltam.length;faltam=await tiposAusentesNoCentral(c);if(faltam.length&&!antes)console.error(MIGRAR);};
+  // A cada conexão confere o contrato do central e se ele aceita todos os tipos deste servidor. Avisa uma vez por mudança, mesmo antes
+  // de o tipo novo entrar na fila.
+  const conectar=async()=>{c=await connect();const antes=JSON.stringify(central);central=await conferirCentral(c);if(JSON.stringify(central)!==antes)avisar(central);};
   const backlog=()=>source.prepare('SELECT count(*) AS n FROM auditoria WHERE evento_id=? AND id>? AND acao IN ('+TIPOS.map(()=>'?').join(',')+')').get(scope.evento,cursor.estado().cursor.auditId,...TIPOS).n;
   try{
    if(!cursor.estado().bloqueio)try{await conectar();}catch{await fechar();}
@@ -69,10 +74,10 @@ try{
     }
     await fechar();
     const estado=cursor.estado();
-    console.log(JSON.stringify({estado:resultado?.estado??'parando',confirmados,backlog:backlog(),ultimoAck,...(faltam.length?{tiposAusentesNoCentral:faltam}:{}),...estado}));
+    console.log(JSON.stringify({estado:resultado?.estado??'parando',confirmados,backlog:backlog(),ultimoAck,...(central.restricoes.length?{restricoesForaDoContrato:central.restricoes}:central.tipos.length?{tiposAusentesNoCentral:central.tipos}:{}),...estado}));
     if(resultado?.estado==='quarentena'||estado.bloqueio){process.exitCode=2;break;}
-    if(acao==='drenar'){if(['retry','central_desatualizada'].includes(resultado?.estado))process.exitCode=2;break;}
-    if(!parar)await esperar(resultado?.estado==='central_desatualizada'?5000:Math.max(1000,Math.min(5000,estado.proxima-Date.now())));
+    if(acao==='drenar'){if(['retry',...CENTRAL].includes(resultado?.estado))process.exitCode=2;break;}
+    if(!parar)await esperar(CENTRAL.includes(resultado?.estado)?5000:Math.max(1000,Math.min(5000,estado.proxima-Date.now())));
    }while(!parar);
   }finally{await fechar();process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);}
  }else{
@@ -90,7 +95,7 @@ try{
  }
 }catch(e){
  // Erros de driver podem conter DSN, SQL ou dados pessoais. Não imprimir stack/mensagem.
- if(e.code==='W9_SYNC_CENTRAL_DESATUALIZADA')console.error(MIGRAR);
+ if(['W9_SYNC_CENTRAL_DESATUALIZADA','W9_SYNC_CENTRAL_FORA_DO_CONTRATO'].includes(e.code))avisar({restricoes:e.restricoes??[],tipos:e.tipos??[]});
  console.error('Sincronização não concluída; preserve o cursor e faça reconciliação. Código: '+(typeof e.code==='string'&&/^W9_[A-Z0-9_]+$/.test(e.code)?e.code:'W9_SYNC_OPERACAO'));
  process.exitCode=1;
 }finally{cursor?.close();source?.close();}

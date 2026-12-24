@@ -96,14 +96,26 @@ export async function validarCliSyncTls(roles){
   pg('-f',join(root,'sql/sync-central-migracao-f2.sql'));
   const seguiu=(await cli('drenar'))[0];assert.deepEqual([seguiu.confirmados,seguiu.cursor.seq,seguiu.backlog,seguiu.tiposAusentesNoCentral],[1,106,0,undefined]);
   console.log('CLI TLS: central antigo avisado antes do uso, ativação nova impedida, fila parada com aviso próprio e retomada depois da migração');
+  // Terceira rodada: a lista de tipos está certa, mas uma regra a mais barra parte deles. O contrato inteiro é conferido (PostgreSQL 17 aqui).
+  pg('-c',"ALTER TABLE w9_sync.evento ADD CONSTRAINT so_antigos CHECK(tipo<>'f2_tpo_decidir') NOT VALID");
+  db=openPostgres(sourceDsn);
+  transaction(db,()=>audit(db,{id:'coord',evento_id:evento},'f2_tpo_decidir','ap-ficticia-2',null,{decisao:'confirmar',sugerido:1}));
+  db.close();db=null;
+  for(let i=0;i<2;i++){const log=(await cli('drenar',2))[0];assert.deepEqual([log.estado,log.cursor.seq,log.pendente,log.bloqueio,log.tentativas,log.restricoesForaDoContrato],['central_fora_do_contrato',106,true,null,0,['so_antigos']]);}
+  env.W9_SYNC_CURSOR=join(dir,'outro.sqlite');
+  await assert.rejects(()=>cli('iniciar'),/W9_SYNC_CENTRAL_FORA_DO_CONTRATO/,'ativação nova é impedida');
+  env.W9_SYNC_CURSOR=cursor;
+  pg('-c','ALTER TABLE w9_sync.evento DROP CONSTRAINT so_antigos');
+  const corrigido=(await cli('drenar'))[0];assert.deepEqual([corrigido.confirmados,corrigido.cursor.seq,corrigido.restricoesForaDoContrato],[1,107,undefined]);
+  console.log('CLI TLS: central fora do contrato avisado com a restrição que difere, sem gravar e sem quarentena; fila retomada depois da correção');
   db=openPostgres(sourceDsn);
   transaction(db,()=>audit(db,{id:'coord',evento_id:evento},'preparacao_grupo','cli-fixture-105',null,{id:'cli-fixture-105'}));
   db.close();db=null;
   pg('-c','CREATE POLICY cli_drift ON w9_sync.evento USING(true)');
-  try{const log=(await cli('drenar',2))[0];assert.equal(log.bloqueio,'PRIVILEGIOS');assert.equal(log.cursor.seq,106);assert.equal(log.backlog,1);}
+  try{const log=(await cli('drenar',2))[0];assert.equal(log.bloqueio,'PRIVILEGIOS');assert.equal(log.cursor.seq,107);assert.equal(log.backlog,1);}
   finally{pg('-c','DROP POLICY cli_drift ON w9_sync.evento');}
-  const bloqueado=(await cli('acompanhar',2))[0];assert.equal(bloqueado.estado,'quarentena');assert.equal(bloqueado.bloqueio,'PRIVILEGIOS');assert.equal(bloqueado.cursor.seq,106);
-  assert.equal(pg('-c',"SELECT count(*) FROM w9_sync.evento WHERE org='org-demo' AND evento='demo'"),'106');
+  const bloqueado=(await cli('acompanhar',2))[0];assert.equal(bloqueado.estado,'quarentena');assert.equal(bloqueado.bloqueio,'PRIVILEGIOS');assert.equal(bloqueado.cursor.seq,107);
+  assert.equal(pg('-c',"SELECT count(*) FROM w9_sync.evento WHERE org='org-demo' AND evento='demo'"),'107');
   console.log('CLI TLS: drift bloqueia checkpoint; reinício não libera fila; central preservada');
  }finally{
   child?.kill('SIGKILL');db?.close();fechar();if(server?.listening)await new Promise(r=>server.close(r));
