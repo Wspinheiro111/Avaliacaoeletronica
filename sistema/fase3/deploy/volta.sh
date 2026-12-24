@@ -9,7 +9,7 @@
 set -eu
 cd "$(dirname "$0")"
 SCRIPTS='
-a008ba7a30045f4c59977d56cf11a480ebae5c3481f6e1a8306979824f82ad8c  trocar-banco.sh
+ea3e173cddcd1c7f9cfd128f93be84b038cf2efd16c377e9d70c4eece8abf88e  trocar-banco.sh
 06d5c95907c4ce8bd33bdf451f711d8fb741c7e30382eb4bc2583b35a0bd24b3  restaurar-backup.sh
 ed1ff663809b008505aa57d5128c9e5c13042fbfb81ba88bdf45df96cfc2626e  fazer-backup.sh
 b0ff404157e242304fd876f5530199ecc51fd6cc24587757b8e63855f5e2a43d  dados-depois-do-backup.sh
@@ -33,6 +33,16 @@ if [ $# -eq 0 ]; then echo "Scripts conferidos, da versão $VERSAO:"; for f in $
 S=''; for f in $SCRIPTS; do if [ "${f##*/}" = "$1" ]; then S="$f"; fi; done
 [ -n "$S" ] || { echo "RECUSADO: $1 não é um dos scripts da volta (volta.sh sem argumentos mostra a lista). Nada foi executado." >&2; exit 1; }
 shift
+# Os outros scripts só leem, escrevem em banco novo ou conferem sozinhos se o sistema parou. O SQL da reversão tira uma tabela que o app
+# em uso consulta, e do banco não dá para saber se ele está no ar: sem uso por 10 s, o app fecha a conexão.
+case "$S" in *.sql)
+  NOAR=0; PORTA="$(sh ../../fase2/deploy/app-no-ar.sh "${W9_DADOS:?}")" || NOAR=$?
+  case "$NOAR" in
+    1) ;;
+    0) echo "RECUSADO: o sistema está no ar (porta $PORTA). Pare o app (docker compose stop app) e rode de novo. Nada foi executado." >&2; exit 1;;
+    *) echo "RECUSADO: não deu para confirmar que o sistema está parado (falta PORT em $W9_DADOS/runtime.env, ou o container não vê a rede da máquina). Nada foi executado." >&2; exit 1;;
+  esac;;
+esac
 PGPASSWORD="$(cat "${W9_DADOS:?}/admin.pw")"; export PGPASSWORD
 # O container do PostgreSQL não tem o Node, que só a restauração usa: o README o copia antes para a pasta das versões.
 PATH="$PATH:$(cd ../../../.. && pwd)/node"; export PATH

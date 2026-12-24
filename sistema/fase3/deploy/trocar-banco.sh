@@ -139,16 +139,18 @@ if [ "$ACAO" = situacao ]; then
   app; case "$NOAR" in 0) echo "Sistema: NO AR (porta $PORTA). Antes da troca: docker compose stop app.";; 1) echo 'Sistema: parado.';; *) echo 'Sistema: não deu para saber se está parado; a troca vai recusar.';; esac
   C="$(conexoes)"
   if [ -n "$C" ]; then echo 'Conectados agora (a troca recusa enquanto houver alguém):'; echo "$C" | sed 's/^/  /'; else echo 'Ninguém conectado a esses bancos.'; fi
+  PEDIR=''
   case "$ESTADO" in
     101|011)
       origem; [ -n "$PROBLEMA" ] || conteudo
-      if [ -n "$PROBLEMA" ]; then echo "Origem: NÃO CONFERE, a troca vai recusar: $PROBLEMA"; PEDIR="--backup <w9-UTC>"
-      else echo "Origem: CONFERE. $NOVO é o backup $C_BACKUP, inteiro e sem mudança, de: $(nomes "$E_NOVO")"; PEDIR="--backup $C_BACKUP"; fi;;
+      if [ -n "$PROBLEMA" ]; then echo "Origem: NÃO CONFERE, a troca vai recusar: $PROBLEMA"
+      else echo "Origem: CONFERE. $NOVO é o backup $C_BACKUP, inteiro e sem mudança, de: $(nomes "$E_NOVO")"; PEDIR="rodar com --backup $C_BACKUP no lugar de --situacao"; fi;;
   esac
   case "$ESTADO" in
-    101) echo "Situação: TROCA NÃO FEITA. Próximo passo: rodar com $PEDIR no lugar de --situacao.";;
+    101) echo "Situação: TROCA NÃO FEITA. Próximo passo: ${PEDIR:-resolver o que diz a linha Origem}.";;
     011) echo "Situação: TROCA PARADA NO MEIO. Falta o banco $OP; o sistema não sobe assim, e nenhum dado se perdeu."
-         echo "Próximo passo: rodar com $PEDIR no lugar de --situacao para completar, ou com --desfazer para voltar.";;
+         if [ -n "$PEDIR" ]; then echo "Próximo passo: $PEDIR para completar, ou com --desfazer para voltar."
+         else echo 'Próximo passo: rodar com --desfazer para voltar. Para completar, antes é preciso resolver o que diz a linha Origem.'; fi;;
     110) if marcada; then echo "Registro: $REG"; echo 'Situação: TROCA FEITA. Próximo passo: publicar o W9_REF da versão deste banco, ou rodar com --desfazer para voltar.'
          else echo "Situação: NÃO RECONHECIDA. $NOVO não existe e $OP não tem o registro de uma troca com estes nomes. Confira os nomes."; fi;;
     010) echo "Situação: FALTAM $OP E $NOVO. Próximo passo: rodar com --desfazer para $GUARD voltar a ser $OP.";;

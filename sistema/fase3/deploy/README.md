@@ -57,7 +57,7 @@ dois SHA completos no lugar (e de novo, se abrir outro terminal):
 REV=<SHA da versão publicada agora>
 ANTERIOR=<SHA da versão para onde voltar>
 w9() { docker compose run --rm --no-deps importar-fase3 sh -c '
-  cd "/w9/src/$0/sistema/fase3/deploy" && echo "0642dc821a64c430a6e219c03e90f5ca464c36684b948659324f0ff317c884f9  volta.sh" | sha256sum -c --status && exec sh volta.sh "$@"
+  cd "/w9/src/$0/sistema/fase3/deploy" && echo "7af3e21dfd3125d288ac0181c0c8096a77c5e7a29ca172c0f5ac503b14ec06e2  volta.sh" | sha256sum -c --status && exec sh volta.sh "$@"
   echo "RECUSADO: a versão \"$0\" não está no servidor, ou não é a deste texto. Nada foi executado." >&2; exit 1' "$REV" "$@"; }
 w9
 ```
@@ -86,7 +86,7 @@ Depende do que foi gravado depois de publicada a versão nova.
 
 ```
 w9 fazer-backup.sh /w9/dados/backups     # 1. backup novo
-w9 fase2-postgres-v3-reverter.sql        # 2. só remove a tabela nova, e recusa se houver decisão
+w9 fase2-postgres-v3-reverter.sql        # 2. só remove a tabela nova; recusa com o app no ar ou se houver decisão
 ```
 
 3. publicar o `W9_REF` anterior.

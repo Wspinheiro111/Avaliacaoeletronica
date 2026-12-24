@@ -163,10 +163,11 @@ test('P3-DA23-02: a primeira mudança de nome dá certo e a segunda falha: as du
 });
 
 test('P3-DA23-02: troca feita à mão que parou no meio é reconhecida; repetir completa, e --desfazer volta com a confirmação do evento', opcoes, t => {
-  const { op, novo, guard, rodar, trocar, nomes, tudo, recusa, quem } = cenario(t), antes = nomes(), tudoAntes = tudo();
+  const { op, novo, guard, rodar, trocar, nomes, tudo, recusa, quem, comentar, cert } = cenario(t), antes = nomes(), tudoAntes = tudo();
   const parar = () => psql('postgres', `ALTER DATABASE "${op}" RENAME TO "${guard}"`);
   parar(); const parada = tudo(); let r = rodar('--situacao', novo);
-  assert.equal(r.status, 0, r.saida); assert.match(r.saida, /TROCA PARADA NO MEIO/); assert.match(r.saida, /--desfazer para voltar/); assert.match(r.saida, /Origem: CONFERE/);
+  assert.equal(r.status, 0, r.saida); assert.match(r.saida, /TROCA PARADA NO MEIO/); assert.match(r.saida, /Origem: CONFERE/); assert.match(r.saida, new RegExp(`Próximo passo: rodar com --backup ${BK} no lugar de --situacao para completar, ou com --desfazer para voltar`));
+  comentar(novo, null); r = rodar('--situacao', novo); assert.match(r.saida, /Origem: NÃO CONFERE/); assert.match(r.saida, /Próximo passo: rodar com --desfazer para voltar\. Para completar, antes/); comentar(novo, cert);
   // Não há registro de uma troca feita à mão: quem diz que este era o banco em operação é a pessoa, pela identidade do evento.
   r = rodar('--desfazer', novo); recusa(/não há registro da troca/, r, parada); assert.match(r.saida, /última gravação em 2026-12-24T19:07:00/); const evento = identidade(r);
   recusa(/não há registro da troca/, rodar('--desfazer', '--evento', 'org-demo/demo#0000000000000000', novo), parada);
@@ -216,7 +217,7 @@ test('P3-DA23-02: o resultado é lido do banco: resposta perdida com a troca gra
 
 test('P3-DA23-02 (rodada 4): sem restauração conferida, ou de outro backup que não o escolhido, o banco não entra em operação', opcoes, t => {
   const { op, novo, pasta, rodar, trocar, tudo, recusa, quem, comentar, cert, criar, base } = cenario(t);
-  const nao = (motivo, r = trocar(novo)) => { recusa(motivo, r, tudo()); const s = rodar('--situacao', novo); assert.equal(s.status, 0); assert.match(s.saida, /Origem: NÃO CONFERE, a troca vai recusar/); };
+  const nao = (motivo, r = trocar(novo)) => { recusa(motivo, r, tudo()); const s = rodar('--situacao', novo); assert.equal(s.status, 0); assert.match(s.saida, /Origem: NÃO CONFERE, a troca vai recusar/); assert.match(s.saida, /TROCA NÃO FEITA\. Próximo passo: resolver o que diz a linha Origem\./); };
   // Um banco W9 completo e do mesmo evento, mas que ninguém restaurou nem conferiu: criado à mão, cópia, ou restauração que falhou no caminho.
   for (const c of [null, 'w9-restauracao:' + 'a'.repeat(32), cert.replace('certificada', 'conferida'), cert.replace(/; inventario [0-9a-f]+/, ''), cert + '\nlinha a mais', 'x\n' + cert]) { comentar(novo, c); nao(/não tem o certificado de uma restauração conferida/); }
   const copia = base + '_copia'; comentar(novo, cert); psql('postgres', `CREATE DATABASE "${copia}" TEMPLATE "${novo}"`);

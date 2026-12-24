@@ -8,6 +8,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const caminho = p => fileURLToPath(new URL(p, import.meta.url)), DEPLOY = caminho('../deploy/'), SISTEMA = caminho('../../');
@@ -19,11 +20,18 @@ const SCRIPTS = lista('SCRIPTS'), LISTA = [...SCRIPTS, ...lista('USADOS')], nome
 const BLOCO = [...README.matchAll(/```\n([\s\S]*?)```/g)].map(m => m[1]).filter(b => b.includes('w9() {'));
 const A = 'a1'.repeat(20), B = 'b2'.repeat(20);
 
+// Alguém escutando numa porta desta máquina: é o que app-no-ar.sh enxerga. Devolve a porta e como fechar.
+const escutar = (t, porta = 0) => new Promise((ok, falha) => {
+  const s = createServer(), fechar = () => new Promise(f => s.close(f)); t.after(fechar); s.on('error', falha);
+  s.listen(porta, '127.0.0.1', () => ok({ porta: s.address().port, fechar }));
+});
 // Um servidor com a versão A (a conferida, com os arquivos de verdade) e a B, baixada DEPOIS, com um trocar-banco.sh diferente.
-function servidor(t) {
+// O PostgreSQL está de pé (uma porta escutando) e o app, parado (a porta dele em runtime.env, sem ninguém).
+async function servidor(t) {
   const dir = mkdtempSync(join(tmpdir(), 'w9-volta-')), src = join(dir, 'src'), bin = join(dir, 'bin'), dados = join(dir, 'dados'), registro = join(dir, 'registro');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const d of [bin, dados]) mkdirSync(d); writeFileSync(join(dados, 'admin.pw'), 'senha-do-volume\n');
+  const banco = await escutar(t), app = await escutar(t), runtime = join(dados, 'runtime.env'); await app.fechar(); writeFileSync(runtime, `W9_HOST=127.0.0.1\nPORT=${app.porta}\n`);
   for (const v of [A, B]) for (const p of ['fase1/sql', 'fase2/deploy', 'fase2/sql', 'fase3/deploy', 'fase3/sql']) cpSync(join(SISTEMA, p), join(src, v, 'sistema', p), { recursive: true });
   const arq = (v, p = 'trocar-banco.sh') => join(src, v, 'sistema/fase3/deploy', p);
   writeFileSync(arq(B), `#!/bin/sh\necho "OUTRO SCRIPT" >> '${registro}'\n`);
@@ -34,10 +42,10 @@ function servidor(t) {
   // Cola o bloco do README com o SHA no lugar e, no lugar do `w9` sozinho da última linha, o comando pedido.
   const colar = (rev, comando = 'w9', { shell = 'sh', env = {} } = {}) => {
     const texto = BLOCO[0].replaceAll('/w9/src', src).replace(/^REV=.*$/m, `REV=${rev}`).replace(/^ANTERIOR=.*$/m, `ANTERIOR=${B}`).replace(/^w9\n$/m, comando + '\n');
-    const r = spawnSync(shell, ['-c', texto], { encoding: 'utf8', env: { ...process.env, PATH: bin + ':' + process.env.PATH, W9_DADOS: dados, PGDATABASE: 'w9_demo_x', ...env } });
+    const r = spawnSync(shell, ['-c', texto], { encoding: 'utf8', env: { ...process.env, PATH: bin + ':' + process.env.PATH, W9_DADOS: dados, PGPORT: String(banco.porta), PGDATABASE: 'w9_demo_x', ...env } });
     return { status: r.status, saida: r.stdout + r.stderr, ran: existsSync(registro) ? readFileSync(registro, 'utf8') : '' };
   };
-  return { dir, src, bin, arq, colar };
+  return { src, bin, arq, colar, app, runtime };
 }
 
 test('P3-DA23-03: o README fixa o sha256 de volta.sh, volta.sh fixa o dos outros, e nada escolhe versão pela data', () => {
@@ -55,16 +63,16 @@ test('P3-DA23-03: o README fixa o sha256 de volta.sh, volta.sh fixa o dos outros
   assert.doesNotMatch(README, /RENAME TO/);
 });
 
-test('P3-DA23-03: roda o script da versão pedida, mesmo com outra mais recente no servidor; o comando antigo pegaria a outra', t => {
-  const { src, arq, colar } = servidor(t);
+test('P3-DA23-03: roda o script da versão pedida, mesmo com outra mais recente no servidor; o comando antigo pegaria a outra', async t => {
+  const { src, arq, colar } = await servidor(t);
   const antigo = spawnSync('sh', ['-c', `ls -t ${src}/*/sistema/fase3/deploy/trocar-banco.sh | head -1`], { encoding: 'utf8' }).stdout.trim();
   assert.equal(antigo, arq(B), 'controle: por data, a escolhida seria a B'); assert.ok(statSync(arq(B)).mtimeMs > statSync(arq(A)).mtimeMs);
   for (const shell of ['sh', 'bash']) { const r = colar(A, 'w9', { shell }); assert.equal(r.status, 0, r.saida); assert.equal(r.saida, `Scripts conferidos, da versão ${A}:\n${nomes(SCRIPTS).map(n => `  ${n}\n`).join('')}`); }
   const r = colar(A, 'w9 trocar-banco.sh'); assert.equal(r.status, 1); assert.match(r.saida, /^Uso: .*trocar-banco\.sh --situacao/); assert.equal(r.ran, '');
 });
 
-test('P3-DA23-03: SHA errado ou vazio, versão com scripts diferentes, arquivo mexido ou faltando: recusa antes de rodar qualquer coisa', t => {
-  const { src, arq, colar } = servidor(t), nada = (rev, motivo) => { for (const c of ['w9', 'w9 fase2-postgres-v3-reverter.sql', 'w9 trocar-banco.sh --situacao w9_demo_y']) { const r = colar(rev, c); assert.equal(r.status, 1, r.saida); assert.match(r.saida, /RECUSADO/); assert.match(r.saida, motivo); assert.match(r.saida, /Nada foi executado/); assert.equal(r.ran, ''); } };
+test('P3-DA23-03: SHA errado ou vazio, versão com scripts diferentes, arquivo mexido ou faltando: recusa antes de rodar qualquer coisa', async t => {
+  const { src, arq, colar } = await servidor(t), nada = (rev, motivo) => { for (const c of ['w9', 'w9 fase2-postgres-v3-reverter.sql', 'w9 trocar-banco.sh --situacao w9_demo_y']) { const r = colar(rev, c); assert.equal(r.status, 1, r.saida); assert.match(r.saida, /RECUSADO/); assert.match(r.saida, motivo); assert.match(r.saida, /Nada foi executado/); assert.equal(r.ran, ''); } };
   const outra = /não está no servidor, ou não é a deste texto/, mexida = /falta arquivo ou há arquivo diferente do publicado/;
   for (const rev of ['', A.slice(0, 7), 'c3'.repeat(20), "'../src'", '"<SHA da versão publicada agora>"']) nada(rev, outra);
   nada(B, mexida); // volta.sh é igual, mas o trocar-banco.sh é outro
@@ -77,8 +85,8 @@ test('P3-DA23-03: SHA errado ou vazio, versão com scripts diferentes, arquivo m
   assert.equal(colar(A).status, 0, 'com tudo no lugar, aceita'); assert.ok(existsSync(src));
 });
 
-test('P3-DA23-03: só roda o que está na lista, com a senha do volume, na pasta da versão, e devolve o código do script', t => {
-  const { src, bin, arq, colar } = servidor(t);
+test('P3-DA23-03: só roda o que está na lista, com a senha do volume, na pasta da versão, e devolve o código do script', async t => {
+  const { src, bin, arq, colar } = await servidor(t);
   for (const pedido of ['importar-fase3.sh', 'app-no-ar.sh', 'permissoes-runtime.sql', 'verificar-restauracao.mjs', '../deploy/trocar-banco.sh', arq(B), 'volta.sh', '-c']) { const r = colar(A, `w9 '${pedido}'`); assert.equal(r.status, 1, r.saida); assert.match(r.saida, /não é um dos scripts da volta/); assert.equal(r.ran, ''); }
   let r = colar(A, 'w9 fase2-postgres-v3-reverter.sql', { env: { CODIGO: '3' } });
   assert.equal(r.status, 3, 'o código do psql chega ao operador'); assert.equal(r.ran, `${join(src, A, 'sistema/fase3/deploy')}|senha-do-volume|-X -v ON_ERROR_STOP=1 -f ../../fase2/sql/fase2-postgres-v3-reverter.sql\n`);
@@ -89,4 +97,16 @@ test('P3-DA23-03: só roda o que está na lista, com a senha do volume, na pasta
   // O que o README supõe do serviço do compose.
   const servico = readFileSync(join(DEPLOY, 'compose.vps.yml'), 'utf8').split('\n  importar-fase3:\n')[1].split(/\n {2}\w/)[0];
   for (const trecho of ['image: postgres:16', 'network_mode: host', 'PGDATABASE: w9_demo_sistema', 'W9_DADOS: /w9/dados', '- codigo:/w9/src:ro', '- dados:/w9/dados']) assert.ok(servico.includes(trecho), trecho);
+});
+
+test('P3-DA23-03: a reversão do schema recusa com o sistema no ar, ou sem saber se parou, e só roda com ele parado', async t => {
+  // Achado no ensaio com o Docker: colada com o app no ar, a reversão tirava a tabela que ele consulta e a tela 09 passava a dar erro.
+  const { colar, app, runtime } = await servidor(t), SQL = 'w9 fase2-postgres-v3-reverter.sql', certo = readFileSync(runtime);
+  const recusa = motivo => { const r = colar(A, SQL); assert.equal(r.status, 1, r.saida); assert.match(r.saida, motivo); assert.match(r.saida, /Nada foi executado/); assert.equal(r.ran, ''); };
+  const { fechar } = await escutar(t, app.porta); recusa(new RegExp(`o sistema está no ar \\(porta ${app.porta}\\)\\. Pare o app \\(docker compose stop app\\)`));
+  // Os outros continuam: ou só leem, ou conferem sozinhos (trocar-banco.sh --situacao serve justamente para olhar com ele no ar).
+  assert.match(colar(A, 'w9 trocar-banco.sh').saida, /^Uso: /); await fechar();
+  for (const semPorta of ['W9_HOST=127.0.0.1\n', null]) { if (semPorta === null) rmSync(runtime); else writeFileSync(runtime, semPorta); recusa(/não deu para confirmar que o sistema está parado/); }
+  writeFileSync(runtime, certo); assert.equal(colar(A, SQL, { env: { PGPORT: String(app.porta) } }).status, 1, 'sem ver nem a porta do PostgreSQL, não vê a rede da máquina');
+  const r = colar(A, SQL); assert.equal(r.status, 0, r.saida); assert.match(r.ran, /-f \S+fase2-postgres-v3-reverter\.sql\n$/);
 });
