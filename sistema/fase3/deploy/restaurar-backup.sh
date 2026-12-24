@@ -3,7 +3,10 @@
 # Restaura SEMPRE num banco NOVO, nunca no banco em operação, e só declara o banco apto depois de conferir tudo.
 # Uso (conectado como proprietário dos schemas, com PGHOST/PGUSER/PGPASSWORD do administrador):
 #   W9_RUNTIME_ROLE=w9_runtime W9_RUNTIME_URL=postgresql://w9_runtime:<senha>@127.0.0.1:5432/qualquer \
-#   W9_SIGNING_KEY=<chave de assinatura do evento> restaurar-backup.sh [--emergencial] <arquivo.dump> <banco_novo>
+#   W9_SIGNING_KEY=<chave de assinatura do evento> restaurar-backup.sh [--emergencial] [--sistema <pasta>] <arquivo.dump> <banco_novo>
+# Na VPS (W9_DADOS definido), a DSN do runtime e a chave que não forem informadas são lidas de $W9_DADOS/runtime.env.
+# --sistema: pasta `sistema` da versão que vai usar o banco, quando não é esta (voltar atrás). As permissões, o inventário e o
+# runtime da etapa 6 passam a ser os dela: é com ela que o banco precisa conferir.
 # Modo CERTIFICADO (padrão, reauditoria 3): exige ao lado do dump o manifesto <base>.sha256 e o inventário
 # <base>.inventario gerados por fazer-backup.sh. O manifesto precisa listar exatamente o dump e o inventário, e os dois
 # precisam conferir. Falta, manifesto incompleto ou arquivo trocado: falha, nada é restaurado.
@@ -23,19 +26,28 @@
 #      as assinaturas HMAC de fichas, classificações e manifestos e faz verificações HTTP (verificar-restauracao.mjs).
 #      "Chave comprovada" só quando há ao menos um registro assinado conferido; sem nenhum, o relatório diz que a chave
 #      NÃO foi comprovada (não é o mesmo que estar certa).
-#   7. Relatório. VOLTAR À OPERAÇÃO É MANUAL e decisão do responsável: trocar-banco.sh põe o banco novo no lugar do atual.
+#   7. Relatório e certificado: grava no próprio banco (comentário) de qual backup ele veio, os sha256 e a versão que o conferiu.
+#      trocar-banco.sh só põe em operação um banco com esse certificado. Qualquer falha antes daqui deixa o banco sem ele.
+#      VOLTAR À OPERAÇÃO É MANUAL e decisão do responsável.
 # Nunca imprime senhas nem a chave de assinatura.
 set -eu
 umask 077
-MODO=certificado
-if [ "${1:-}" = --emergencial ]; then MODO=emergencial; shift; fi
-ARQ="${1:?Uso: restaurar-backup.sh [--emergencial] <arquivo.dump> <banco_novo>}"
+MODO=certificado; AQUI="$(cd "$(dirname "$0")" && pwd)"; SIS="$AQUI/../.."
+while :; do case "${1:-}" in
+  --emergencial) MODO=emergencial; shift;;
+  --sistema) SIS="${2:?Informe a pasta sistema da versão que vai usar o banco}"; shift 2;;
+  *) break;;
+esac; done
+ARQ="${1:?Uso: restaurar-backup.sh [--emergencial] [--sistema <pasta>] <arquivo.dump> <banco_novo>}"
 NOVO="${2:?Informe o nome do banco novo}"
-[ $# -le 2 ] || { echo 'Uso: restaurar-backup.sh [--emergencial] <arquivo.dump> <banco_novo> (o inventário é o <base>.inventario ao lado do dump)' >&2; exit 1; }
+[ $# -le 2 ] || { echo 'Uso: restaurar-backup.sh [--emergencial] [--sistema <pasta>] <arquivo.dump> <banco_novo> (o inventário é o <base>.inventario ao lado do dump)' >&2; exit 1; }
 RUNTIME="${W9_RUNTIME_ROLE:-w9_runtime}"
+if [ -n "${W9_DADOS:-}" ] && [ -r "$W9_DADOS/runtime.env" ]; then
+  : "${W9_RUNTIME_URL:=$(sed -n 's/^W9_DATABASE_URL=//p' "$W9_DADOS/runtime.env")}" "${W9_SIGNING_KEY:=$(sed -n 's/^W9_SIGNING_KEY=//p' "$W9_DADOS/runtime.env")}"
+fi
 : "${W9_RUNTIME_URL:?Defina W9_RUNTIME_URL (DSN do papel de runtime; o nome do banco é trocado pelo banco novo)}"
 : "${W9_SIGNING_KEY:?Defina W9_SIGNING_KEY (só é repassada ao verificador, nunca impressa)}"
-AQUI="$(cd "$(dirname "$0")" && pwd)"; SIS="$AQUI/../.."
+export W9_RUNTIME_URL W9_SIGNING_KEY
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 falha() { echo "FALHA na etapa $1: $2" >&2; echo "Banco $NOVO NÃO liberar para operação." >&2; exit 1; }
 A() { psql -X -q -v ON_ERROR_STOP=1 -d postgres "$@"; }
@@ -45,12 +57,20 @@ PENDENCIAS=''
 pendente() { PENDENCIAS="$PENDENCIAS
   - $1"; echo "  AVISO (emergencial): $1"; }
 echo "Modo: $MODO"
+for c in node psql pg_restore; do command -v "$c" > /dev/null || falha 1 "falta o programa $c (precisa do Node 22 e do cliente do PostgreSQL 16; ver deploy/README.md)"; done
+SIS="$(cd "$SIS" 2>/dev/null && pwd)" && [ -f "$SIS/fase3/deploy/verificar-restauracao.mjs" ] && [ -f "$SIS/fase3/sql/inventario-backup.sql" ] || falha 1 'a pasta de --sistema não existe ou não é a pasta sistema de uma versão completa'
+# Na VPS cada versão fica em /w9/src/<SHA completo>/sistema: a pasta de cima diz qual é.
+VERSAO="$(basename "$(dirname "$SIS")")"; echo "$VERSAO" | grep -Eqx '[0-9a-f]{40}' || VERSAO=-
 
 etapa 1 'Validando o arquivo de backup'
 [ -f "$ARQ" ] || falha 1 "arquivo $ARQ não existe"
 case "$ARQ" in *.dump) ;; *) falha 1 'o arquivo de backup precisa terminar em .dump (nome gerado por fazer-backup.sh)';; esac
 SOMA="${ARQ%.dump}.sha256"; INV="${ARQ%.dump}.inventario"
-DUMPN="$(basename "$ARQ")"; INVN="$(basename "$INV")"
+DUMPN="$(basename "$ARQ")"; INVN="$(basename "$INV")"; BASE="${DUMPN%.dump}"
+# O nome vai para o certificado (etapa 7) e é por ele que trocar-banco.sh acha os arquivos.
+case "$BASE" in ''|.*|-*) ESTRANHOS=1;; *) ESTRANHOS="$(printf '%s' "$BASE" | tr -d 'A-Za-z0-9._-' | wc -c)";; esac
+[ "$ESTRANHOS" -eq 0 ] || falha 1 'o nome do arquivo de backup só pode ter letras sem acento, dígitos, ponto, hífen e _ (nome gerado por fazer-backup.sh)'
+SDUMP="$(sha256sum < "$ARQ" | cut -c1-64)"
 if [ -f "$SOMA" ]; then
   # Reauditoria 4 (P2-GERAL-12): o manifesto é lido por um analisador, nunca por expressão regular com os nomes.
   # Cada linha precisa ser exatamente "<64 hex minúsculos><2 espaços><nome>"; o nome é comparado LITERALMENTE com o
@@ -75,7 +95,7 @@ if [ -f "$SOMA" ]; then
   if [ "$HINV" = - ]; then
     [ "$MODO" = emergencial ] && pendente "manifesto não lista o inventário $INVN" || falha 1 "manifesto $(basename "$SOMA") incompleto: não lista o inventário $INVN"
   fi
-  [ "$(sha256sum < "$ARQ" | cut -c1-64)" = "$HDUMP" ] || falha 1 'sha256 do dump não confere com o manifesto (arquivo corrompido ou trocado)'
+  [ "$SDUMP" = "$HDUMP" ] || falha 1 'sha256 do dump não confere com o manifesto (arquivo corrompido ou trocado)'
   if [ "$HINV" != - ]; then
     [ -f "$INV" ] || falha 1 "inventário $INVN listado no manifesto não existe"
     [ "$(sha256sum < "$INV" | cut -c1-64)" = "$HINV" ] || falha 1 'sha256 do inventário não confere com o manifesto (arquivo corrompido ou trocado)'
@@ -119,9 +139,9 @@ fi
 echo '  restaurado numa transação única.'
 
 etapa 3 'Reaplicando e conferindo as permissões de runtime das três fases'
-N -v runtime_role="$RUNTIME" -f "$SIS/fase1/sql/permissoes-runtime.sql"
-N -v runtime_role="$RUNTIME" -f "$SIS/fase2/sql/fase2-permissoes-runtime.sql"
-N -v runtime_role="$RUNTIME" -f "$SIS/fase3/sql/fase3-permissoes-runtime.sql"
+for f in fase1/sql/permissoes-runtime.sql fase2/sql/fase2-permissoes-runtime.sql fase3/sql/fase3-permissoes-runtime.sql; do
+  N -v runtime_role="$RUNTIME" -f "$SIS/$f" || falha 3 "as permissões de $f não servem para este banco (motivo acima). Se o backup é de uma versão anterior, repita em outro banco com --sistema <pasta sistema daquela versão>"
+done
 [ "$(N -At -v runtime_role="$RUNTIME" -f "$SIS/fase3/sql/fase3-permissoes-conferir.sql")" = t ] || falha 3 'permissões da fase 3 incompletas'
 OK="$(echo "SELECT has_database_privilege(:'r', current_database(), 'CONNECT')
   AND NOT has_database_privilege('public', current_database(), 'TEMPORARY')
@@ -163,7 +183,7 @@ etapa 6 'Subindo o runtime real no banco restaurado (manifestos, assinaturas, HT
 PROVA="w9-restauracao:$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 A -c "COMMENT ON DATABASE \"$NOVO\" IS '$PROVA'"
 INICIO="$(A -At -c 'SELECT pg_postmaster_start_time()::text')"
-if ! W9_RESTAURAR_BANCO="$NOVO" W9_RESTAURAR_PROVA="$PROVA" W9_RESTAURAR_INICIO="$INICIO" node "$AQUI/verificar-restauracao.mjs" > "$TMP/verificacao" 2>&1; then
+if ! W9_RESTAURAR_BANCO="$NOVO" W9_RESTAURAR_PROVA="$PROVA" W9_RESTAURAR_INICIO="$INICIO" node "$SIS/fase3/deploy/verificar-restauracao.mjs" > "$TMP/verificacao" 2>&1; then
   A -c "COMMENT ON DATABASE \"$NOVO\" IS NULL" || true; cat "$TMP/verificacao"; falha 6 'verificação do runtime falhou'
 fi
 A -c "COMMENT ON DATABASE \"$NOVO\" IS NULL"
@@ -171,12 +191,15 @@ cat "$TMP/verificacao"
 CHAVE='comprovada (ao menos um registro assinado conferido)'
 grep -q 'chave NÃO comprovada' "$TMP/verificacao" && CHAVE='NÃO comprovada: nenhum registro assinado para conferir'
 
-etapa 7 'Relatório'
+etapa 7 'Relatório e certificado'
 echo "Chave de assinatura: $CHAVE."
+# O inventário do certificado é o do banco restaurado; na certificada, igual ao do backup (etapa 4). O formato é lido por trocar-banco.sh.
+SITUACAO=certificada; [ "$MODO" = certificado ] || SITUACAO=emergencial
+A -c "COMMENT ON DATABASE \"$NOVO\" IS 'w9-restaurado: $SITUACAO; backup $BASE; dump $SDUMP; inventario $(sha256sum < "$TMP/inventario" | cut -c1-64); versao $VERSAO; em $(date -u +%Y-%m-%dT%H:%M:%SZ)'" || falha 7 'não foi possível gravar o certificado no banco'
 if [ "$MODO" = emergencial ]; then
   echo "RESTAURAÇÃO EMERGENCIAL NÃO CERTIFICADA: banco $NOVO restaurado e conferido, com estas pendências:$PENDENCIAS"
-  echo "Voltar à operação com ele exige decisão registrada do responsável. O banco anterior não foi tocado."
+  echo "Voltar à operação com ele exige decisão registrada do responsável (trocar-banco.sh --decisao). O banco anterior não foi tocado."
   exit 10
 fi
 echo "RESTAURAÇÃO CONFERIDA (certificada: manifesto e inventário): banco $NOVO apto. Voltar à operação é manual:"
-echo "com o app parado, ponha-o em operação com deploy/trocar-banco.sh $NOVO (deploy/README.md, 'Voltar atrás'), publique e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."
+echo "com o app parado, ponha-o em operação com deploy/trocar-banco.sh --backup $BASE $NOVO (deploy/README.md, 'Voltar atrás'), publique e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."
