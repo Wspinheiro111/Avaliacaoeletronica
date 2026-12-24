@@ -5,8 +5,9 @@ Auditoria própria do sistema inteiro no commit `da23173468edd8868f20630548f9755
 deploy. Os oito P3 continuam abertos.
 
 O GPT auditou o commit `03a9957` no mesmo dia: 8,3, reprovado para merge, com o 05 aberto, um achado novo (P2-DA23-01) e ressalvas
-no 02, 03, 04 e na migração. O que mudou por causa disso está na [segunda rodada](#segunda-rodada-reauditoria-do-gpt); as seções
-abaixo já descrevem o comportamento atual.
+no 02, 03, 04 e na migração. O que mudou por causa disso está na [segunda rodada](#segunda-rodada-reauditoria-do-gpt). Em 24/12 ele
+auditou o `601045f`: 9,0, reprovado para merge, com o 05 e o P2-DA23-01 parcialmente resolvidos e um achado novo (P3-DA23-02); ver a
+[terceira rodada](#terceira-rodada-reauditoria-do-601045f). As seções abaixo já descrevem o comportamento atual.
 
 No mesmo dia o Will fixou a regra: **"o sistema nunca deve retirar pontos, apenas sugerir"**. O levantamento do código achou um
 único lugar em que o sistema descontava sozinho: o TPO da tela 09. Os demais descontos são lançados por uma pessoa (avaliador
@@ -49,6 +50,8 @@ do banco), `importar.e2e.mjs`, `sync-central.e2e.mjs` e `navegador.e2e.mjs`.
 
 - Encerrar abre uma confirmação com o tempo do toque, e é esse tempo que vale, não o da confirmação nem o da chegada do pedido. A
   tela conta a partir do início e do relógio do servidor e devolve o tempo que mostrava (`tempoMs`). Voltar não para o cronômetro.
+- O toque também avisa o servidor na hora. Se o tempo confirmado não bate com a chegada desse aviso (mais de 3 s), ele vale, mas fica
+  marcado como **não conferido** no mapa, no TPO e na auditoria (ver a terceira rodada).
 - Encerrar e cancelar levam o `ciclo` que a pessoa viu. Se outra tela encerrou e retomou nesse meio-tempo, o servidor recusa com 409
   `W9_FASE2_TEMPO_DESATUALIZADO` e a tela busca a situação atual.
 - Com o grupo selecionado no mapa, a coordenação pode **corrigir o tempo**, **retomar o cronômetro** (encerrado antes da hora,
@@ -163,7 +166,7 @@ de verdade, e rede atrasada). Os novos falham no `03a9957`.
 **Causa.** O central com o CHECK antigo recusa `f2_tpo_decidir` só na gravação. O sincronizador tratava como falha de rede e repetia
 sem fim: tudo o que vinha depois ficava parado, sem aviso do motivo.
 
-**Correção.** O sincronizador lê no próprio central quais tipos ele aceita. Na ativação, recusa antes de criar o cursor. Em
+**Correção** (a leitura do central mudou na terceira rodada). O sincronizador lê no próprio central quais tipos ele aceita. Na ativação, recusa antes de criar o cursor. Em
 operação, avisa ao conectar, mesmo antes de o tipo novo aparecer; quando chega nele, para com estado próprio (`central_desatualizada`), sem quarentena e
 sem gastar tentativas, e segue do mesmo ponto depois da migração. O que é anterior continua sendo enviado. A ordem está em
 `W9-FASE2-FECHAMENTO-FASE1.md`: **central primeiro, servidor local depois**. A sincronização hoje é manual e nenhum deploy a liga; a migração do
@@ -195,7 +198,8 @@ conferido: gravar R$ X" registra o valor de verdade. A lista da gestão ganhou `
 
 ### Migração v2 -> v3 e volta atrás
 
-- `importar.sh` recusa migrar com o app conectado, antes do backup e de novo antes de mudar o schema.
+- `importar.sh` recusa migrar com o app no ar, antes do backup e de novo antes de mudar o schema (na segunda rodada ele só via o app
+  conectado ao banco; ver a terceira).
 - Com as três fases no banco, o backup é o oficial (dump, inventário e sha256), aceito pela restauração certificada.
 - `dados-depois-do-backup.sh` lista o que se perderia ao voltar a um backup. O plano está em "Voltar atrás" no `sistema/fase3/deploy/README.md`.
 
@@ -211,11 +215,95 @@ teste que já estava fechando. `fecharServidor`, em `fase2/test/apoio.js`, corta
 mudou. Em operação nada espera por esses fluxos: na queda do banco o processo sai em no máximo 3 s (`fase1/src/queda-banco.js`), e o
 servidor que tem a tela 09 não usa esse fechamento para desligar.
 
+## Terceira rodada: reauditoria do 601045f
+
+Os três pontos do GPT, e um quarto achado por nós no ensaio com o Docker. Os oito P3 da auditoria original continuam fora.
+
+### 05: até onde o servidor consegue conferir o tempo
+
+**O ponto.** O tempo gravado era o informado pelo aparelho, limitado só pelo teto e por 60 s de folga. Um aparelho com erro ou
+adulterado podia informar um tempo até 60 s menor, e isso não aparecia em lugar nenhum.
+
+**Correção.** Ao tocar em "Encerrar", antes da confirmação, a tela 09 manda um aviso curto com o ciclo e o tempo mostrado
+(`acao: 'tocar'`). O servidor anota quando ele chegou. Na confirmação:
+
+- o tempo gravado continua sendo o do toque e nunca passa da hora em que o aviso chegou ao servidor;
+- se a diferença entre os dois for de até 3 s, o tempo está **conferido**;
+- se for maior, ou se o aviso não chegou, o tempo vale do mesmo jeito, com a ressalva "não conferido pelo servidor" no registro do
+  encerramento, no mapa, no cartão do TPO e na auditoria (`toqueAposMs`, `conferido`). O coordenador confere e, se for o caso, corrige;
+- quem corrige com o mesmo tempo assume esse tempo com motivo, e a ressalva sai.
+
+**A rede não prejudica o grupo.** Uma rede lenta nunca aumenta o tempo nem impede encerrar: só gera a ressalva. E o tempo sozinho não
+tira ponto; o TPO continua sendo sugestão que a coordenação confirma ou afasta.
+
+**Limitação registrada.** Só o aparelho sabe o instante do toque. O servidor sabe quando o aviso chegou, e essa chegada é a melhor prova
+que existe de fora. Um aparelho adulterado ainda pode informar até 3 s a menos sem deixar marca. Acima disso, fica marcado. Baixar o
+limite marcaria redes comuns de evento; ele está em `CONFERIDO_MAX_MS` (`fase2/src/coordenacao.js`). O aviso fica em memória: se o
+servidor reiniciar entre o toque e a confirmação, o tempo sai com ressalva, não errado.
+
+**Testes.** `fase2/test/tempo.test.js` (três novos), `cliente.test.js` e `navegador.e2e.mjs` (aviso que chega, atrasa e se perde).
+
+### P2-DA23-01: contrato da restrição do central, e não só os nomes
+
+**O ponto.** A conferência procurava os nomes dos tipos no texto da regra (CHECK). O nome pode estar lá e a regra recusar mesmo assim:
+negada, somada a outra condição ou barrada por uma regra a mais. Reproduzimos no `601045f`: nos quatro casos ele dizia "nada falta".
+
+**Correção.** `fase1/src/sync-contrato-central.js` tem o contrato explícito: as nove regras de `w9_sync.evento`, com o texto exato que o
+PostgreSQL 16 e 17 devolvem, e a lista de tipos num formato fechado. Regra faltando, a mais, alterada ou não validada: o central está
+**fora do contrato**. O sincronizador recusa ativar, e em operação para antes de gravar com o estado `central_fora_do_contrato` e o nome
+das regras diferentes, sem quarentena e sem perder a fila. Se só faltam tipos numa lista correta, continua sendo
+`central_desatualizada`, com a ordem "central primeiro". Corrigido o central, segue do mesmo ponto.
+
+Quem mudar o CHECK do central de propósito precisa mudar o contrato junto; o teste com a migração real acusa.
+
+**Testes.** `fase1/test/sync-falha-operacional.test.js`, `fase2/test/sync-central.e2e.mjs` (regra negada, `NOT IN`, condição a mais, não
+validada, regra a mais, duas listas, regra faltando e a fila real), `migracao-central.e2e.mjs` e, no PostgreSQL 17 com TLS,
+`fase1/scripts/validar-cli-sync-tls.mjs`. A migração do central continua **não aplicada** e a sincronização, desligada.
+
+### P3-DA23-02: troca dos nomes dos bancos na volta atrás
+
+**O ponto.** O passo B.5 mandava dois `ALTER DATABASE` seguidos. Se o primeiro valesse e o segundo não, o sistema ficava sem banco e o
+operador, sem instrução. Também não pedia para conferir quem estava conectado.
+
+**Correção.** `fase3/deploy/trocar-banco.sh`:
+
+- faz as duas mudanças numa **transação só**: ou valem as duas, ou nenhuma. O PostgreSQL 16 permite, e o teste derruba a segunda depois
+  de a primeira dar certo;
+- recusa com o sistema no ar ou com alguém conectado, e diz quem é. Não derruba ninguém;
+- `--situacao` só mostra: bancos, versão de cada um, conexões e o próximo passo;
+- reconhece uma troca feita à mão que parou no meio, e completa ou volta;
+- `--desfazer` volta aos nomes de antes. Funciona também depois de publicada a versão anterior;
+- lê o resultado no banco. Se a conexão cair no meio, diz que não sabe (código 2) em vez de supor.
+
+O README ("Trocar os nomes dos bancos") traz os comandos prontos, uma tabela "o que aparece, o que significa, o que fazer" e o caminho
+à mão. Os testes executam o SQL do README como está escrito.
+
+**Testes.** `fase3/test/trocar-banco.e2e.mjs` (oito). Sem a transação, o da segunda mudança que falha reprova.
+
+### Achado nosso: app no ar e sem uso não aparecia como conectado
+
+O ensaio com o compose real mostrou que a guarda que pusemos em `importar.sh` na segunda rodada tinha um furo: o app fecha a conexão com
+o PostgreSQL depois de 10 s sem uso e continua atendendo. Nesse estado o script do `601045f` fez o backup e migrou com o sistema no ar.
+Numa publicação normal isso não acontece, porque o Compose para o app antes; mas a guarda existe para quando algo sai do normal.
+
+**Correção.** `fase2/deploy/app-no-ar.sh` olha também a porta do app (a de `runtime.env`) na lista de portas da máquina, sem conectar em
+nada. `importar.sh` e `trocar-banco.sh` recusam se ela estiver aberta **ou se não der para saber**. **Testes.** `fase2/test/importar.e2e.mjs`
+e `trocar-banco.e2e.mjs`.
+
+### Ensaio com o Docker
+
+Com o `compose.vps.yml` real e as imagens oficiais: versão anterior no ar; migração recusada com o app sem uso; publicação da versão nova
+com o app antigo no ar (o Compose parou antes; 15/15); backup restaurado (12/12); troca recusada com o sistema no ar e com uma consulta
+aberta; troca feita; versão anterior publicada sobre o banco restaurado (15/15); troca desfeita com ela publicada; troca parada no meio,
+desfeita; versão nova de volta (15/15). A conferência pelo endereço público não fez parte deste ensaio (foi feita na segunda rodada).
+
 ### O que só a VPS responde
 
 1. A saída de `conferir-proxy.mjs` com o Traefik real (o deploy mostra).
 2. Uma queda do banco e um reinício do Docker no servidor de verdade, em horário combinado.
 3. A janela da publicação, porque o sistema fica fora do ar durante a migração.
+4. O backup oficial copiado para fora do servidor.
+5. O comando `trocar --situacao` rodado uma vez lá, antes de precisar: ele só lê, e prova que o caminho funciona naquela máquina.
 
 ---
 
