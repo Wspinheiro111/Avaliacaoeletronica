@@ -12,6 +12,7 @@ const AJ = globalThis.W9_FASE2_AJUSTES ?? {};
 const SEM_SINAL = AJ.semSinalMs ?? SEM_SINAL_MS, SILENCIO = AJ.silencioMs ?? SILENCIO_MS;
 const LIMITES = { silencio: SILENCIO, cabecalhos: AJ.cabecalhosMs ?? PRAZO_CABECALHOS_MS, painel: AJ.primeiroPainelMs ?? PRAZO_PAINEL_MS, reserva: AJ.reservaMs ?? PRAZO_RESERVA_MS };
 const CONFIRMACAO_MAX_MS = AJ.confirmacaoMaxMs ?? 30000; // mesmo limite do servidor (CONFIRMACAO_MAX_MS em src/coordenacao.js)
+const ESPERA_AVISO_MS = AJ.esperaAvisoMs ?? 4000; // a folga do servidor para conferir o toque (CONFERIDO_MAX_MS, 3 s) e a volta da resposta
 const movimentos = criarMovimentos();
 let painel = null, recebidoEm = 0, ultimoSinal = 0, aberta = false, tentando = false, painelNaConexao = false, conexaoAtual = null, selecionada = null, ativo = true, inicioConexao = 0, cabecalhosEm = 0, cancelarEspera = null, reservaAtual = null;
 $('#sair').addEventListener('click', sair);
@@ -181,16 +182,20 @@ const textoTpo = (estado, sugerido) => ({
 // esse tempo e o ciclo visto: se outra tela mexeu no cronômetro nesse meio-tempo, o servidor recusa.
 // O toque é avisado na hora, sem esperar a pessoa: o servidor anota quando ele chegou e a confirmação não muda mais o tempo. Se o
 // aviso se perder, o encerramento vale do mesmo jeito e a tela mostra a ressalva de que o servidor não conferiu.
+// Quem confirma antes de o aviso ser respondido espera por ele, até ESPERA_AVISO_MS depois do toque: a confirmação não passa na
+// frente do aviso numa rede lenta. A espera não entra no tempo do grupo, e quem volta enquanto ela dura não encerra.
 function encerrar(t) {
   const tocado = performance.now(), tempoMs = tempoNaTela(), visto = { ciclo: t.ciclo, tempoMs };
-  api('fase2/tablado/' + encodeURIComponent(t.apresentacao_id), 'POST', { acao: 'tocar', ...visto }).catch(() => {});
-  abrirDialogo({
+  const aviso = api('fase2/tablado/' + encodeURIComponent(t.apresentacao_id), 'POST', { acao: 'tocar', ...visto }).catch(() => {});
+  const caixa = abrirDialogo({
     titulo: `Encerrar ${t.grupo} em ${mmss(Math.floor(tempoMs / 1000))}?`,
     corpo: [h('div', {}, t.limiteSegundos ? `Limite de ${mmss(t.limiteSegundos)}${motivoLimite(t)}.` : 'Tempo por grupo não configurado.'),
       h('div', { class: 'aviso' }, 'Vale o tempo do toque em "Encerrar apresentação". O cronômetro continua se você voltar.')],
     confirmar: 'Encerrar apresentação',
     enviar: async () => {
       if (performance.now() - tocado > CONFIRMACAO_MAX_MS) throw new Error('Passaram mais de 30 segundos e o cronômetro continuou. Volte e encerre de novo.');
+      await comPrazo(() => aviso, Math.max(0, ESPERA_AVISO_MS - (performance.now() - tocado)));
+      if (!caixa.isConnected) return;
       await acaoTablado(t.apresentacao_id, { acao: 'encerrar', ...visto });
     },
   });

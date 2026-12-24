@@ -223,6 +223,62 @@ test('Sem prova do toque o tempo vale do mesmo jeito, com ressalva; trocar o tem
   const l = (await linha(m)).tablado; assert.ok(Date.parse(l.fim) - inicio <= chegada && l.tpoSugerido === 0, 'o aparelho adiantado não prejudica o grupo');
 });
 
+// Quarta rodada (05): sem o aviso daquele toque não há o que conferir, por mais rápida que seja a confirmação. O relógio é simulado
+// para testar a borda exata da folga (CONFERIDO_MAX_MS = 3 s).
+test('Sem o aviso correspondente o tempo nunca sai conferido, nem com a confirmação dentro dos 3 s: vale o tempo, com ressalva, e nada é descontado', async t => {
+  const { env, painel, linha } = await cenario(t);
+  const pessoa = login => env.db.prepare("SELECT * FROM usuario WHERE evento_id='demo' AND login=?").get(login), coord = pessoa('coord'), base = Date.now();
+  env.db.prepare("INSERT INTO usuario(id,evento_id,nome,login,hash,perfil,quesito) SELECT 'coord-b',evento_id,'Coordenação B','coord-b',hash,perfil,quesito FROM usuario WHERE id='coord'").run();
+  t.mock.timers.enable({ apis: ['Date'], now: base });
+  let n = 0;
+  const entrar = (m, ciclo, haMs) => env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES(?,'demo',?,?,'iniciar','coord',?)").run('f' + n + '-' + ciclo, m.id, ciclo, new Date(base - haMs).toISOString());
+  // Grupo no tablado há `tempoMs` no instante do toque. `avisos(m, toques)` manda os avisos do caso; a confirmação chega `demora` ms depois.
+  const caso = async (demora, avisos = () => {}, { tempoMs = 1200e3, ciclo = 1, trocarServidor = false } = {}) => {
+    t.mock.timers.setTime(base);
+    const m = await novaApresentacao(env, 'Folga ' + (++n), { dancas: COMUNS }), toques = new Map();
+    entrar(m, 1, tempoMs);
+    avisos(m, toques);
+    t.mock.timers.setTime(base + demora);
+    acaoTablado(env.db, coord, m.id, { acao: 'encerrar', ciclo, tempoMs }, trocarServidor ? new Map() : toques);
+    return { m, l: (await linha(m)).tablado, aud: JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar' AND alvo=?").get(m.id).depois) };
+  };
+  const avisar = (m, toques, b = {}, u = coord) => acaoTablado(env.db, u, m.id, { acao: 'tocar', ciclo: 1, tempoMs: 1200e3, ...b }, toques);
+  const semProva = (x, demora, rotulo) => {
+    assert.equal(x.aud.conferido, false, rotulo); assert.equal(x.aud.toqueAposMs, null, rotulo); assert.equal(x.aud.recebidoAposMs, demora, rotulo);
+    assert.match(x.l.ressalva ?? '', new RegExp(`^Tempo informado pelo aparelho e não conferido pelo servidor: o aviso do toque não chegou e a confirmação veio ${Math.ceil(demora / 1000)} s depois\\.$`), rotulo);
+    assert.equal(x.l.segundos, 1200, rotulo + ': vale o tempo do toque'); assert.equal(x.l.tpoSugerido, 0, rotulo); assert.equal(x.l.tpo.estado, 'sem_excesso', rotulo);
+  };
+  for (const demora of [0, 1, 1000, 2999, 3000, 3001]) semProva(await caso(demora), demora, `sem aviso, ${demora} ms`);
+  // O mesmo com um aviso que não é deste toque: outro tempo (por 1 ms), outra pessoa, um toque depois dele ou outro ciclo.
+  for (const [rotulo, avisos, ciclo] of [
+    ['aviso de outro tempo', (m, q) => { avisar(m, q, { tempoMs: 1200e3 - 1 }); }],
+    ['aviso de outra pessoa', (m, q) => { avisar(m, q, {}, pessoa('coord-b')); }],
+    ['aviso trocado por outro toque', (m, q) => { avisar(m, q); avisar(m, q, { tempoMs: 1199e3 }); }],
+    ['aviso de outro ciclo', (m, q) => { avisar(m, q); acaoTablado(env.db, coord, m.id, { acao: 'cancelar', ciclo: 1, justificativa: 'som' }, q); entrar(m, 2, 1200e3); }, 2],
+  ]) semProva(await caso(500, avisos, { ciclo }), 500, rotulo);
+  semProva(await caso(500, avisar, { trocarServidor: true }), 500, 'servidor reiniciado entre o toque e a confirmação');
+  // Com o aviso certo, os mesmos atrasos saem conferidos: a diferença é só o aviso.
+  for (const demora of [0, 1, 1000, 2999, 3000, 3001]) { const x = await caso(demora, avisar); assert.equal(x.aud.conferido, true, demora); assert.equal(x.aud.toqueAposMs, 0); assert.equal(x.l.ressalva, undefined); assert.equal(x.l.segundos, 1200); }
+  // Acima do limite de tempo: a ressalva não desconta nem impede nada. O TPO continua só sugerido, com o aviso de conferir antes.
+  const x = await caso(500, undefined, { tempoMs: 1265e3 });
+  assert.equal(x.aud.conferido, false); assert.equal(x.l.segundos, 1265); assert.equal(x.l.tpoSugerido, 2); assert.equal(x.l.tpo.estado, 'pendente'); assert.equal(x.l.tpo.aplicado ?? 0, 0);
+  assert.match((await painel()).alertas.find(a => a.tipo === 'tpo').texto, /Tempo não conferido pelo servidor: confira antes de decidir/);
+});
+
+test('Pelo servidor de verdade: encerrar logo em seguida, sem avisar o toque, sai com ressalva; avisando antes, sai conferido', async t => {
+  const { env, linha } = await cenario(t);
+  for (const [nome, avisa] of [['Sem aviso', false], ['Com aviso', true]]) {
+    const m = await novaApresentacao(env, nome, { dancas: COMUNS }), tab = b => env.req('/api/fase2/tablado/' + m.id, 'POST', b, env.tokens.coord);
+    assert.equal((await tab({ acao: 'iniciar' })).status, 201);
+    const visto = await cronometroVisto(env);
+    if (avisa) assert.equal((await tab({ acao: 'tocar', ...visto })).status, 202);
+    assert.equal((await tab({ acao: 'encerrar', ...visto })).status, 201);
+    const l = (await linha(m)).tablado, aud = JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar' AND alvo=?").get(m.id).depois);
+    assert.ok(aud.recebidoAposMs < 3000, 'a confirmação chegou dentro da folga: ' + aud.recebidoAposMs);
+    assert.equal(aud.conferido, avisa, nome); assert.equal('ressalva' in l, !avisa, nome); assert.equal(Date.parse(l.fim) - Date.parse(l.inicio), visto.tempoMs, nome + ': o tempo é o mesmo');
+  }
+});
+
 // A tela só deixa confirmar até 30 s depois do toque. Um aparelho adulterado pode avisar o toque cedo e confirmar perto do limite do servidor.
 test('Toque avisado cedo e confirmado depois do que a tela permite: vale o tempo, com ressalva; dentro do que ela permite, conferido', async t => {
   const { env, linha } = await cenario(t);

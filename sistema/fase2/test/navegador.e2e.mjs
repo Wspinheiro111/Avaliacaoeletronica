@@ -629,6 +629,59 @@ test('Tela 09 (reauditoria do PR 24, 05): confirmação aberta antes da retomada
   for (const x of telas) assert.deepEqual(x.erros, []);
 });
 
+// Quarta rodada do PR 24 (05): sem o aviso do toque o servidor não confere o tempo. A tela não deixa a confirmação passar na frente dele.
+test('Tela 09 (quarta rodada, 05): a confirmação espera o aviso do toque; sem ele o tempo sai com ressalva; voltar durante a espera não encerra', async t => {
+  const { env, a } = await cenario(t, { intervaloMs: 300 });
+  const acoes = () => env.db.prepare('SELECT acao FROM f2_tablado WHERE apresentacao_id=? ORDER BY ciclo, rowid').all(a.id).map(x => x.acao).join(' ');
+  const linha = async () => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
+  const auditoria = () => JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar' ORDER BY id DESC LIMIT 1").get().depois);
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(a.id, new Date(Date.now() - 600e3).toISOString());
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  const botao = nome => page.locator('#conteudo').getByRole('button', { name: nome }).first(), entregues = [];
+  let aviso = 'lento';
+  await page.route('**/api/fase2/tablado/*', async r => {
+    const { acao } = r.request().postDataJSON();
+    if (acao === 'tocar' && aviso === 'perdido') return r.abort();
+    if (acao === 'tocar' && aviso === 'mudo') return; // nunca é respondido
+    if (acao === 'tocar') await espera(1500);
+    entregues.push(acao); await r.continue();
+  });
+  const confirmar = async () => { await botao('Encerrar apresentação').click(); const t0 = Date.now(); await page.click('#dialogo-confirmar'); return t0; };
+  const encerrou = () => page.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
+  const retomar = async () => {
+    await page.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+    await page.locator('#correcao').getByRole('button', { name: 'Retomar cronômetro' }).click();
+    await page.locator('#dialogo textarea').fill('Teste'); await page.click('#dialogo-confirmar'); await page.waitForSelector('#relogio');
+  };
+  await page.waitForSelector('#relogio');
+
+  // Aviso lento e a pessoa volta durante a espera: nada é enviado e o cronômetro segue.
+  await confirmar(); assert.equal(await page.locator('#dialogo-confirmar').isDisabled(), true, 'um envio por vez'); await page.click('#dialogo-voltar');
+  await espera(2500);
+  assert.deepEqual(entregues, ['tocar']); assert.equal(acoes(), 'iniciar'); assert.equal(await page.locator('#relogio').count(), 1);
+
+  // Aviso lento e confirmação imediata: a confirmação sai depois do aviso, e o tempo sai conferido.
+  await confirmar(); await encerrou();
+  assert.deepEqual(entregues.splice(0), ['tocar', 'tocar', 'encerrar'], 'o aviso chega antes da confirmação');
+  let l = await linha(), aud = auditoria();
+  assert.equal(l.estado, 'encerrado'); assert.equal(l.ressalva, undefined); assert.equal(aud.conferido, true); assert.ok(aud.toqueAposMs >= 1400 && aud.toqueAposMs < 3000, JSON.stringify(aud));
+  assert.equal(await page.locator('#conteudo .t-conferir').count(), 0);
+
+  // Aviso perdido e confirmação imediata (menos de 3 s): vale o tempo, com a ressalva na tela.
+  await retomar(); entregues.length = 0; aviso = 'perdido'; await confirmar(); await encerrou();
+  l = await linha(); aud = auditoria();
+  assert.deepEqual(entregues, ['encerrar']); assert.ok(aud.recebidoAposMs < 3000, JSON.stringify(aud)); assert.equal(aud.conferido, false); assert.equal(aud.toqueAposMs, null);
+  assert.match(l.ressalva, /o aviso do toque não chegou e a confirmação veio [1-3] s depois\./); assert.equal(l.segundos, Math.floor(aud.tempoMs / 1000)); assert.equal(l.tpoSugerido, 0);
+  await page.waitForSelector('#conteudo .t-conferir'); await foto(page, '09-aviso-perdido');
+
+  // Aviso sem resposta nenhuma: a espera tem limite (4 s depois do toque) e a pessoa não fica presa.
+  await retomar(); entregues.length = 0; aviso = 'mudo'; const t0 = await confirmar(); await encerrou(); const levou = Date.now() - t0;
+  assert.ok(levou >= 3500 && levou < 9000, 'a espera acaba sozinha: ' + levou + ' ms'); assert.deepEqual(entregues, ['encerrar']);
+  l = await linha(); assert.match(l.ressalva, /o aviso do toque não chegou e a confirmação veio [4-7] s depois\./);
+  assert.deepEqual(erros, []);
+});
+
 // Achado 03: quando o PostgreSQL cai o processo sai e volta; nesse intervalo quem responde é o proxy, com uma página e não JSON.
 test('Telas das fases 1 e 2 (auditoria da23173, 03): resposta do proxy enquanto o servidor reinicia vira aviso claro, e a seguinte funciona', async t => {
   const { env } = await cenario(t);
