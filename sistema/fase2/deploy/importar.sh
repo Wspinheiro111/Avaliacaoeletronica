@@ -13,8 +13,9 @@ if [ -f "$D/importado" ]; then
   # Banco já importado. Leva o schema w9_fase2 ao v3 conferindo o estado COMPLETO, não só a existência de uma tabela:
   #   1) faltam as tabelas da D3 (v2) ou a das decisões de TPO (v3)? Faz ANTES o backup completo do banco (pg_dump formato
   #      custom, 0600, volume privado `dados`, conferido com pg_restore -l) e aplica SÓ as migrações aditivas que faltam,
-  #      na ordem (o runtime v3 recusa bancos v1 e v2 pelo manifesto). Só com o sistema PARADO: com o runtime conectado o
-  #      script recusa antes do backup, porque o que fosse gravado entre o backup e a migração ficaria fora do backup;
+  #      na ordem (o runtime v3 recusa bancos v1 e v2 pelo manifesto). Só com o sistema PARADO: com o runtime conectado ou
+  #      o app escutando na porta dele o script recusa antes do backup, porque o que fosse gravado entre o backup e a
+  #      migração ficaria fora do backup;
   #   2) o papel de runtime tem SELECT/INSERT nas tabelas acrescentadas e USAGE nas sequências? Se não, reaplica as
   #      permissões, que são idempotentes (só concedem). Assim uma interrupção em qualquer ponto é recuperada na próxima
   #      execução. Nenhum dado é apagado nem alterado.
@@ -28,7 +29,14 @@ if [ -f "$D/importado" ]; then
   FEITO=''
   parado() {
     N="$(P -At -c "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='w9_runtime'")"
-    [ "$N" = "0" ] || { echo "O sistema está no ar ($N conexão(ões) do runtime). Pare o app (docker compose stop app) e rode de novo. O schema não foi mudado." >&2; exit 1; }
+    COMO=''
+    if [ "$N" != "0" ]; then COMO="$N conexão(ões) do runtime"
+    else
+      # Sem conexão não quer dizer parado: o app fecha a dele depois de 10 s sem uso (ver app-no-ar.sh).
+      NOAR=0; PORTA="$(sh "$S/sistema/fase2/deploy/app-no-ar.sh" "$D")" || NOAR=$?
+      case "$NOAR" in 1) ;; 0) COMO="app escutando na porta $PORTA";; *) COMO='não deu para confirmar que está parado';; esac
+    fi
+    [ -z "$COMO" ] || { echo "O sistema está no ar ($COMO). Pare o app (docker compose stop app) e rode de novo. O schema não foi mudado." >&2; exit 1; }
   }
   if [ "$V3" = "0" ]; then
     parado

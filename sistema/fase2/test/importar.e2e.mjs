@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync, readdirSync, existsSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
@@ -44,6 +45,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     adminPostgres("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='w9_runtime') THEN CREATE ROLE w9_runtime LOGIN; END IF; END $$");
     adminPostgres(`ALTER DATABASE ${nomeTeste} RENAME TO ${nomeDemo}`);
     writeFileSync(join(dir, 'preparado'), 'x'); writeFileSync(join(dir, 'importado'), 'x'); writeFileSync(join(dir, 'admin.pw'), process.env.PGPASSWORD ?? 'x');
+    writeFileSync(join(dir, 'runtime.env'), 'PORT=1\n'); // porta do app; na 1 ninguém escuta: app parado
     demo('-c', permissoesV1);
     const antes = contar();
 
@@ -83,6 +85,16 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
       assert.equal(temV3(), false, 'schema como estava'); assert.deepEqual(backups(), [], 'nenhum backup de um banco em uso');
     } finally { app.stdin.end(); }
     await esperarConexoes(0);
+    // Rodada 3: sem uso por 10 s o app fecha a conexão com o banco e continua no ar. Sem nenhuma conexão, a porta dele basta para recusar;
+    // e sem saber a porta o script não supõe que está parado.
+    const web = createServer(); await new Promise(ok => web.listen(0, '127.0.0.1', ok));
+    try {
+      for (const [env, motivo] of [[`PORT=${web.address().port}\n`, new RegExp(`O sistema está no ar \\(app escutando na porta ${web.address().port}\\)`)], ['W9_HOST=127.0.0.1\n', /não deu para confirmar que está parado/]]) {
+        writeFileSync(join(dir, 'runtime.env'), env); assert.equal(conectados(), 0);
+        assert.throws(() => importar(), e => e.status === 1 && motivo.test(e.stderr?.toString() ?? '') && /schema não foi mudado/.test(e.stderr.toString()));
+        assert.equal(temV3(), false, 'schema como estava'); assert.deepEqual(backups(), [], 'nenhum backup de um banco em uso');
+      }
+    } finally { await new Promise(ok => web.close(ok)); writeFileSync(join(dir, 'runtime.env'), 'PORT=1\n'); }
     // Sem backup não há migração: pg_dump falhando encerra o script com o banco como estava.
     const bin = mkdtempSync(join(tmpdir(), 'w9-bin-'));
     try {

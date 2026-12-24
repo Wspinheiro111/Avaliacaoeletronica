@@ -153,7 +153,7 @@ test('Migração v2 -> v3 com as três fases: backup oficial antes de mudar o ba
   const pasta = join(amb.dados, 'backups'), antes = new Set(readdirSync(pasta));
   psql(amb.banco, '-f', join(RAIZ, 'sistema/fase2/sql/fase2-postgres-v3-reverter.sql')); // banco como o da versão publicada (v2)
   const sh = (script, ...args) => { const r = spawnSync('sh', [join(RAIZ, 'sistema', script), ...args], { encoding: 'utf8', env: { ...process.env, PGDATABASE: amb.banco, W9_DADOS: amb.dados, W9_SRC: RAIZ } }); return { status: r.status, saida: r.stdout + r.stderr }; };
-  writeFileSync(join(amb.dados, 'preparado'), 'teste\n');
+  writeFileSync(join(amb.dados, 'preparado'), 'teste\n'); writeFileSync(join(amb.dados, 'runtime.env'), 'PORT=1\n'); // na porta 1 ninguém escuta: app parado
   const r = sh('fase2/deploy/importar.sh');
   assert.equal(r.status, 0, r.saida); assert.match(r.saida, /migrado e permissões reaplicadas/);
   const novos = readdirSync(pasta).filter(n => !antes.has(n)).sort();
