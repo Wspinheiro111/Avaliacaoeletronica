@@ -92,6 +92,7 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/scripts/validar-cli-sync-tls.mjs', // idem: ensaio do CLI com central antigo
   'sistema/fase1/src/server.js', // 02: limite de logins conta só falhas; 03: encerra sem o banco
   'sistema/fase1/src/sync-central.js', // P2-DA23-01: confere no central o tipo antes de gravar
+  'sistema/fase1/src/sync-contrato-central.js', // reauditoria do 601045f (P2-DA23-01): contrato que o central precisa cumprir antes da gravação
   'sistema/fase1/src/sync-cursor.js', // idem: estado próprio, sem quarentena
   'sistema/fase1/test/limite-login.test.js', // 02
   'sistema/fase1/test/queda-banco.test.js', // 03
