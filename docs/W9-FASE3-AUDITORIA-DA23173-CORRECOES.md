@@ -7,7 +7,9 @@ deploy. Os oito P3 continuam abertos.
 O GPT auditou o commit `03a9957` no mesmo dia: 8,3, reprovado para merge, com o 05 aberto, um achado novo (P2-DA23-01) e ressalvas
 no 02, 03, 04 e na migração. O que mudou por causa disso está na [segunda rodada](#segunda-rodada-reauditoria-do-gpt). Em 24/12 ele
 auditou o `601045f`: 9,0, reprovado para merge, com o 05 e o P2-DA23-01 parcialmente resolvidos e um achado novo (P3-DA23-02); ver a
-[terceira rodada](#terceira-rodada-reauditoria-do-601045f). As seções abaixo já descrevem o comportamento atual.
+[terceira rodada](#terceira-rodada-reauditoria-do-601045f). No mesmo dia, o `ae9fc7e`: 9,3 (provisória), reprovado para merge, com um
+caso do 05 e um do P3-DA23-02 ainda abertos e um achado novo (P3-DA23-03); ver a [quarta rodada](#quarta-rodada-reauditoria-do-ae9fc7e).
+As seções de cada achado já descrevem o comportamento atual.
 
 No mesmo dia o Will fixou a regra: **"o sistema nunca deve retirar pontos, apenas sugerir"**. O levantamento do código achou um
 único lugar em que o sistema descontava sozinho: o TPO da tela 09. Os demais descontos são lançados por uma pessoa (avaliador
@@ -50,8 +52,9 @@ do banco), `importar.e2e.mjs`, `sync-central.e2e.mjs` e `navegador.e2e.mjs`.
 
 - Encerrar abre uma confirmação com o tempo do toque, e é esse tempo que vale, não o da confirmação nem o da chegada do pedido. A
   tela conta a partir do início e do relógio do servidor e devolve o tempo que mostrava (`tempoMs`). Voltar não para o cronômetro.
-- O toque também avisa o servidor na hora. Se o tempo confirmado não bate com a chegada desse aviso (mais de 3 s), ou a confirmação demora demais, ele vale, mas fica
-  marcado como **não conferido** no mapa, no TPO e na auditoria (ver a terceira rodada).
+- O toque também avisa o servidor na hora. O tempo só sai conferido se esse aviso chegou antes da confirmação e até 3 s depois do tempo
+  informado, e se a confirmação veio no prazo da tela. Faltando uma dessas coisas ele vale do mesmo jeito, mas fica marcado como **não
+  conferido** no mapa, no TPO e na auditoria (ver a terceira e a quarta rodadas).
 - Encerrar e cancelar levam o `ciclo` que a pessoa viu. Se outra tela encerrou e retomou nesse meio-tempo, o servidor recusa com 409
   `W9_FASE2_TEMPO_DESATUALIZADO` e a tela busca a situação atual.
 - Com o grupo selecionado no mapa, a coordenação pode **corrigir o tempo**, **retomar o cronômetro** (encerrado antes da hora,
@@ -234,6 +237,8 @@ adulterado podia informar um tempo até 60 s menor, e isso não aparecia em luga
   encerramento, no mapa, no cartão do TPO e na auditoria (`toqueAposMs`, `conferido`). O coordenador confere e, se for o caso, corrige;
 - quem corrige com o mesmo tempo assume esse tempo com motivo, e a ressalva sai.
 
+No `ae9fc7e` o código falhava num caso: aviso que não chegou, com a confirmação em até 3 s, saía conferido. Corrigido na quarta rodada.
+
 **A rede não prejudica o grupo.** Uma rede lenta nunca aumenta o tempo nem impede encerrar: só gera a ressalva. E o tempo sozinho não
 tira ponto; o TPO continua sendo sugestão que a coordenação confirma ou afasta.
 
@@ -281,10 +286,11 @@ operador, sem instrução. Também não pedia para conferir quem estava conectad
 - `--desfazer` volta aos nomes de antes. Funciona também depois de publicada a versão anterior;
 - lê o resultado no banco. Se a conexão cair no meio, diz que não sabe (código 2) em vez de supor.
 
-O README ("Trocar os nomes dos bancos") traz os comandos prontos, uma tabela "o que aparece, o que significa, o que fazer" e o caminho
-à mão. Os testes executam o SQL do README como está escrito.
+O README ("Trocar os nomes dos bancos") traz os comandos prontos e uma tabela "o que aparece, o que significa, o que fazer". Nesta rodada
+o script ainda aceitava qualquer banco com os três schemas, e o README ainda ensinava a trocar os nomes à mão: as duas coisas mudaram na
+quarta.
 
-**Testes.** `fase3/test/trocar-banco.e2e.mjs` (oito). Sem a transação, o da segunda mudança que falha reprova.
+**Testes.** `fase3/test/trocar-banco.e2e.mjs`. Sem a transação, o da segunda mudança que falha reprova.
 
 ### Achado nosso: app no ar e sem uso não aparecia como conectado
 
@@ -303,13 +309,117 @@ com o app antigo no ar (o Compose parou antes; 15/15); backup restaurado (12/12)
 aberta; troca feita; versão anterior publicada sobre o banco restaurado (15/15); troca desfeita com ela publicada; troca parada no meio,
 desfeita; versão nova de volta (15/15). A conferência pelo endereço público não fez parte deste ensaio (foi feita na segunda rodada).
 
-### O que só a VPS responde
+## Quarta rodada: reauditoria do ae9fc7e
+
+Dois pontos do GPT que ainda estavam abertos, um achado novo dele e um nosso, no ensaio com o Docker. O P2-DA23-01 ficou encerrado na
+análise dele. Os oito P3 da auditoria original continuam fora.
+
+### 05: sem o aviso do toque o tempo nunca sai conferido
+
+**O ponto.** Quando o aviso do toque não chegava, o servidor usava no lugar dele a chegada da própria confirmação. Quem confirmava em até
+3 s gravava o tempo como conferido sem nada que o provasse.
+
+**Correção.** Para sair conferido são precisas as três coisas:
+
+1. o aviso daquele toque chegou antes da confirmação: mesma pessoa, mesmo ciclo e mesmo tempo;
+2. ele chegou até 3 s depois do tempo informado;
+3. a confirmação veio no prazo da tela (30 s, com 3 s de folga).
+
+Faltando uma, por mais rápida que seja a confirmação, o tempo vale do mesmo jeito, com a ressalva. Nada é descontado do grupo nem
+impedido: a coordenação confere e, se for o caso, corrige.
+
+**Quem confirma rápido numa rede lenta não é prejudicado.** Se a pessoa confirma antes de o aviso ser respondido, a tela espera por ele até
+4 s depois do toque, para a confirmação não passar na frente. A espera não entra no tempo do grupo, e quem volta enquanto ela dura não
+encerra.
+
+**Testes.** `fase2/test/tempo.test.js` (dois novos: sem aviso, de 0 a 3.001 ms; aviso com outro tempo, de outra pessoa, de outro toque, de
+outro ciclo; servidor reiniciado; e os mesmos atrasos com o aviso certo) e `navegador.e2e.mjs` (um novo: aviso lento, perdido e sem
+resposta, e voltar durante a espera). Os três falham no `ae9fc7e`.
+
+### P3-DA23-02: só entra em operação um banco de origem provada
+
+**O ponto.** A troca conferia que o banco tinha os três schemas. Isso não prova que ele é do evento certo, do backup escolhido ou de uma
+restauração conferida. Reproduzimos no `ae9fc7e`, e ele aceitou os quatro: banco de outro evento com o mesmo código e o mesmo nome, banco
+que ninguém restaurou, banco restaurado de um backup mais antigo que o escolhido e banco gravado depois de restaurado.
+
+**Correção.** A restauração e a troca passaram a ser ligadas por um certificado:
+
+- `restaurar-backup.sh`, quando termina de conferir tudo, grava no próprio banco (comentário do banco) de qual backup ele veio, o sha256
+  do dump e do inventário, a versão que o conferiu e a hora. É o último passo: qualquer falha antes deixa o banco sem certificado. O
+  comentário acompanha o banco quando o nome muda e não passa para uma cópia;
+- `trocar-banco.sh` exige `--backup w9-<UTC>`, o backup escolhido, e só troca se o banco restaurado tiver o certificado desse backup, com
+  o dump e o inventário ainda conferindo com o manifesto; se tiver os mesmos eventos do banco em operação; e se continuar igual ao backup;
+- o evento é comparado pelo código dele, pelo do regulamento e pelos das danças, sorteados quando o evento é criado. Dois eventos com o
+  mesmo código e o mesmo nome não se confundem;
+- "igual ao backup" é conferido na hora, com o sistema já parado: linhas e md5 de cada tabela e os gatilhos são refeitos e comparados com
+  o inventário do certificado;
+- `--desfazer` só devolve à operação o banco que a troca guardou, reconhecido pelo identificador interno (oid) e não pelo nome;
+- há duas exceções, sempre por extenso e gravadas no registro da troca: `--evento` (servidor novo, em que não há com o que comparar) e
+  `--decisao` (restauração emergencial, sem o manifesto ou sem o inventário).
+
+`--situacao` diz antes se a troca vai aceitar o banco e, se não, por quê. O caminho à mão (`ALTER DATABASE ... RENAME`) saiu do README,
+porque nele nada disso é conferido. Para voltar a uma versão anterior, `restaurar-backup.sh` ganhou `--sistema <pasta>`: as permissões, o
+inventário e o runtime da conferência passam a ser os da versão que vai usar o banco.
+
+**Limites.** O certificado evita engano, não fraude: o administrador do banco consegue escrever um comentário à mão, e por isso a troca
+confere também os arquivos do backup e o conteúdo. O inventário cobre dados e gatilhos; função ou permissão mudada à mão depois da
+restauração não aparece nele, e quem recusa nesse caso é o servidor, que confere o manifesto do schema ao subir. Entre a conferência do
+conteúdo e a troca passa um instante, com o sistema parado e ninguém conectado.
+
+**Testes.** `fase3/test/trocar-banco.e2e.mjs` (doze) e dois novos em `restauracao.e2e.mjs`, um deles com a corrente inteira: backup,
+restauração, troca, uso e volta. O teste do procedimento à mão saiu junto com o procedimento; nenhum outro foi retirado, pulado ou
+afrouxado.
+
+### P3-DA23-03: o comando de volta escolhia o script pela data do arquivo
+
+**O ponto.** O README mandava rodar o `trocar-banco.sh` mais recente do servidor. Se outra versão tivesse sido baixada depois, seria o dela.
+
+**Correção.** O operador informa o SHA da versão publicada (`REV`) e o da anterior (`ANTERIOR`). O comando `w9` do README roda os scripts só
+dessa pasta, e em duas camadas: o README traz o sha256 de `volta.sh`, e `volta.sh` traz o dos cinco scripts que podem ser rodados e dos sete
+arquivos que eles usam. Tudo é conferido a cada comando, antes de rodar qualquer coisa. SHA errado, versão sem estes scripts, arquivo
+diferente ou faltando: recusa e não executa nada. Os outros passos da volta (backup, lista do que se perderia, reversão e restauração),
+que o README citava sem dizer de qual versão rodar, ganharam o comando pronto pelo mesmo `w9`.
+
+**Testes.** `fase3/test/volta.test.js` (cinco), que cola o bloco do README como está escrito. Com uma versão mais nova no servidor, o comando
+antigo roda o script dela e o novo continua na escolhida. Quem mudar um dos scripts sem refazer os sha256 é avisado pelo teste.
+
+### Achado nosso: a reversão do schema rodava com o sistema no ar
+
+O passo A.2 da volta remove a tabela das decisões de TPO. Do banco não dá para saber se o app está no ar, porque sem uso ele fecha a
+conexão. No ensaio, com o app esquecido no ar, a reversão valeu e o painel da tela 09 passou a responder 500 (`42P01`) até publicar a versão
+anterior. Nenhum dado se perdeu, porque a reversão recusa se houver decisão.
+
+**Correção.** `volta.sh` recusa a reversão com o sistema no ar, ou se não der para saber se ele parou, com a mesma conferência de porta da
+terceira rodada. **Testes.** `fase3/test/volta.test.js`.
+
+### Os testes pegam a falha?
+
+Desligamos uma conferência por vez, numa cópia do código, e rodamos os testes: foram 50, e os testes perceberam as 50. A lista está no
+pacote da auditoria.
+
+### Ensaio com o Docker
+
+Com o `compose.vps.yml` real e as imagens oficiais, colando os comandos do README: versão anterior no ar, publicação da nova, os dois
+caminhos da volta e as recusas. Foram 43 passos, cada um comparado com o código de saída e o texto esperados, e todos deram o esperado. O
+último põe de lado uma pasta de versão mexida e baixa a mesma versão de novo do GitHub. Foi nesta máquina, sem o endereço público; na VPS
+ainda não.
+
+### Refazer os testes em partes curtas
+
+Na rodada anterior a reprodução não terminou no tempo do ambiente do GPT, que também não tinha o PostgreSQL. O pacote agora traz
+`node reproduzir.mjs`, que divide as suítes em 78 partes curtas, guarda o resultado de cada uma, continua de onde parou e leva o
+PostgreSQL 16 junto. Cada parte só vale com saída 0 e com a quantidade exata de testes. O que o ambiente não permite rodar aparece como
+"não roda", nunca como aprovado. O pacote traz o placar dos três ambientes em que rodamos: esta máquina; um sandbox sem internet e sem
+PostgreSQL; e um container com uma CPU em que tudo é encerrado entre uma chamada e outra.
+
+## O que só a VPS responde
 
 1. A saída de `conferir-proxy.mjs` com o Traefik real (o deploy mostra).
 2. Uma queda do banco e um reinício do Docker no servidor de verdade, em horário combinado.
 3. A janela da publicação, porque o sistema fica fora do ar durante a migração.
 4. O backup oficial copiado para fora do servidor.
-5. O comando `trocar --situacao` rodado uma vez lá, antes de precisar: ele só lê, e prova que o caminho funciona naquela máquina.
+5. O bloco "Preparar os comandos" do README e `w9 trocar-banco.sh --situacao w9_demo_volta` rodados uma vez lá, antes de precisar: só leem,
+   e provam que o caminho funciona naquela máquina.
 
 ---
 
