@@ -23,7 +23,7 @@
 #      as assinaturas HMAC de fichas, classificações e manifestos e faz verificações HTTP (verificar-restauracao.mjs).
 #      "Chave comprovada" só quando há ao menos um registro assinado conferido; sem nenhum, o relatório diz que a chave
 #      NÃO foi comprovada (não é o mesmo que estar certa).
-#   7. Relatório. VOLTAR À OPERAÇÃO É MANUAL: apontar W9_DATABASE_URL para o banco novo é decisão do responsável.
+#   7. Relatório. VOLTAR À OPERAÇÃO É MANUAL e decisão do responsável: trocar-banco.sh põe o banco novo no lugar do atual.
 # Nunca imprime senhas nem a chave de assinatura.
 set -eu
 umask 077
@@ -179,4 +179,4 @@ if [ "$MODO" = emergencial ]; then
   exit 10
 fi
 echo "RESTAURAÇÃO CONFERIDA (certificada: manifesto e inventário): banco $NOVO apto. Voltar à operação é manual:"
-echo "com o app parado, troque os nomes dos bancos (deploy/README.md, 'Voltar atrás'), publique e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."
+echo "com o app parado, ponha-o em operação com deploy/trocar-banco.sh $NOVO (deploy/README.md, 'Voltar atrás'), publique e confira com deploy/verificar-no-ar.mjs. O banco anterior não foi tocado."

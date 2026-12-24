@@ -34,8 +34,9 @@ mão. Nesse intervalo quem responde é o Traefik, com 404 (container parado, a r
 
 A versão nova recusa o banco v2 e a anterior recusa o v3, então a troca é feita com o sistema fora do ar, fora de horário de prova.
 
-1. Publicar o compose com o novo `W9_REF`. O Compose para o app antigo antes de `importar` rodar. Se ainda houver conexão do app,
+1. Publicar o compose com o novo `W9_REF`. O Compose para o app antigo antes de `importar` rodar. Se o app ainda estiver no ar,
    `importar.sh` recusa ("O sistema está no ar") antes do backup e sem mudar nada: assim nada é gravado entre o backup e a migração.
+   Ele olha as conexões do app ao banco e também a porta do app, porque depois de 10 s sem uso o app fecha a conexão e segue no ar.
 2. `importar.sh` faz o backup oficial em `dados/backups` (dump, inventário e sha256), migra e confere as permissões. Copie os três
    arquivos para fora da VPS.
 3. `verificar` roda no fim. Só libere o uso com todas as linhas em `OK`.
@@ -60,12 +61,70 @@ uma versão nova sobre o banco v3. Voltar ao backup só em último caso, porque 
    por tabela com o backup, só lê, e termina com código 0 (nada mudou), 3 (lista o que mudou) ou 1 (não deu para comparar, trate como perda);
 2. mostrar a lista ao responsável pelo evento. Sem a decisão dele, parar aqui;
 3. fazer um backup do estado atual (v3) e guardar fora da VPS;
-4. restaurar o backup v2 num banco **novo**, com `restaurar-backup.sh` da versão **anterior** (ela confere o manifesto v2). O banco em
-   operação não é escrito e continua disponível para consulta;
-5. trocar os nomes, como administrador conectado ao banco `postgres`: `ALTER DATABASE w9_demo_sistema RENAME TO w9_demo_sistema_v3;` e
-   `ALTER DATABASE <restaurado> RENAME TO w9_demo_sistema;`. O compose migra e confere sempre `w9_demo_sistema`; apontar só
+4. restaurar o backup v2 num banco **novo**, com `restaurar-backup.sh` da versão **anterior** (ela confere o manifesto v2; precisa do
+   Node 22 e do cliente do PostgreSQL 16 na máquina onde roda). O banco em operação não é escrito e continua disponível para consulta;
+5. trocar os nomes dos bancos com `trocar-banco.sh` (abaixo). O compose migra e confere sempre `w9_demo_sistema`; apontar só
    `W9_DATABASE_URL` para outro nome faria a próxima publicação migrar o banco errado;
-6. publicar o `W9_REF` anterior. O que estava na lista precisa ser lançado de novo; o banco `_v3` fica guardado e a troca de nomes pode ser desfeita.
+6. publicar o `W9_REF` anterior. O que estava na lista precisa ser lançado de novo; o banco guardado continua no servidor e a troca
+   pode ser desfeita.
+
+### Trocar os nomes dos bancos
+
+Na VPS, na pasta do projeto, com o app parado (`docker compose stop app`) e sem publicar nada no meio. `<restaurado>` é o nome dado
+em `restaurar-backup.sh`, e só serve se ela terminou em "RESTAURAÇÃO CONFERIDA". A senha é lida do volume `dados`.
+
+```
+trocar() { docker compose run --rm --no-deps importar-fase3 sh -c 'exec sh "$(ls -t /w9/src/*/sistema/fase3/deploy/trocar-banco.sh | head -1)" "$@"' trocar-banco "$@"; }
+trocar --situacao <restaurado>     # 1. só mostra: bancos, versão de cada um, quem está conectado e o próximo passo
+trocar <restaurado>                # 2. troca
+trocar --situacao <restaurado>     # 3. confere: precisa dizer TROCA FEITA
+```
+
+A primeira linha define o comando `trocar`; colar de novo se abrir outro terminal. Ele procura o script entre as versões já baixadas no
+servidor, então funciona também depois de publicado o `W9_REF` anterior, que não o tem. O banco atual fica guardado como
+`w9_demo_sistema_anterior`; para outro nome, informe-o depois de `<restaurado>` nos três comandos. As duas mudanças de nome vão numa
+transação só: ou valem as duas, ou nenhuma. O script não derruba conexão de ninguém, não apaga banco e não escreve dados.
+
+| O que aparece | O que significa | O que fazer |
+|---|---|---|
+| `TROCA FEITA` (0) | O restaurado já é `w9_demo_sistema` | publicar o `W9_REF` que usa a versão do `w9_fase2` mostrada |
+| `RECUSADO`, `o sistema está no ar` (1) | O app não foi parado; nada mudou | `docker compose stop app` e repetir |
+| `RECUSADO`, com lista de conectados (1) | Alguém está usando um dos bancos; nada mudou | `w9_runtime` é o sistema: `docker compose stop app`. Outro usuário é backup ou consulta: esperar ou fechar. Repetir |
+| `RECUSADO`, `being accessed by other users` (1) | Alguém se conectou no instante da troca; nada mudou | `--situacao` mostra quem é; fechar e repetir |
+| `RECUSADO`, `já existe um banco` (1) | O nome para guardar está ocupado por uma troca antiga | repetir com outro nome no fim do comando |
+| `RECUSADO`, outro motivo (1) | Nome errado ou banco incompleto; nada mudou | seguir a mensagem; `--situacao` lista os bancos do servidor |
+| `NÃO CONFERIDO` (2) | O PostgreSQL caiu durante a troca | esperar voltar e rodar `--situacao`: diz se a troca valeu |
+| `TROCA PARADA NO MEIO` na situação | Só a primeira mudança valeu (acontece em troca feita à mão, em dois comandos). `w9_demo_sistema` não existe, o sistema não sobe, nenhum dado se perdeu | repetir a troca, que completa; ou `--desfazer`, que volta ao banco de antes |
+
+**Voltar da troca**, a qualquer momento, com o app parado: `trocar --desfazer <restaurado>`. O banco guardado volta a ser
+`w9_demo_sistema` e o restaurado volta ao nome dele, com o que tiver sido gravado nesse meio tempo. Depois, publicar o `W9_REF` que
+usa a versão mostrada.
+
+**Sem o script** (por exemplo, numa versão que ainda não o tem), abrir o `psql` do container do banco e fazer o mesmo à mão:
+
+```
+docker compose ps app          # precisa aparecer parado ("Exited") ou não aparecer; se não, docker compose stop app
+docker compose exec db psql -h 127.0.0.1 -p 38418 -U w9_admin -d postgres
+```
+
+```sql
+-- 1. quem está conectado? Só continuar com a lista vazia. Lista vazia não prova que o app está parado (ele fecha a conexão
+--    depois de 10 s sem uso): isso é o "docker compose ps app" acima
+SELECT datname, usename, application_name, client_addr, pid FROM pg_stat_activity
+ WHERE datname IN ('w9_demo_sistema', '<restaurado>') AND backend_type = 'client backend' AND pid <> pg_backend_pid();
+-- 2. as duas mudanças juntas. Se uma der erro, digitar ROLLBACK; (nada muda) e voltar ao passo 1
+BEGIN;
+ALTER DATABASE w9_demo_sistema RENAME TO w9_demo_sistema_anterior;
+ALTER DATABASE <restaurado> RENAME TO w9_demo_sistema;
+COMMIT;
+-- 3. conferir: w9_demo_sistema e w9_demo_sistema_anterior existem, <restaurado> não existe mais
+SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1;
+```
+
+Se a conferência mostrar só `w9_demo_sistema_anterior` e `<restaurado>` (sem `w9_demo_sistema`), a troca parou no meio. Escolher **uma**:
+completar com `ALTER DATABASE <restaurado> RENAME TO w9_demo_sistema;` ou voltar com
+`ALTER DATABASE w9_demo_sistema_anterior RENAME TO w9_demo_sistema;`. Se o PostgreSQL disser `being accessed by other users`, voltar ao
+passo 1. Uma troca feita à mão se desfaz à mão, com os mesmos comandos na ordem contrária.
 
 ## Backup e recuperação oficial (PostgreSQL 16, auditoria geral P2-GERAL-12)
 
@@ -106,8 +165,8 @@ Conectado como proprietário dos schemas (PGHOST/PGUSER/PGPASSWORD do administra
    nome e mesmo conteúdo noutra instância é recusado). A marca é apagada no fim. Depois, runtime real como o papel de runtime: manifestos das fases 1, 2 e 3, auditoria HMAC de fichas, classificações e
    manifestos com a chave do evento ("chave comprovada" só com ao menos um registro assinado conferido; sem nenhum, o
    relatório diz que a chave NÃO foi comprovada), escritor único, páginas e API (`deploy/verificar-restauracao.mjs`);
-7. relatório. **Voltar à operação é manual**: com o app parado, trocar os nomes dos bancos (ver "Voltar atrás", B.5), publicar e
-   conferir com `verificar-no-ar.mjs`. Num servidor novo, crie antes os papéis (proprietário e `w9_runtime`).
+7. relatório. **Voltar à operação é manual**: com o app parado, pôr o banco em operação com `trocar-banco.sh` (ver "Trocar os nomes
+   dos bancos"), publicar e conferir com `verificar-no-ar.mjs`. Num servidor novo, crie antes os papéis (proprietário e `w9_runtime`).
 
 Teste automatizado ponta a ponta (positivo, emergencial e recusas: dump truncado ou adulterado, sem manifesto, sem
 inventário, manifesto incompleto, arquivos trocados entre backups, papel diferente da DSN, banco existente, inventário
