@@ -430,7 +430,7 @@ test('Tela 08: sessão revogada limpa a tela; "Sair" revoga o token no servidor'
   const tk2 = await n.token();
   assert.equal((await env.req('/api/fase2/revisao', 'GET', null, tk2)).status, 200);
   await n.page.click('#sair');
-  await n.page.waitForSelector('#login');
+  await n.page.waitForFunction(() => /revogada no servidor/.test(document.querySelector('#login-aviso')?.textContent ?? '')); // o login aparece antes: a revogação é confirmada depois
   assert.equal((await env.req('/api/fase2/revisao', 'GET', null, tk2)).status, 401);
   registro('[08] botão Sair: token antigo recebe 401');
 });
@@ -722,6 +722,13 @@ async function abrirFicha(t, env, login, pin, grupo) {
   await page.waitForSelector('#ficha:not([hidden])');
   return { page, erros };
 }
+// Toca de novo na ficha que já está aberta. A tela ignora o toque enquanto a ação anterior não termina, e tudo o que a ficha mostra já estava
+// lá antes: a espera é por um texto que só a ficha recarregada escreve.
+async function reabrirFicha(page, grupo, onde, texto) {
+  await page.waitForSelector('#salvar:not([disabled])', { state: 'attached' });
+  await page.locator('#lista button', { hasText: grupo }).first().click();
+  await page.waitForFunction(([o, t]) => document.querySelector(o).textContent.startsWith(t), [onde, texto]);
+}
 
 // Achado 12: pelo painel oficial de Harmonia não há ganho por formações propostas quando a mesma ficha desconta má disposição. A tela
 // lembra disso enquanto a ficha é preenchida; quem recusa é o servidor, e o valor só muda se quem avalia mudar.
@@ -761,8 +768,8 @@ test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorizaç
   assert.match(await aviso.textContent(), /até 0,015/); assert.doesNotMatch(await aviso.textContent(), /erro individual/);
   await page.click('#salvar');
   await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Rascunho salvo.');
-  await page.locator('#lista button', { hasText: 'CTG Alfa' }).first().click();
-  await page.waitForFunction(() => /até 0,015/.test(document.querySelector('#campos .aviso')?.textContent ?? ''));
+  await reabrirFicha(page, 'CTG Alfa', '#nota', 'Prévia do rascunho');
+  assert.match(await aviso.textContent(), /até 0,015/);
   await page.click('#enviar');
   await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Registro enviado e bloqueado.');
   assert.match(await page.locator('#nota').textContent(), /^Nota enviada: 1,995$/);
@@ -777,7 +784,11 @@ test('Tela da fase 1 (auditoria da23173, 13): na Indumentária o desconto da pil
   await novaApresentacao(env, 'CTG Alfa (fictício)');
   const { page, erros } = await abrirFicha(t, env, 'indumentaria', pins[8], 'CTG Alfa');
   const pilcha = page.locator('#fiscalizacao'), valor = pilcha.locator('.peso'), nota = page.locator('#nota');
-  const aviso = texto => page.waitForFunction(t => document.querySelector('#msg').textContent.startsWith(t), texto);
+  // A mensagem do toque anterior sai antes: a espera vale para a resposta deste toque.
+  const tocar = async (botao, texto) => {
+    await page.evaluate(() => { document.querySelector('#msg').textContent = ''; });
+    await page.click(botao); await page.waitForFunction(t => document.querySelector('#msg').textContent.startsWith(t), texto);
+  };
   for (const [i, v] of ['3', '2', '3', '2'].entries()) await page.locator('.criterio-complementar .valor').nth(i).fill(v);
   await page.fill('#parecer', 'Parecer sintético');
   await pilcha.getByRole('button', { name: 'Adicionar ocorrência' }).click();
@@ -789,20 +800,20 @@ test('Tela da fase 1 (auditoria da23173, 13): na Indumentária o desconto da pil
   // Sem o valor a ficha fica pendente: o rascunho guarda o que há e o envio diz o que falta.
   await page.click('#calcular');
   await page.waitForFunction(() => document.querySelector('#nota').textContent === 'Prévia (não válida): Pendente · IND: Pendente');
-  await page.click('#salvar'); await aviso('Rascunho salvo.');
-  await page.click('#enviar'); await aviso('Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
+  await tocar('#salvar', 'Rascunho salvo.');
+  await tocar('#enviar', 'Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
   assert.equal(env.db.prepare('SELECT count(*) AS n FROM registro_enviado').get().n, 0);
   await valor.fill('2.5');
-  await page.click('#calcular'); await aviso('Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
+  await tocar('#calcular', 'Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
 
   await valor.fill('0.002');
   await fotoVisivel(page, valor, '13-pilcha-milesimos');
-  await page.click('#enviar'); await aviso('Registro enviado e bloqueado.');
+  await tocar('#enviar', 'Registro enviado e bloqueado.');
   assert.equal(await nota.textContent(), 'Nota enviada: 10,000 · IND: −0,002');
   assert.deepEqual(JSON.parse(env.db.prepare('SELECT payload FROM registro_enviado').get().payload).dados.fiscalizacao, [{ valor: 0.002, participante: '14', descritivo: 'Lenço fora do padrão' }]);
   // Reaberta só para leitura, a ficha mostra o valor lançado.
-  await page.locator('#lista button', { hasText: 'CTG Alfa' }).first().click();
-  await page.waitForFunction(() => document.querySelector('#campos').disabled && document.querySelector('#fiscalizacao .peso')?.value === '0.002');
+  await reabrirFicha(page, 'CTG Alfa', '#msg', 'Integridade do registro confirmada');
+  assert.equal(await valor.inputValue(), '0.002'); assert.equal(await valor.isDisabled(), true);
   assert.deepEqual(erros, []);
 });
 
