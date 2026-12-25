@@ -10,6 +10,21 @@ export async function ate(cond, prazoMs, motivo) {
   assert.fail('prazo esgotado: ' + motivo);
 }
 
+// Espera a resposta só até o limite: passou dele, o teste falha dizendo o quê, em vez de ficar parado até o tempo máximo do teste.
+export function noMaximo(resposta, limiteMs, motivo) {
+  let prazo;
+  const passou = new Promise((_, falha) => { prazo = setTimeout(() => falha(new assert.AssertionError({ message: `${motivo}: passou de ${limiteMs} ms` })), limiteMs); });
+  return Promise.race([resposta, passou]).finally(() => clearTimeout(prazo));
+}
+
+// O programa de verdade num processo separado, na porta que o sistema der. Devolve o endereço quando já atende; sai no fim do teste.
+export async function servidorSeparado(t, { entrada, dsn, segredo, env = {} }) {
+  const p = spawn(process.execPath, [entrada], { env: { PATH: process.env.PATH, W9_DB_BACKEND: 'postgresql', W9_PG_DEMO: '1', W9_DATABASE_URL: dsn, W9_SIGNING_KEY: segredo, W9_HOST: '127.0.0.1', PORT: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => p.kill('SIGKILL')); let saida = '', erro = '';
+  p.stdout.setEncoding('utf8').on('data', d => { saida += d; }); p.stderr.setEncoding('utf8').on('data', d => { erro += d; });
+  return ate(() => { assert.equal(p.exitCode, null, 'o servidor saiu na subida: ' + erro); return saida.match(/http:\/\/127\.0\.0\.1:\d+(?=\s)/)?.[0]; }, 20000, 'subida do servidor');
+}
+
 // Sessão psql que fica aberta até o teste fechar. executar() só devolve depois que o servidor respondeu (cada envio termina numa
 // marca), então o bloqueio pedido está mesmo na mão da sessão. enviar() não espera: é para o comando que vai ficar bloqueado.
 export function sessaoPsql({ args = [], env = process.env } = {}) {
