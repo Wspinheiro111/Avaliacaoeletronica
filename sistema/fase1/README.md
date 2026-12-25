@@ -96,7 +96,16 @@ limites em PostgreSQL real e cobre novos envios durante 60 s com 12 avaliadores.
 
 ### Limite de logins
 
-Só falhas contam: 5 por conta e 100 por endereço em 10 minutos (depois, HTTP 429). O endereço é o da conexão; IPv6 conta pelo
+Só falhas contam (`src/limite-login.js`; HTTP 429 com `Retry-After` e o tempo que falta):
+
+- **conta naquele endereço:** 5 falhas livres; a partir daí a espera é de 30 s, 1, 2, 5 e 10 minutos, uma por nova falha. Zera
+  com um login certo ou 10 minutos sem errar. PIN errado de um terceiro não trava a conta para quem entra de outro endereço;
+- **conta somando os endereços:** 30 falhas em uma hora, para quem troca de endereço. Não vale para o endereço em que a conta
+  entrou nas últimas 24 horas;
+- **endereço, de qualquer conta:** 100 falhas em 10 minutos.
+
+Reemitir o PIN (`src/reemitir-pin.js`) ou trocar a chave (`src/ciclo-chave.js`) libera a conta na hora. Quem usa a mesma rede
+divide o mesmo endereço e ainda pode atrasar a entrada dos colegas pela espera acima. O endereço é o da conexão; IPv6 conta pelo
 prefixo /64. Atrás de um proxy na mesma máquina (Traefik na VPS), defina `W9_PROXY_CONFIAVEL=1` (só aceito com `W9_HOST` de
 loopback): o endereço passa a ser a última entrada de `X-Forwarded-For`, escrita pelo proxy. Sem a variável o cabeçalho é ignorado.
 

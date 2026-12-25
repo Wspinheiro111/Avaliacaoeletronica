@@ -97,6 +97,10 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/test/limite-login.test.js', // 02
   'sistema/fase1/test/queda-banco.test.js', // 03
   'sistema/fase1/test/sync-falha-operacional.test.js', // P2-DA23-01
+  // Achados leves da mesma auditoria (docs/W9-FASE3-AUDITORIA-DA23173-ACHADOS-LEVES.md), autorizados pelo Will em 25/12/2026.
+  'sistema/fase1/src/ciclo-chave.js', // 07: PIN novo libera a espera da conta (só o contador de login; protocolo de chave igual)
+  'sistema/fase1/src/limite-login.js', // 07: espera por conta e endereço
+  'sistema/fase1/src/reemitir-pin.js', // 07: PIN novo libera a espera da conta
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
