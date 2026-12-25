@@ -1,5 +1,6 @@
 import { complementaresDemo, COMPLEMENTARES, avaliarComplementar } from './quesitos-complementares.js';
 import { correcao, harmonia, interpretacao } from './calculo.js';
+import { limiteValorizacao } from '../public/valorizacao-harmonia.js';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const text=v=>typeof v==='string'&&v.length<=4000;
 const numeric=(v,min,max,step)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max&&Math.abs(v/step-Math.round(v/step))<1e-8;
@@ -11,7 +12,7 @@ export function normalizarHarmonia(items){
  return items.map(x=>{if(typeof x?.item!=='string'||!Array.isArray(x.pesos)||x.pesos.some(v=>!numeric(v,.005,2,.001)))throw Error('Item de Harmonia inválido');const r=regras.find(y=>y[0].test(x.item));return {...x,pesos:[...new Set(x.pesos)].filter(v=>r?v>=r[1]&&v<=r[2]:v<=.3),quem:r?r[3]:quemDefault,quebraTotal:!!r&&r[1]===2};});
 }
 export const regrasDemo={motor:'enart-legado',estado:'rascunho',...complementaresDemo,correcao:{parecerObrigatorio:true,descritivoObrigatorio:true,agregacao:'soma',maximo:3},harmonia:{parecerObrigatorio:true,descritivoObrigatorio:true,agregacao:'soma',maximo:2,bonusMax:.03,passoBonus:.001},interpretacao:{parecerObrigatorio:true,descritivoObrigatorio:true,agregacao:'soma',maximo:4,passoNota:.001,tradicionalidadeMax:1,passoTradicionalidade:.001}};
-export function avaliarPesos(quesito,ficha,dados,regra,enviar=false){
+export function avaliarPesos(quesito,ficha,dados,regra,enviar=false,reconfirmacao=false){
  const cfg=regra[quesito],max=quesito==='correcao'?3:2;
  if(regra.motor!=='enart-legado'||cfg?.maximo!==max||cfg?.parecerObrigatorio!==true||cfg?.descritivoObrigatorio!==true||(quesito==='harmonia'&&(cfg.bonusMax!==.03||cfg.passoBonus!==.001)))fail(409,'Configuração ainda não suportada pelo motor');
  if(!Array.isArray(ficha[quesito])||!dados||!Array.isArray(dados.itens)||dados.itens.length!==ficha[quesito].length||!text(dados.parecer))fail(400,'Ficha ou parecer inválido');
@@ -31,6 +32,9 @@ export function avaliarPesos(quesito,ficha,dados,regra,enviar=false){
  const descontos=itens.flatMap(x=>x.ocorrencias.map(o=>o.valor));const base={itens,parecer:dados.parecer.trim()};
  if(quesito==='correcao')return {dados:base,nota:correcao(descontos)};
  if(!numeric(dados.valorizacao,0,cfg.bonusMax,cfg.passoBonus)||!text(dados.justificativaValorizacao))fail(400,'Valorização inválida');
+ // A reconfirmação repete uma ficha já assinada, sem mudar valor: não passa por uma regra que não existia quando ela foi assinada.
+ const limite=reconfirmacao?null:limiteValorizacao(ficha.harmonia,itens);
+ if(limite&&Math.round(dados.valorizacao*1000)>Math.round(limite.maximo*1000))fail(400,limite.motivo+' Reduza a valorização ou reveja o desconto.');
  if(enviar&&dados.valorizacao>0&&!dados.justificativaValorizacao.trim())fail(400,'Justifique a valorização');
  const quebraTotal=itens.some((x,i)=>ficha.harmonia[i].quebraTotal&&x.estado==='desconto');
  return {dados:{...base,valorizacao:dados.valorizacao,justificativaValorizacao:dados.justificativaValorizacao.trim()},nota:harmonia(descontos,dados.valorizacao,quebraTotal)};
@@ -47,4 +51,4 @@ export function avaliarInterpretacao(ficha,dados,regra,modo,enviar=false){
  if(enviar&&nota===4&&!itens.every(x=>x.descritivo))fail(400,'Nota máxima exige justificativa por item');
  return {dados:{itens,parecer:dados.parecer.trim(),tradicionalidade:dados.tradicionalidade,descritivoTradicionalidade:dados.descritivoTradicionalidade.trim()},nota};
 }
-export function avaliar(quesito,ficha,dados,regra,modo,enviar=false){if(COMPLEMENTARES.includes(quesito))return avaliarComplementar(quesito,dados,regra,modo,enviar);if(quesito==='interpretacao')return avaliarInterpretacao(ficha,dados,regra,modo,enviar);if(['correcao','harmonia'].includes(quesito))return avaliarPesos(quesito,ficha,dados,regra,enviar);fail(409,'Quesito não suportado');}
+export function avaliar(quesito,ficha,dados,regra,modo,enviar=false,reconfirmacao=false){if(COMPLEMENTARES.includes(quesito))return avaliarComplementar(quesito,dados,regra,modo,enviar);if(quesito==='interpretacao')return avaliarInterpretacao(ficha,dados,regra,modo,enviar);if(['correcao','harmonia'].includes(quesito))return avaliarPesos(quesito,ficha,dados,regra,enviar,reconfirmacao);fail(409,'Quesito não suportado');}

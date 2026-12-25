@@ -189,7 +189,7 @@ export function reassinarFicha(db, u, secret, reaberturaId, b) {
   const atual = cabecalhoApresentacao(db, s.grupo_id).manifesto_hash ?? null;
   if ((b.manifesto_hash ?? null) !== atual) fail(409, 'Manifesto alterado; reabra a ficha antes de confirmar');
   if (!Number.isInteger(b.versao) || b.versao !== r.versao_anterior) fail(409, 'Versão desatualizada; recarregue');
-  const res = avaliar(s.quesito, fichaEfetiva(s), b.dados, JSON.parse(s.config), s.arredondamento, true);
+  const res = avaliar(s.quesito, fichaEfetiva(s), b.dados, JSON.parse(s.config), s.arredondamento, true, reconfirmacao);
   if (reconfirmacao) {
     const ant = versaoAnteriorDaReabertura(db, secret, s, r);
     if (!ant) fail(409, 'Versão anterior da ficha não confere com a reabertura; procure a coordenação');

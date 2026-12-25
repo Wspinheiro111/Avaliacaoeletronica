@@ -36,6 +36,15 @@ test('Triagem por quesito: nota máxima, descritivos, tradicionalidade, valoriza
   assert.equal(triagem('entrada', ficha({ itens: [{ valor: 10, descritivo: '' }] }), unidade(), null).length, 0);
 });
 
+test('Triagem da valorização (auditoria da23173, 12): o detalhe lembra o que o painel oficial condiciona aos descontos', () => {
+  const nomes = ['Má disposição do grupo de dança na sala', 'Erro de Par', 'Outros'];
+  const detalhe = (comDesconto, extra = {}) => triagem('harmonia', ficha({}, { snapshot: { ficha: nomes.map(item => ({ item })), dados: { valorizacao: 0.01, justificativaValorizacao: 'Evolução clara', itens: nomes.map((_, i) => ({ estado: i === comDesconto ? 'desconto' : 'zero' })), ...extra } } }), unidade(), null)[0].detalhe;
+  assert.match(detalhe(0), /^Evolução clara · Com desconto em “Má disposição do grupo de dança na sala”.*até 0,015/);
+  assert.match(detalhe(1), /^Evolução clara · Há desconto por erro individual ou de par/);
+  assert.equal(detalhe(2), 'Evolução clara');
+  assert.equal(detalhe(null, { justificativaValorizacao: '' }), '');
+});
+
 test('HTTP: escopo do revisor, fila de pendências, devolução, liberação e histórico imutável', async t => {
   const env = await iniciar(t);
   const { req, tokens, db } = env, ri = tokens['rev-interpretacao'], rc = tokens['rev-correcao'];

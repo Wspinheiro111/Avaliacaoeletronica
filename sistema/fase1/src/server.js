@@ -31,6 +31,7 @@ export function createApp({db,secret,tls=null,proxyConfiavel=false}){
  const pacoteJs=readFileSync(new URL('../public/pacote-offline.js',import.meta.url));
  const workerJs=readFileSync(new URL('../public/sw.js',import.meta.url));
  const proofJs=readFileSync(new URL('../public/comprovante-layout.js',import.meta.url));
+ const bonusJs=readFileSync(new URL('../public/valorizacao-harmonia.js',import.meta.url));
  const get=(sql,...a)=>db.prepare(sql).get(...a);
  const all=(sql,...a)=>db.prepare(sql).all(...a);
  const scope=`SELECT s.*,COALESCE(d.nome,'Apresentação do grupo') danca,d.itens,g.nome grupo,g.cidade grupo_cidade,g.regiao grupo_regiao,g.estado grupo_estado,g.categoria,e.nome evento,e.promotora,e.cidade,e.regiao,e.estado,e.arredondamento,o.nome mtg,r.versao regulamento,r.config,u.nome avaliador FROM escala s LEFT JOIN danca d ON d.id=s.danca_id JOIN grupo g ON g.id=s.grupo_id JOIN evento e ON e.id=s.evento_id JOIN org o ON o.id=e.org_id JOIN regulamento r ON r.id=e.regulamento_id JOIN usuario u ON u.id=s.usuario_id`;
@@ -68,6 +69,7 @@ export function createApp({db,secret,tls=null,proxyConfiavel=false}){
   if(m==='GET'&&path==='/rascunho-local.js')return send(res,200,localJs,'text/javascript; charset=utf-8');
   if(m==='GET'&&path==='/assinatura-local.js')return send(res,200,signingJs,'text/javascript; charset=utf-8');
   if(m==='GET'&&path==='/comprovante-layout.js')return send(res,200,proofJs,'text/javascript; charset=utf-8');
+  if(m==='GET'&&path==='/valorizacao-harmonia.js')return send(res,200,bonusJs,'text/javascript; charset=utf-8');
   if(m==='POST'&&path==='/api/login'){
    const b=await body(req);if(!b||!isText(b.evento,100)||!isText(b.login,100)||typeof b.pin!=='string'||!/^\d{6}$/.test(b.pin))fail(400,'Credenciais inválidas');
    const t=Date.now(),quem={evento:b.evento,login:b.login,endereco:enderecoCliente(req,proxyConfiavel),agora:t};

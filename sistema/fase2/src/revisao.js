@@ -5,6 +5,7 @@
 // verificado pela fase 1. A reabertura de uma ficha devolvida depende de protocolo da fase 1 (D3).
 import { audit, digest, id, now } from '../../fase1/src/fase1-db.js';
 import { validas } from '../../fase1/src/calculo.js';
+import { avisosValorizacao } from '../../fase1/public/valorizacao-harmonia.js';
 import { fail, ensure } from './erros.js';
 import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, QUESITOS_DANCA, NOME_QUESITO, MAXIMO, manifestoDoEvento, manifestosDoEvento, nomesUsuarios, compatibilidadeFicha } from './contexto.js';
@@ -53,7 +54,8 @@ export function triagem(q, ficha, unidade, limiteDesvio) {
     const faltam = itens.map((x, i) => ({ x, i, max: regras[i]?.max ?? MAXIMO[q] })).filter(({ x, max }) => typeof x?.valor === 'number' && x.valor < max && vazio(x.descritivo)).map(({ i }) => i + 1);
     if (faltam.length) add('descritivo_ausente', 'conferir', 'itens', `Desconto sem descritivo em ${faltam.length} item(ns)`, 'Itens ' + faltam.join(', '));
   } else if (q === 'harmonia' && typeof dados.valorizacao === 'number' && dados.valorizacao > 0) {
-    add('valorizacao', 'conferir', 'bonus', `Valorização de +${dados.valorizacao.toFixed(3).replace('.', ',')}`, dados.justificativaValorizacao || '');
+    const avisos = avisosValorizacao(Array.isArray(snap.ficha) ? snap.ficha : [], { itens, valorizacao: dados.valorizacao });
+    add('valorizacao', 'conferir', 'bonus', `Valorização de +${dados.valorizacao.toFixed(3).replace('.', ',')}`, [dados.justificativaValorizacao, ...avisos].filter(Boolean).join(' · '));
   }
   return out;
 }

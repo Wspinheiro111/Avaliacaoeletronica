@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
-import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou, cronometroVisto } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou, cronometroVisto, criarBanco, catalogo } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
 import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
@@ -706,6 +706,67 @@ test('Telas das fases 1 e 2 (auditoria da23173, 03): resposta do proxy enquanto 
     await page.waitForSelector(dentro + ':not([hidden])', { timeout: 10000 });
     await page.waitForFunction(() => { const l = document.querySelector('#login'); return !l || l.hidden; });
   }
+});
+
+// Foto só da parte visível: a de página inteira mexe na janela do Chromium, a rolagem volta sozinha no desenho seguinte e o próximo toque erra o botão.
+const fotoVisivel = async (page, alvo, nome) => { await alvo.scrollIntoViewIfNeeded(); await page.screenshot({ path: join(EVID, nome + '.png') }); };
+// A tela da fase 1 (/) com a ficha de um avaliador aberta, como ele chega nela: entra e toca na ficha da lista.
+async function abrirFicha(t, env, login, pin, grupo) {
+  const ctx = await navegador.newContext({ viewport: { width: 1024, height: 900 } }), page = await ctx.newPage(), erros = [];
+  t.after(() => ctx.close());
+  page.on('pageerror', e => erros.push(e.message)); page.on('dialog', d => d.accept());
+  await page.goto(env.base + '/');
+  for (const [n, v] of [['evento', 'demo'], ['login', login], ['pin', pin]]) await page.fill(`#login input[name=${n}]`, v);
+  await page.click('#login form button');
+  await page.locator('#lista button', { hasText: grupo }).first().click();
+  await page.waitForSelector('#ficha:not([hidden])');
+  return { page, erros };
+}
+
+// Achado 12: pelo painel oficial de Harmonia não há ganho por formações propostas quando a mesma ficha desconta má disposição. A tela
+// lembra disso enquanto a ficha é preenchida; quem recusa é o servidor, e o valor só muda se quem avalia mudar.
+test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorização aparece na hora e o servidor não aceita valor acima dele', async t => {
+  const itens = ['Má disposição do grupo de dança na sala', 'Erro de Par', 'Outros'].map(item => ({ item, pesos: [.02] }));
+  const dancas = Object.fromEntries(Object.entries(catalogo).map(([n, f]) => [n, { ...f, harmonia: itens }]));
+  const env = await iniciar(t, { banco: criarBanco(t, { fecharAoFinal: false, dancas }) });
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  await novaApresentacao(env, 'CTG Alfa (fictício)');
+  const { page, erros } = await abrirFicha(t, env, 'h1', pins[3], 'CTG Alfa');
+  const aviso = page.locator('#campos .aviso'), estado = i => page.locator('#campos article').nth(i).locator('.estado');
+  const descontar = async i => { await page.locator('#campos article').nth(i).getByRole('button', { name: 'Adicionar ocorrência' }).click(); await page.locator('#campos article').nth(i).locator('textarea').fill('Descrição do desconto'); };
+  assert.equal(await aviso.textContent(), '');
+  await page.fill('.valorizacao', '0.03');
+  await page.fill('.justBonus', 'Evolução clara das figuras');
+  await page.fill('#parecer', 'Parecer sintético');
+  assert.equal(await aviso.textContent(), '', 'sem desconto não há o que avisar');
+
+  await descontar(1);
+  assert.match(await aviso.textContent(), /^Há desconto por erro individual ou de par: se foi nas figuras valorizadas/);
+  await descontar(0);
+  assert.match(await aviso.textContent(), /^Com desconto em “Má disposição do grupo de dança na sala”, a valorização vai só até 0,015.*Há desconto por erro individual/);
+  await estado(2).selectOption('zero');
+  await fotoVisivel(page, aviso, '12-harmonia-aviso');
+  assert.equal(await page.inputValue('.valorizacao'), '0.03', 'a tela não mexe no valor de quem avalia');
+
+  // O servidor recusa com o motivo, e a cópia do aparelho continua guardada.
+  await page.click('#enviar');
+  await page.waitForFunction(() => /até 0,015/.test(document.querySelector('#msg').textContent));
+  assert.match(await page.locator('#msg').textContent(), /Reduza a valorização ou reveja o desconto\. Cópia cifrada preservada\./);
+  assert.equal(env.db.prepare('SELECT count(*) AS n FROM registro_enviado').get().n, 0);
+  await fotoVisivel(page, page.locator('#msg'), '12-harmonia-recusa');
+
+  // Reaberta, a ficha volta com o aviso; tirar o desconto apaga o aviso daquele item; dentro do limite o envio passa.
+  await page.fill('.valorizacao', '0.015');
+  await estado(1).selectOption('zero');
+  assert.match(await aviso.textContent(), /até 0,015/); assert.doesNotMatch(await aviso.textContent(), /erro individual/);
+  await page.click('#salvar');
+  await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Rascunho salvo.');
+  await page.locator('#lista button', { hasText: 'CTG Alfa' }).first().click();
+  await page.waitForFunction(() => /até 0,015/.test(document.querySelector('#campos .aviso')?.textContent ?? ''));
+  await page.click('#enviar');
+  await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Registro enviado e bloqueado.');
+  assert.match(await page.locator('#nota').textContent(), /^Nota enviada: 1,995$/);
+  assert.deepEqual(erros, []);
 });
 
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {
