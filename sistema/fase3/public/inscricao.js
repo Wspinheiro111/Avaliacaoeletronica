@@ -343,7 +343,7 @@ function cartaoSubstituicao(i) {
   return h('div', { class: 'card', id: 'substituicao' }, titulo,
     h('p', { class: 'muted' }, (d.prazo ? 'Prazo: ' + dataHora(d.prazo) + (d.dentroDoPrazo ? '' : ' · encerrado: o pedido segue com justificativa, avaliada pela organização') : 'Sem prazo definido')
       + ' · ' + d.aprovadas + ' aprovada(s)' + (d.limite === null ? '' : ' de ' + d.limite) + '.'),
-    h('div', { class: 'linha', style: 'margin-bottom:8px' }, h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(i.id), id: 'imprimir-crachas', style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Crachás para imprimir')),
+    h('div', { class: 'linha', style: 'margin-bottom:8px' }, h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(i.id), id: 'imprimir-crachas' }, '🪪 Crachás para imprimir')),
     h('div', { class: 'grade-config' },
       h('label', {}, 'Sai', sai),
       h('label', {}, 'Entra · nome', ent('nome', { maxlength: 120 })),
