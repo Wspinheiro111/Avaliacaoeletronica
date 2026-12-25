@@ -171,9 +171,9 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     const { PGPASSWORD = '', ...ambiente } = process.env; writeFileSync(join(dir, 'admin.pw'), PGPASSWORD + '\n');
     writeFileSync(join(dir, 'docker'), `#!/bin/sh\n[ "$1 $2 $3 $4 $5 $6 $7 $8" = 'compose run --rm --no-deps -T importar-fase3 sh -c' ] || { echo "docker chamado de outro jeito: $*" >&2; exit 99; }\nshift 8; exec sh -c "$@"\n`, { mode: 0o755 });
     // Transação só de leitura: se o comando gravasse alguma coisa, o banco recusaria.
+    const rodar = env => spawnSync('bash', ['-c', comando], { encoding: 'utf8', env: { ...ambiente, PATH: dir + ':' + process.env.PATH, W9_DADOS: dir, LC_ALL: 'C.UTF-8', PGOPTIONS: '-c default_transaction_read_only=on', ...env } });
     const listar = () => {
-      const r = spawnSync('bash', ['-c', comando], { encoding: 'utf8', env: { ...ambiente, PATH: dir + ':' + process.env.PATH, W9_DADOS: dir, LC_ALL: 'C.UTF-8', PGOPTIONS: '-c default_transaction_read_only=on' } });
-      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.stderr, '');
+      const r = rodar(); assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.stderr, '');
       return r.stdout.trim().split('\n').map(l => l.split('|').map(c => c.trim()));
     };
     const [titulos, , ...linhas] = listar();
@@ -188,5 +188,9 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     await assinarReaberta(); await assinarCorrigida(peca); assert.deepEqual(listar().slice(2), [...rascunhos, ['(2 rows)']]);
     await misto.salvar(1, { ...misto.ficha, fiscalizacao: misto.ficha.fiscalizacao.map((o, i) => ({ ...o, valor: [.05, .05, .2][i] })) });
     assert.deepEqual(listar().slice(2), [['(0 rows)']]);
+    // Ressalva P3-DA23-08: sem o PostgreSQL, ou com erro na consulta, não sai lista nenhuma, nem (0 rows), e o comando manda parar.
+    for (const [env, erro] of [[{ PGHOST: dir }, /connection to server/], [{ PGDATABASE: 'postgres' }, /"w9_avaliacao\.planilha"/]]) {
+      const r = rodar(env); assert.equal(r.status, 1); assert.equal(r.stdout, ''); assert.match(r.stderr, erro); assert.match(r.stderr, /\nPARE AQUI: a lista falhou\. Não faça a volta sem ela\.\n$/);
+    }
   });
 }

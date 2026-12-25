@@ -2,7 +2,7 @@
 
 Os oito achados leves (P3, 06 a 13) da auditoria do commit `da23173468edd8868f20630548f9755d20f23f14` e a ressalva que o GPT deixou na
 quarta rodada (P3-DA23-04). O Will autorizou em 24/12/2026 corrigir todos. As três ressalvas do parecer deste trabalho (P3-DA23-05 a 07)
-vieram depois e têm uma seção própria. O achado grave e os quatro moderados estão em
+e a do parecer seguinte (08) vieram depois e têm uma seção própria. O achado grave e os quatro moderados estão em
 [W9-FASE3-AUDITORIA-DA23173-CORRECOES.md](W9-FASE3-AUDITORIA-DA23173-CORRECOES.md) e já fazem parte do `main` `8f9b0bd`, que é a base
 deste trabalho.
 
@@ -188,10 +188,10 @@ respostas do servidor atrasadas ao acaso em até 0,9 s, cada um dos quatro teste
 fases 2 e 3 também rodaram inteiras com atraso de até 0,3 s. A única falha foi um teste antigo da tela 08, que cobrava a sessão revogada logo
 que o login aparecia, antes de o servidor responder. Ele agora espera o aviso "revogada no servidor".
 
-## P3-DA23-05, 06 e 07: as ressalvas do parecer do PR 25
+## P3-DA23-05 a 08: as ressalvas dos pareceres dos PRs 25 e 26
 
-O parecer que aprovou o PR 25 (nota 9,7) deixou três ressalvas leves, e o Will pediu em 25/12/2026 para corrigir. O programa não muda: são
-testes e o procedimento de volta.
+O parecer que aprovou o PR 25 (nota 9,7) deixou três ressalvas leves, e o Will pediu em 25/12/2026 para corrigir. O parecer que aprovou
+essas correções, no PR 26 (nota 9,9), deixou mais uma, a 08. O programa não muda: são testes e o procedimento de volta.
 
 **05, tempo máximo da espera (achado 06).** O teste só conferia que o pedido espera pelo menos 1,4 s. Agora confere também que a resposta
 chega em até 4 s, com um pedido sozinho e com 12 juntos, porque as esperas não podem se somar. O prazo no programa é de 1,5 s. A resposta
@@ -214,10 +214,17 @@ branco e reconfirma as fichas reabertas. Um comando que só lê o banco lista o 
 avaliador conferir; na ficha reaberta, o valor é o da última versão assinada. O procedimento também passou a dizer que, para voltar a uma
 versão que usa o mesmo banco, bastam um backup e publicar a anterior, sem reverter nem restaurar nada.
 
+**08, quando a lista não sai (parecer do PR 26).** O procedimento mandava guardar a lista, mas não dizia o que fazer se o comando falhasse.
+Com o PostgreSQL parado ou um erro na consulta, dava para seguir sem saber quais descontos conferir. Agora o passo manda parar, avisa que
+tela vazia não é o mesmo que `(0 rows)` e diz como religar o sistema. O próprio comando escreve `PARE AQUI` e termina com erro.
+
 **Provas.** Os testes novos perceberam os 19 defeitos colocados de propósito numa cópia, um de cada vez. A volta inteira foi ensaiada com
 Docker, as imagens oficiais e o `compose.vps.yml`, com os comandos como estão no procedimento: `da23173`, `8f9b0bd`, `c07deb0`, de volta à
 `8f9b0bd` e de novo à `c07deb0`. O valor original dos rascunhos continuou no banco e reapareceu no fim. A ficha reaberta foi recusada na
 versão anterior e reconfirmada quando a nova voltou. A ficha enviada conferiu nas duas versões, e a decisão de TPO não se perdeu.
+
+Na 08, os testes perceberam os 7 defeitos colocados de propósito. Com Docker, o comando rodou com o PostgreSQL parado, com erro na consulta
+e fora da pasta do projeto, e parou com o aviso nas três vezes. `docker compose start app` religou o sistema, mesmo com o PostgreSQL parado.
 
 **Testes.** `fase2/test/postgres.e2e.mjs`, `fase3/test/postgres.e2e.mjs` (roda o comando do procedimento como está escrito) e
 `fase3/test/volta.test.js`.

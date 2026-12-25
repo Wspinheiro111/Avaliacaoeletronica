@@ -119,3 +119,17 @@ test('P3-DA23-07: para a versão que usa o mesmo banco, o README não reverte ne
   const mesmoBanco = secoes[2].split('\n**A. ')[0]; assert.ok(mesmoBanco.includes('`' + manifesto + '`'), manifesto);
   assert.deepEqual([...mesmoBanco.matchAll(/\bw9 ([\w.-]+)/g)].map(m => m[1]), ['fazer-backup.sh'], 'só o backup, que apenas lê o banco');
 });
+
+test('P3-DA23-08: se o comando que lista os descontos falha, ele mesmo manda parar, e o passo 2 diz que a volta não segue sem a lista', t => {
+  const passo = README.split('\n### Antes de parar o app')[1].split('\n2. ')[1].split('\n3. ')[0].replace(/\s+/g, ' ');
+  for (const trecho of ['**Se o comando falhar, não faça a volta.**', 'sem a contagem no fim, a lista não saiu: tela vazia não é o mesmo que `(0 rows)`', '`docker compose start app`']) assert.ok(passo.includes(trecho), trecho);
+  const dir = mkdtempSync(join(tmpdir(), 'w9-lista-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const comando = [...README.matchAll(/```\n([\s\S]*?)```/g)].map(b => b[1]).find(b => b.includes('pesosFiscalizacao'));
+  const colar = corpo => {
+    writeFileSync(join(dir, 'docker'), `#!/bin/sh\ncat > /dev/null; ${corpo}\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-c', comando], { encoding: 'utf8', env: { ...process.env, PATH: dir + ':' + process.env.PATH } }); return [r.status, r.stdout, r.stderr];
+  };
+  assert.deepEqual(colar("echo '(0 rows)'"), [0, '(0 rows)\n', ''], 'com a lista, nenhum aviso');
+  // O Docker não roda (1), o PostgreSQL está fora do ar (2) ou a consulta dá erro (3). Os dois últimos, de verdade, estão em postgres.e2e.mjs.
+  for (const codigo of [1, 2, 3]) assert.deepEqual(colar(`echo erro >&2; exit ${codigo}`), [1, '', 'erro\nPARE AQUI: a lista falhou. Não faça a volta sem ela.\n']);
+});
