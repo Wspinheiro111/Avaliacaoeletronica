@@ -33,8 +33,13 @@ export function avaliarComplementar(q,dados,regra,modo,enviar=false){
  if(cfg.maxFiscalizacao!==2||!Array.isArray(cfg.pesosFiscalizacao)||!cfg.pesosFiscalizacao.length||cfg.pesosFiscalizacao.some(v=>!num(v,.001,2)))fail(409,'Fiscalização não suportada');
  if(!['pendente','zero','desconto'].includes(dados.estadoFiscalizacao)||!Array.isArray(dados.fiscalizacao)||dados.fiscalizacao.length>100||(dados.estadoFiscalizacao==='desconto')!==!!dados.fiscalizacao.length)fail(400,'Fiscalização inválida');
  if(enviar&&dados.estadoFiscalizacao==='pendente')fail(400,'Fiscalização precisa ser avaliada');
- const fiscalizacao=dados.fiscalizacao.map(o=>{if(!o||!cfg.pesosFiscalizacao.includes(o.valor)||!texto(o.participante,200)||!texto(o.descritivo))fail(400,'Ocorrência de indumentária inválida');if(enviar&&(!o.participante.trim()||!o.descritivo.trim()))fail(400,'Identificação e descritivo obrigatórios');return {valor:o.valor,participante:o.participante.trim(),descritivo:o.descritivo.trim()};});
+ // O Regulamento ENART 2026 só dá o teto, "até 2 (dois) pontos da nota final" (art. 19, §1º), e conta em milésimos (§3º). Não há valor por falta
+ // no regulamento, nas notas, no painel nem nas diretrizes da pilcha: quem avalia informa o desconto e descreve o motivo. A lista
+ // pesosFiscalizacao veio do protótipo; segue na configuração, que já faz parte de regulamentos gravados, mas não limita o valor.
+ const fiscalizacao=dados.fiscalizacao.map(o=>{if(!o||!texto(o.participante,200)||!texto(o.descritivo))fail(400,'Ocorrência de indumentária inválida');if(o.valor===null?enviar:!num(o.valor,.001,cfg.maxFiscalizacao))fail(400,'Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000, com até três casas decimais');if(enviar&&(!o.participante.trim()||!o.descritivo.trim()))fail(400,'Identificação e descritivo obrigatórios');return {valor:o.valor,participante:o.participante.trim(),descritivo:o.descritivo.trim()};});
  const total=somaMil(fiscalizacao.map(o=>o.valor));if(total>cfg.maxFiscalizacao)fail(400,'Fiscalização excede o limite; encaminhe à coordenação');
  // Soma ilustrada no protótipo 06; IND é um desconto separado, nunca subtraído da nota do concurso nesta ficha.
- return {dados:{...base,estadoFiscalizacao:dados.estadoFiscalizacao,fiscalizacao,descontoIND:dados.estadoFiscalizacao==='pendente'?null:total},nota:completa&&dados.estadoFiscalizacao!=='pendente'?somaMil(itens.map(x=>x.valor)):null};
+ // Rascunho com desconto ainda não informado (null) conta como fiscalização pendente.
+ const pendente=dados.estadoFiscalizacao==='pendente'||fiscalizacao.some(o=>o.valor===null);
+ return {dados:{...base,estadoFiscalizacao:dados.estadoFiscalizacao,fiscalizacao,descontoIND:pendente?null:total},nota:completa&&!pendente?somaMil(itens.map(x=>x.valor)):null};
 }

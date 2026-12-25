@@ -279,17 +279,21 @@ function renderComplementar(f,r){
  f.append(el('p','Demonstração: parâmetros e critérios ainda não homologados.'));
  const p=r.planilha?.dados;
  const estado=(v)=>{const n=select([['pendente','Não avaliado'],['zero','Zero erro'],['desconto','Desconto']],v||'pendente');n.className='estado';return n;};
- function blocoOcorrencias(card,pesos,registros,campos,st){
+ function blocoOcorrencias(card,campoPeso,registros,campos,st){
   const lista=el('div');lista.className='ocorrencias';card.append(lista);
-  const add=(o={})=>{const row=el('div');const peso=select(pesos.map(v=>[String(v),notaFmt(v)]),String(o.valor??pesos[0]));peso.className='peso';row.append(peso);for(const [k,label] of campos){const l=el('label',label+' ');const t=el(k==='descritivo'?'textarea':'input');t.className=k;t.value=o[k]||'';l.append(t);row.append(l);}const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();if(!lista.children.length)st.value='pendente';marcarEdicao();};row.append(del);lista.append(row);};
+  const add=(o={})=>{const row=el('div');row.append(campoPeso(o.valor));for(const [k,label] of campos){const l=el('label',label+' ');const t=el(k==='descritivo'?'textarea':'input');t.className=k;t.value=o[k]||'';l.append(t);row.append(l);}const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();if(!lista.children.length)st.value='pendente';marcarEdicao();};row.append(del);lista.append(row);};
   registros.forEach(add);const b=el('button','Adicionar ocorrência');b.type='button';b.onclick=()=>{st.value='desconto';add();marcarEdicao();};card.append(b);st.onchange=()=>{if(st.value!=='desconto')lista.replaceChildren();};
  }
- r.ficha.forEach((item,i)=>{const c=el('article');c.className='criterio-complementar';c.append(el('strong',(item.grupo?item.grupo+' · ':'')+item.nome));const d=p?.itens[i];if(quesito==='musica'){const st=estado(d?.estado);c.append(st);blocoOcorrencias(c,item.pesos,d?.ocorrencias||[],[['instrumento','Instrumento'],['parte','Parte'],['compasso','Compasso'],['descritivo','Descritivo']],st);}else c.append(numero('Nota',d?.valor??null,item.max,'valor'),descricao('Descritivo',d?.descritivo||''));f.append(c);});
- if(quesito==='indumentaria'){const c=el('section');c.id='fiscalizacao';c.append(el('h3','Fiscalização de pilcha — IND separado da nota do concurso'));const st=estado(p?.estadoFiscalizacao);c.append(st);blocoOcorrencias(c,r.regra.pesosFiscalizacao,p?.fiscalizacao||[],[['participante','Participante'],['descritivo','Descritivo']],st);f.append(c);}
+ // Música: um dos descontos do painel. Fiscalização de pilcha: o regulamento só dá o teto; o valor é de quem avalia e começa em branco.
+ const daLista=pesos=>v=>{const s=select(pesos.map(p=>[String(p),notaFmt(p)]),String(v??pesos[0]));s.className='peso';return s;};
+ const livre=max=>v=>{const l=numero(`Desconto (0,001 a ${notaFmt(max)})`,v,max,'peso');l.querySelector('input').min=.001;return l;};
+ r.ficha.forEach((item,i)=>{const c=el('article');c.className='criterio-complementar';c.append(el('strong',(item.grupo?item.grupo+' · ':'')+item.nome));const d=p?.itens[i];if(quesito==='musica'){const st=estado(d?.estado);c.append(st);blocoOcorrencias(c,daLista(item.pesos),d?.ocorrencias||[],[['instrumento','Instrumento'],['parte','Parte'],['compasso','Compasso'],['descritivo','Descritivo']],st);}else c.append(numero('Nota',d?.valor??null,item.max,'valor'),descricao('Descritivo',d?.descritivo||''));f.append(c);});
+ if(quesito==='indumentaria'){const c=el('section');c.id='fiscalizacao';c.append(el('h3','Fiscalização de pilcha — IND separado da nota do concurso'));const st=estado(p?.estadoFiscalizacao);c.append(st);blocoOcorrencias(c,livre(r.regra.maxFiscalizacao),p?.fiscalizacao||[],[['participante','Participante'],['descritivo','Descritivo']],st);f.append(c);}
 }
 function dadosComplementar(){
  const cards=[...$('campos').querySelectorAll('.criterio-complementar')];const parecer=$('parecer').value;
- function ocorr(c,keys){return [...c.querySelector('.ocorrencias').children].map(o=>({valor:Number(o.querySelector('.peso').value),...Object.fromEntries(keys.map(k=>[k,o.querySelector('.'+k).value]))}));}
+ const lerPeso=n=>n.value===''?null:Number(n.value);
+ function ocorr(c,keys){return [...c.querySelector('.ocorrencias').children].map(o=>({valor:lerPeso(o.querySelector('.peso')),...Object.fromEntries(keys.map(k=>[k,o.querySelector('.'+k).value]))}));}
  if(quesito==='musica')return {parecer,itens:cards.map(c=>({estado:c.querySelector('.estado').value,ocorrencias:ocorr(c,['instrumento','parte','compasso','descritivo'])}))};
  const base={parecer,itens:cards.map(c=>({valor:lerNumero(c.querySelector('.valor')),descritivo:c.querySelector('textarea').value}))};
  if(quesito==='indumentaria'){const c=$('fiscalizacao');Object.assign(base,{estadoFiscalizacao:c.querySelector('.estado').value,fiscalizacao:ocorr(c,['participante','descritivo'])});}

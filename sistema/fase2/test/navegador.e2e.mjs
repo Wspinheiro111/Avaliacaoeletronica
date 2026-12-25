@@ -769,6 +769,43 @@ test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorizaç
   assert.deepEqual(erros, []);
 });
 
+// Achado 13: para a pilcha o regulamento só dá o teto de 2 pontos, e os resultados oficiais trazem descontos como 0,002 e 0,030. A lista fixa
+// do protótipo (0,050 a 2,000) não deixava lançar nenhum deles e já vinha com 0,050 escolhido.
+test('Tela da fase 1 (auditoria da23173, 13): na Indumentária o desconto da pilcha é digitado, começa em branco e aceita milésimos', async t => {
+  const env = await iniciar(t);
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  await novaApresentacao(env, 'CTG Alfa (fictício)');
+  const { page, erros } = await abrirFicha(t, env, 'indumentaria', pins[8], 'CTG Alfa');
+  const pilcha = page.locator('#fiscalizacao'), valor = pilcha.locator('.peso'), nota = page.locator('#nota');
+  const aviso = texto => page.waitForFunction(t => document.querySelector('#msg').textContent.startsWith(t), texto);
+  for (const [i, v] of ['3', '2', '3', '2'].entries()) await page.locator('.criterio-complementar .valor').nth(i).fill(v);
+  await page.fill('#parecer', 'Parecer sintético');
+  await pilcha.getByRole('button', { name: 'Adicionar ocorrência' }).click();
+  assert.equal(await valor.inputValue(), '', 'nenhum desconto vem escolhido');
+  assert.equal(await pilcha.getByLabel('Desconto (0,001 a 2,000)').count(), 1);
+  await pilcha.locator('.participante').fill('14');
+  await pilcha.locator('.descritivo').fill('Lenço fora do padrão');
+
+  // Sem o valor a ficha fica pendente: o rascunho guarda o que há e o envio diz o que falta.
+  await page.click('#calcular');
+  await page.waitForFunction(() => document.querySelector('#nota').textContent === 'Prévia (não válida): Pendente · IND: Pendente');
+  await page.click('#salvar'); await aviso('Rascunho salvo.');
+  await page.click('#enviar'); await aviso('Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
+  assert.equal(env.db.prepare('SELECT count(*) AS n FROM registro_enviado').get().n, 0);
+  await valor.fill('2.5');
+  await page.click('#calcular'); await aviso('Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
+
+  await valor.fill('0.002');
+  await fotoVisivel(page, valor, '13-pilcha-milesimos');
+  await page.click('#enviar'); await aviso('Registro enviado e bloqueado.');
+  assert.equal(await nota.textContent(), 'Nota enviada: 10,000 · IND: −0,002');
+  assert.deepEqual(JSON.parse(env.db.prepare('SELECT payload FROM registro_enviado').get().payload).dados.fiscalizacao, [{ valor: 0.002, participante: '14', descritivo: 'Lenço fora do padrão' }]);
+  // Reaberta só para leitura, a ficha mostra o valor lançado.
+  await page.locator('#lista button', { hasText: 'CTG Alfa' }).first().click();
+  await page.waitForFunction(() => document.querySelector('#campos').disabled && document.querySelector('#fiscalizacao .peso')?.value === '0.002');
+  assert.deepEqual(erros, []);
+});
+
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {
   const { env } = await cenario(t);
   const { ctx, page, token } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
