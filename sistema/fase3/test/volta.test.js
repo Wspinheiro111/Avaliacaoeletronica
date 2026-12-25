@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -132,4 +132,29 @@ test('P3-DA23-08: se o comando que lista os descontos falha, ele mesmo manda par
   assert.deepEqual(colar("echo '(0 rows)'"), [0, '(0 rows)\n', ''], 'com a lista, nenhum aviso');
   // O Docker não roda (1), o PostgreSQL está fora do ar (2) ou a consulta dá erro (3). Os dois últimos, de verdade, estão em postgres.e2e.mjs.
   for (const codigo of [1, 2, 3]) assert.deepEqual(colar(`echo erro >&2; exit ${codigo}`), [1, '', 'erro\nPARE AQUI: a lista falhou. Não faça a volta sem ela.\n']);
+});
+
+test('Sem o backup novo, a volta não continua: colado inteiro, o caminho A não reverte, e o texto manda parar nos três caminhos', async t => {
+  // Visto ao corrigir a P3-DA23-08: os dois comandos do caminho A eram soltos, e colados juntos a reversão rodava mesmo com o backup falhando.
+  const { bin, colar, runtime } = await servidor(t), dados = dirname(runtime), registro = join(dados, 'ordem');
+  const secao = README.split('\n### Escolher o caminho\n')[1].split('\n### ')[0], [mesmoBanco, resto] = secao.split('\n**A. '), [a, b] = resto.split('\n**B. ');
+  // O PostgreSQL de mentira faz o que o de verdade faria com o backup: grava o dump, o inventário e o resultado do pg_dump.
+  writeFileSync(join(bin, 'psql'), `#!/bin/sh
+case "$*" in *reverter.sql*) echo reversão >> '${registro}'; exit 0;; esac
+echo backup >> '${registro}'; [ "$FALHA" != postgres ] || { echo 'psql: error: connection to server failed' >&2; exit 2; }
+for v; do case "$v" in dump=*) echo x > "\${v#dump=}";; inv=*) echo 'formato|w9-inventario-v1' > "\${v#inv=}";; est=*) [ "$FALHA" = pg_dump ] && echo 1 > "\${v#est=}" || echo 0 > "\${v#est=}";; esac; done
+`, { mode: 0o755 });
+  writeFileSync(join(bin, 'pg_restore'), '#!/bin/sh\n', { mode: 0o755 });
+  const bloco = a.match(/```\n([\s\S]*?)\n```/)[1].replaceAll('/w9/dados', dados), linha = secao.match(/`(Backup: \S+\.dump)`/)[1];
+  const pronta = new RegExp('^' + linha.replace('/w9/dados', dados).replace('.dump', '\\.dump').replace('<UTC>', '\\d{8}T\\d{6}Z') + ' \\(\\d+ bytes\\)', 'm');
+  const rodar = (shell, FALHA) => { rmSync(registro, { force: true }); rmSync(join(dados, 'backups'), { recursive: true, force: true }); const r = colar(A, bloco, { shell, env: { FALHA } }); return { ...r, ordem: readFileSync(registro, 'utf8').trim().split('\n') }; };
+  for (const shell of ['sh', 'bash']) {
+    for (const [falha, codigo, motivo] of [['postgres', 2, /connection to server failed/], ['pg_dump', 1, /pg_dump falhou \(status 1\)/]]) {
+      const r = rodar(shell, falha); assert.deepEqual(r.ordem, ['backup'], 'a reversão não roda'); assert.equal(r.status, codigo); assert.match(r.saida, motivo); assert.doesNotMatch(r.saida, pronta);
+    }
+    const r = rodar(shell, ''); assert.deepEqual(r.ordem, ['backup', 'reversão']); assert.equal(r.status, 0, r.saida); assert.match(r.saida, pronta, 'a linha que o texto manda procurar é a que o comando escreve');
+  }
+  const corrido = x => x.replace(/\s+/g, ' ');
+  for (const trecho of ['**Em qualquer caminho, a volta só continua com o backup novo feito.**', 'se essa linha não aparecer, pare ali: não reverta, não restaure, não troque o banco e não publique', '`docker compose start app`', '(`w9 fazer-backup.sh /w9/dados/backups`) e, com ele feito, publicar']) assert.ok(corrido(mesmoBanco).includes(trecho), trecho);
+  assert.match(corrido(b), /3\. fazer um backup do estado atual \(v3\), com `w9 fazer-backup\.sh \/w9\/dados\/backups`, e guardar fora da VPS\. Sem ele, parar aqui;/);
 });

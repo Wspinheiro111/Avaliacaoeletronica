@@ -218,6 +218,11 @@ versão que usa o mesmo banco, bastam um backup e publicar a anterior, sem rever
 Com o PostgreSQL parado ou um erro na consulta, dava para seguir sem saber quais descontos conferir. Agora o passo manda parar, avisa que
 tela vazia não é o mesmo que `(0 rows)` e diz como religar o sistema. O próprio comando escreve `PARE AQUI` e termina com erro.
 
+**O passo do backup, visto ao corrigir a 08.** Os dois comandos do caminho A eram soltos: colados juntos, a reversão rodava mesmo com o
+backup falhando. Nenhum dado se perdia, porque ela recusa se houver decisão de TPO e só tira a tabela vazia, mas a volta seguia sem backup.
+Agora o segundo comando só roda se o primeiro terminar bem. Para os três caminhos, o texto diz que linha confirma o backup e manda parar
+sem ela. O Will pediu o ajuste em 25/12/2026. Os scripts não mudaram.
+
 **Provas.** Os testes novos perceberam os 19 defeitos colocados de propósito numa cópia, um de cada vez. A volta inteira foi ensaiada com
 Docker, as imagens oficiais e o `compose.vps.yml`, com os comandos como estão no procedimento: `da23173`, `8f9b0bd`, `c07deb0`, de volta à
 `8f9b0bd` e de novo à `c07deb0`. O valor original dos rascunhos continuou no banco e reapareceu no fim. A ficha reaberta foi recusada na
@@ -225,6 +230,10 @@ versão anterior e reconfirmada quando a nova voltou. A ficha enviada conferiu n
 
 Na 08, os testes perceberam os 7 defeitos colocados de propósito. Com Docker, o comando rodou com o PostgreSQL parado, com erro na consulta
 e fora da pasta do projeto, e parou com o aviso nas três vezes. `docker compose start app` religou o sistema, mesmo com o PostgreSQL parado.
+
+No passo do backup, o ensaio com Docker encheu a pasta dos backups. O bloco antigo tirou a tabela sem ter backup e terminou como se tudo
+tivesse dado certo; o novo parou no erro, com a tabela no lugar, e também com o PostgreSQL parado. Sem falha, a volta à `da23173` e o retorno
+à `c07deb0` funcionaram com o bloco novo.
 
 **Testes.** `fase2/test/postgres.e2e.mjs`, `fase3/test/postgres.e2e.mjs` (roda o comando do procedimento como está escrito) e
 `fase3/test/volta.test.js`.
