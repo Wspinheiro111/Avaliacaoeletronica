@@ -69,6 +69,19 @@ export function proximaPosicao({ semente, ordemId, n, participantes, colocados, 
   return { posicao, inscricao_id: escolhido, origem: 'sorteio', regra: regrasAplicadas.join('; ') || '—', alerta, sorteio_n: n, candidatos: conjunto, indice };
 }
 
+// Depois de uma troca de posições (auditoria da23173, 09): refaz a regra da mesma região nas posições mexidas e nas que vêm logo
+// depois delas, porque o alerta fica sempre na segunda do par. `lista` já na ordem nova: [{ posicao, regiao, regra, ... }].
+const TEXTO_REGIAO = /^Mesma região do nº \d+(: permitido| (sem alternativa|depois da troca): decisão da coordenação)$/;
+export function refazerRegiao(lista, mexidas, regras) {
+  const por = new Map(lista.map(p => [p.posicao, p]));
+  return [...new Set(mexidas.flatMap(n => [n, n + 1]))].filter(n => por.has(n)).sort((x, y) => x - y).map(n => {
+    const p = por.get(n), mesma = por.get(n - 1)?.regiao === p.regiao, alerta = mesma && !regras.mesmaRegiaoEmSequencia;
+    const outros = p.regra.split('; ').filter(t => t !== '—' && !TEXTO_REGIAO.test(t));
+    const regiao = mesma ? ['Mesma região do nº ' + (n - 1) + (alerta ? ' depois da troca: decisão da coordenação' : ': permitido')] : [];
+    return { ...p, regra: [...regiao, ...outros].join('; ') || '—', alerta };
+  });
+}
+
 // ---------------------------------------------------------------- ordem oficial importada (ENART)
 const exato = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
 const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
