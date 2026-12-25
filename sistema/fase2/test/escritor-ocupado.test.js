@@ -55,3 +55,24 @@ test('Achado 06: a espera do banco não entra no cronômetro (vale a hora em que
   assert.ok(em + visto.tempoMs + aud.recebidoAposMs <= escritor.primeiraRecusa, 'a demora registrada termina na chegada do pedido');
   assert.equal(db.prepare('SELECT count(*) n FROM f2_tablado').get().n, 2);
 });
+
+test('Achado 06: o painel ao vivo lido durante a espera não é reaproveitado depois da gravação', async t => {
+  // O painel calculado vale por quase um intervalo para todas as conexões ao vivo; com 60 s, um painel velho apareceria aqui sem dúvida.
+  const env = await iniciar(t, { intervaloMs: 60000 }), { req, tokens } = env, escritor = ocuparEscritor(env.db);
+  assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
+  const m = await novaApresentacao(env, 'Grupo da espera');
+  const painelAoAbrir = async () => {
+    const r = await fetch(env.base + '/api/fase2/coordenacao/ao-vivo', { headers: { Authorization: 'Bearer ' + tokens.coord } });
+    const leitor = r.body.pipeThrough(new TextDecoderStream()).getReader(); let texto = '';
+    while (!texto.includes('\n\n')) texto += (await leitor.read()).value;
+    await leitor.cancel();
+    return JSON.parse(texto.match(/^event: painel\ndata: (.*)\n\n/)[1]);
+  };
+  escritor.ocupar(Infinity);
+  const gravacao = req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, tokens.coord);
+  while (escritor.primeiraRecusa === null) await new Promise(r => setTimeout(r, 5));
+  assert.equal((await painelAoAbrir()).tablado, null, 'durante a espera nada foi gravado');
+  escritor.ocupar(0); // a outra gravação terminou
+  assert.equal((await gravacao).status, 201);
+  assert.equal((await painelAoAbrir()).tablado?.apresentacao_id, m.id, 'depois da gravação, o painel é o novo');
+});

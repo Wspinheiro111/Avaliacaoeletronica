@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {avaliar,normalizarHarmonia,regrasDemo} from '../src/avaliacao.js';
 import {openDb,seedDemo} from '../src/fase1-db.js';
 import {createApp} from '../src/server.js';
-import {avisosValorizacao} from '../public/valorizacao-harmonia.js';
+import {avisosValorizacao,limiteValorizacao} from '../public/valorizacao-harmonia.js';
 
 const harmonia=normalizarHarmonia([
  {item:'Má disposição do grupo de dança na sala',pesos:[.005,.02,.3]},
@@ -26,6 +26,10 @@ test('Com desconto de má disposição a valorização vai só até 0,015, na pr
   assert.equal(nota(dados({[DISPOSICAO]:.02},.015),enviar),1.995);
   assert.equal(nota(dados({[DISPOSICAO]:.02},0),enviar),1.98);
  }
+ // O painel diz "má disposição ou má formação": valem os dois nomes, com ou sem acento; nome só parecido não entra.
+ const limite=item=>limiteValorizacao([{item}],[{estado:'desconto'}])?.maximo;
+ for(const item of ['Má formação do grupo de danças na sala','MA DISPOSICAO DO GRUPO'])assert.equal(limite(item),.015,item);
+ for(const item of ['Má composição da figura geométrica no mastro','Formação do grupo'])assert.equal(limite(item),undefined,item);
 });
 test('Sem desconto de má disposição o limite continua 0,030, com qualquer outro desconto',()=>{
  assert.equal(nota(dados({},.03)),2);
@@ -57,7 +61,8 @@ test('HTTP: a recusa explica a regra e nada é gravado; ajustada a valorização
  assert.equal(db.prepare('SELECT COUNT(*) n FROM planilha').get().n,0);
  const ok=await req('/api/planilhas/'+id+'/enviar','POST',d(.015),token);
  assert.equal(ok.status,200,JSON.stringify(ok.data));assert.equal(ok.data.nota,1.995);
- // A tela usa a mesma regra: o módulo é servido junto com ela.
+ // A tela usa a mesma regra: o módulo é servido junto com ela e entra na cópia que abre sem internet (sem ele a ficha não carrega).
  const m=await fetch(root+'/valorizacao-harmonia.js');
  assert.equal(m.status,200);assert.match(m.headers.get('content-type'),/javascript/);
+ assert.match(await (await fetch(root+'/sw.js')).text(),/PATHS=\[[^\]]*'\/valorizacao-harmonia\.js'/);
 });

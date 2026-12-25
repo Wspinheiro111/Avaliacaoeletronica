@@ -313,6 +313,12 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.equal(aceito.status, 201, JSON.stringify(aceito.dados)); assert.equal(gravados(), '1');
     assert.ok(Date.parse(aceito.dados.em) <= liberou, 'início ' + (Date.parse(aceito.dados.em) - liberou) + ' ms depois da liberação');
     assert.equal((await env.req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'cancelar', ciclo: 1, justificativa: 'Fim do ensaio' }, env.tokens.coord)).status, 201);
+
+    // Com o banco fora do ar o aviso é outro, na gravação e na leitura (antes também era 500 "Erro interno").
+    pg('-c', `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename='${amb.papel.user}'`);
+    await ate(() => pg('-c', `SELECT count(*) FROM pg_stat_activity WHERE usename='${amb.papel.user}'`) === '0', 5000, 'conexões do sistema encerradas');
+    for (const r of [await iniciarTablado(), await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)])
+      assert.deepEqual([r.status, r.dados.codigo], [503, 'W9_FASE2_BANCO_INDISPONIVEL'], JSON.stringify(r.dados));
   });
 
   test('Auditoria da23173 (07) em PostgreSQL: PIN errado de um terceiro não trava a conta, a espera cresce e o PIN novo libera', async t => {

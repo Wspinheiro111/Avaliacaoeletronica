@@ -4,9 +4,13 @@
 // lugar travavam a conta por 10 minutos também para quem sabe o PIN.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {generateKeyPairSync} from 'node:crypto';
 import {openDb,seedDemo,digest} from '../src/fase1-db.js';
 import {createApp} from '../src/server.js';
 import {reemitirPin} from '../src/reemitir-pin.js';
+import {vincularChave} from '../src/vincular-chave.js';
+import {hashChave} from '../src/assinatura-individual.js';
+import {revogarChave} from '../src/ciclo-chave.js';
 import {configuracaoRede,enderecoCliente} from '../src/rede-local.js';
 const catalog=Object.fromEntries(Array.from({length:28},(_,i)=>['D'+i,{correcao:[{item:'Figura',pesos:[.1]}]}]));
 const pins=['112233','223344','334455'];
@@ -173,6 +177,16 @@ test('Achado 07: PIN reemitido libera a espera da conta e esquece os endereços 
  const {pin:outro}=reemitirPin(db,'demo','a1');
  for(let i=1;i<=6;i++)await errar('a1',5,'203.0.113.'+i);
  assert.equal(await entrar('a1',outro,DONO),429,'endereço conhecido antes da reemissão não vale mais');
+});
+
+test('Revogar a chave do aparelho também dá PIN novo e libera a espera da conta',async t=>{
+ const {db,entrar,errar}=await subir(t);
+ const spki=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).publicKey.export({format:'der',type:'spki'}).toString('base64');
+ vincularChave(db,'demo','a1',spki,hashChave(spki));
+ await errar('a1',5);
+ assert.equal(await entrar('a1',pins[0]),429);
+ const {pin}=revogarChave(db,'demo','a1',hashChave(spki),'Perda do tablet');
+ assert.equal(await entrar('a1',pin),200);
 });
 
 test('Achado 07: pedidos simultâneos não passam das 5 tentativas livres',async t=>{
