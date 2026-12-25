@@ -110,3 +110,12 @@ test('P3-DA23-03: a reversão do schema recusa com o sistema no ar, ou sem saber
   writeFileSync(runtime, certo); assert.equal(colar(A, SQL, { env: { PGPORT: String(app.porta) } }).status, 1, 'sem ver nem a porta do PostgreSQL, não vê a rede da máquina');
   const r = colar(A, SQL); assert.equal(r.status, 0, r.saida); assert.match(r.ran, /-f \S+fase2-postgres-v3-reverter\.sql\n$/);
 });
+
+test('P3-DA23-07: para a versão que usa o mesmo banco, o README não reverte nem restaura; o cuidado com a pilcha vem antes de parar o app', () => {
+  // O arquivo que o operador procura na pasta da versão anterior é o que ESTA versão exige do banco: mudando o schema, o README tem de mudar.
+  const manifesto = readFileSync(join(SISTEMA, 'fase2/src/esquema-pg.js'), 'utf8').match(/schema-fase2-postgres-v\d+\.json/)[0]; assert.ok(existsSync(join(SISTEMA, 'fase2/sql', manifesto)));
+  const secoes = README.split('\n## Voltar atrás\n')[1].split('\n## ')[0].split('\n### ').slice(1), titulos = secoes.map(s => s.split('\n')[0]);
+  assert.deepEqual(titulos, ['Antes de parar o app: descontos de pilcha', 'Preparar os comandos', 'Escolher o caminho', 'Trocar os nomes dos bancos']);
+  const mesmoBanco = secoes[2].split('\n**A. ')[0]; assert.ok(mesmoBanco.includes('`' + manifesto + '`'), manifesto);
+  assert.deepEqual([...mesmoBanco.matchAll(/\bw9 ([\w.-]+)/g)].map(m => m[1]), ['fazer-backup.sh'], 'só o backup, que apenas lê o banco');
+});

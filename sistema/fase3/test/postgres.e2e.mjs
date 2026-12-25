@@ -15,6 +15,9 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { prepararPostgres, SQL_REVERTER, SQL_FASE3, SQL_FASE3_V2, SQL_PERMISSOES } = await import('../scripts/fixture-postgres-fase3.mjs');
   const { verificarSchemaFase3, medirSchemaFase3, MANIFESTO } = await import('../src/esquema-pg.js');
   const { instalarFase3, criarContaEntidade, criarContaPortaria } = await import('../src/esquema.js');
+  const { iniciar, novaApresentacao, configRodeio, dados } = await import('../../fase2/test/apoio.js');
+  const { spawnSync } = await import('node:child_process');
+  const { randomBytes } = await import('node:crypto');
   const { readFileSync, writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -123,5 +126,48 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     t.after(() => amb.limpar());
     const { ensaiarQueda } = await import('../../fase2/test/queda-pg.js');
     await ensaiarQueda(t, { entrada: fileURLToPath(new URL('../src/servidor.js', import.meta.url)), dsn: amb.dsn, segredo: amb.segredo, papel: amb.papel.user, pg });
+  });
+
+  // Ressalva P3-DA23-07: a versão anterior à c07deb0 não mostra como foi gravado o desconto de pilcha fora das opções dela, ou em branco. O README
+  // manda guardar esses rascunhos antes da volta. Aqui roda o comando COMO ESTÁ NO README, com um `docker` de mentira que executa o psql nesta
+  // máquina, sobre fichas gravadas pela API de agora.
+  test('P3-DA23-07: antes da volta, o comando do README mostra, com o valor original, só os rascunhos de pilcha que a versão anterior não mostra', async t => {
+    const amb = prepararPostgres(); t.after(() => amb.limpar());
+    const dir = mkdtempSync(join(tmpdir(), 'w9-f3pilcha-')), env = await iniciar(t, { banco: { db: openPostgres(amb.dsn), dir } }), { req, tokens } = env;
+    assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
+    const gravar = async (grupo, pecas, { enviada = false, quesito = 'indumentaria' } = {}) => {
+      const m = await novaApresentacao(env, grupo), s = m.esperado.find(x => x.quesito === quesito);
+      const ficha = { ...dados(quesito), ...(quesito === 'indumentaria' ? { estadoFiscalizacao: pecas.length ? 'desconto' : 'zero', fiscalizacao: pecas.map(([participante, descritivo, valor]) => ({ participante, descritivo, valor })) } : {}) };
+      const salvar = async (versao, corpo = ficha) => {
+        const r = await req('/api/planilhas/' + s.id + (enviada ? '/enviar' : ''), enviada ? 'POST' : 'PUT', { versao, dados: corpo, manifesto_hash: m.hash, ...(enviada ? { requisicao: randomBytes(16).toString('hex') } : {}) }, tokens[s.usuario_id]);
+        assert.equal(r.status, 200, JSON.stringify(r.dados));
+      };
+      await salvar(0); return { ficha, salvar };
+    };
+    const misto = await gravar('Grupo misto', [['07', 'Lenço; nó errado', .03], ['14', 'Bota', .05], ['21', 'Guaiaca', null]]);
+    await gravar('Grupo só com opções antigas', [['01', 'a', .05], ['02', 'b', .1], ['03', 'c', .2], ['04', 'd', .5]]);
+    await gravar('Grupo com o máximo', [['05', 'Sem pilcha', 2]]); await gravar('Grupo sem desconto', []); await gravar('Grupo de outro quesito', [], { quesito: 'musica' });
+    await gravar('Grupo já enviado', [['33', 'Bombacha', .03]], { enviada: true });
+
+    const README = readFileSync(new URL('../deploy/README.md', import.meta.url), 'utf8');
+    const [comando, ...outros] = [...README.matchAll(/```\n([\s\S]*?)```/g)].map(b => b[1]).filter(b => b.includes('pesosFiscalizacao')); assert.equal(outros.length, 0);
+    const { PGPASSWORD = '', ...ambiente } = process.env; writeFileSync(join(dir, 'admin.pw'), PGPASSWORD + '\n');
+    writeFileSync(join(dir, 'docker'), `#!/bin/sh\n[ "$1 $2 $3 $4 $5 $6 $7 $8" = 'compose run --rm --no-deps -T importar-fase3 sh -c' ] || { echo "docker chamado de outro jeito: $*" >&2; exit 99; }\nshift 8; exec sh -c "$@"\n`, { mode: 0o755 });
+    // Transação só de leitura: se o comando gravasse alguma coisa, o banco recusaria.
+    const listar = () => {
+      const r = spawnSync('bash', ['-c', comando], { encoding: 'utf8', env: { ...ambiente, PATH: dir + ':' + process.env.PATH, W9_DADOS: dir, LC_ALL: 'C.UTF-8', PGOPTIONS: '-c default_transaction_read_only=on' } });
+      assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(r.stderr, '');
+      return r.stdout.trim().split('\n').map(l => l.split('|').map(c => c.trim()));
+    };
+    const [titulos, , ...linhas] = listar();
+    assert.deepEqual(titulos, ['evento', 'avaliador', 'grupo', 'participante', 'motivo', 'desconto']);
+    const quem = [pg('-c', "SELECT nome FROM w9_avaliacao.evento WHERE id='demo'"), pg('-c', "SELECT nome FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='indumentaria'"), 'Grupo misto'];
+    assert.deepEqual(linhas, [[...quem, '07', 'Lenço; nó errado', '0.03'], [...quem, '21', 'Guaiaca', 'em branco'], ['(2 rows)']]);
+    // As opções fixas que o texto cita são as que o evento guarda no regulamento, e que a versão anterior mostra.
+    const opcoes = JSON.parse(pg('-c', "SELECT config::jsonb->'indumentaria'->'pesosFiscalizacao' FROM w9_avaliacao.regulamento r JOIN w9_avaliacao.evento e ON e.regulamento_id=r.id WHERE e.id='demo'")).map(v => v.toFixed(3).replace('.', ','));
+    assert.ok(README.includes(opcoes.slice(0, -1).join(', ') + ' ou ' + opcoes.at(-1)), opcoes.join(' '));
+    // Resolvidos os dois pelo avaliador, não sobra nada a conferir.
+    await misto.salvar(1, { ...misto.ficha, fiscalizacao: misto.ficha.fiscalizacao.map((o, i) => ({ ...o, valor: [.05, .05, .2][i] })) });
+    assert.deepEqual(listar().slice(2), [['(0 rows)']]);
   });
 }
