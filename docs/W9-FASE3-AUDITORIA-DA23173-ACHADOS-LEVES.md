@@ -195,21 +195,24 @@ testes e o procedimento de volta.
 
 **05, tempo máximo da espera (achado 06).** O teste só conferia que o pedido espera pelo menos 1,4 s. Agora confere também que a resposta
 chega em até 4 s, com um pedido sozinho e com 12 juntos, porque as esperas não podem se somar. O prazo no programa é de 1,5 s. A resposta
-chegou entre 1,51 e 1,61 s; com a máquina sobrecarregada de propósito, em até 1,81 s; numa caixa lenta e também sobrecarregada, em até
-2,47 s. O resto é folga para o CI não falhar sem haver defeito.
+chegou entre 1,51 e 1,71 s; com a máquina sobrecarregada de propósito, em até 1,78 s; numa caixa lenta e também sobrecarregada, em até
+2,87 s. O resto é folga para o CI não falhar sem haver defeito.
 
 **06, logins simultâneos no PostgreSQL (achado 07).** Num processo só, os logins não se encontram: o acesso ao PostgreSQL atende um inteiro
 antes do seguinte. O teste novo sobe dois servidores de verdade no mesmo banco e manda os pedidos juntos, metade para cada um. Os três
 limites param no número exato (5, 30 e 100), e quem acerta o PIN no meio da disputa entra. Com o banco ocupado, os dois servidores esperam,
-avisam dentro do tempo e não contam a tentativa que não conferiram. Na caixa lenta e sobrecarregada, em 2 de 20 vezes alguém não teve a vez
-em 1,5 s e recebeu o 503 previsto. Essa rodada não mede os limites: o teste zera tudo e a repete, até cinco vezes.
+avisam dentro do tempo e não contam a tentativa que não conferiram. Numa caixa lenta e sobrecarregada, às vezes alguém não tem a vez em
+1,5 s e recebe o 503 previsto. Essa rodada não mede os limites: o teste zera tudo e a repete, até cinco vezes.
 
 **07, voltar com descontos de pilcha gravados (achado 13).** Na versão anterior, o rascunho com desconto fora da lista antiga abre com o
-campo vazio, e salvar ou enviar é recusado. Ao abrir na tela dela o que esta versão gravou, apareceu um caso que o parecer não citava: o
-rascunho com o desconto **em branco** abre com 0,050 já escolhido, e salvar ou enviar grava esse desconto, que ninguém informou. O
-procedimento de volta (`fase3/deploy/README.md`, "Voltar atrás") agora começa por aí: antes da volta, um comando que só lê o banco lista os
-rascunhos dos dois casos, com o valor original, para o avaliador conferir. Ele também passou a dizer que, para voltar a uma versão que usa o
-mesmo banco, bastam um backup e publicar a anterior, sem reverter nem restaurar nada.
+campo vazio, e salvar ou enviar é recusado. Ao abrir na tela dela o que esta versão gravou, apareceram dois casos que o parecer não citava.
+O rascunho com o desconto **em branco** abre com 0,050 já escolhido, e salvar ou enviar grava esse desconto, que ninguém informou. E a ficha
+enviada com desconto fora da lista, se estiver reaberta, não pode ser reconfirmada lá: o grupo fica sem total.
+
+O procedimento de volta (`fase3/deploy/README.md`, "Voltar atrás") agora começa por aí. Antes da volta, quem avalia preenche os descontos em
+branco e reconfirma as fichas reabertas, e um comando que só lê o banco lista os rascunhos que sobraram dos dois casos, com o valor original,
+para o avaliador conferir. Ele também passou a dizer que, para voltar a uma versão que usa o mesmo banco, bastam um backup e publicar a
+anterior, sem reverter nem restaurar nada.
 
 **Provas.** Os testes novos perceberam os 16 defeitos colocados de propósito numa cópia, um de cada vez. A volta inteira foi ensaiada com
 Docker, as imagens oficiais e o `compose.vps.yml`, com os comandos como estão no procedimento: `da23173`, `8f9b0bd`, `c07deb0`, de volta à
@@ -230,8 +233,8 @@ antigo (11), a "má formação" e a cópia que abre sem internet (12).
 
 Não há migração: o banco continua no mesmo schema e `importar.sh` não tem nada a fazer. Voltar é publicar de novo a versão `8f9b0bd`, sem
 restaurar backup. Conferido nos dois sentidos sobre o mesmo arquivo de banco (SQLite, dados sintéticos): cada versão confere a assinatura e
-calcula o mesmo total das fichas assinadas pela outra. Um cuidado na volta: os rascunhos com desconto de pilcha fora da lista antiga, ou em
-branco. O que fazer com eles está em `fase3/deploy/README.md`, "Voltar atrás" (ver P3-DA23-07 acima).
+calcula o mesmo total das fichas assinadas pela outra. Um cuidado na volta: as fichas de Indumentária com desconto de pilcha fora da lista
+antiga, ou em branco. O que fazer com elas está em `fase3/deploy/README.md`, "Voltar atrás" (ver P3-DA23-07 acima).
 
 Os arquivos da ficha ganharam versão nova de cache (`sw.js` r12). Uma aba que ficou aberta desde antes continua funcionando com a tela antiga
 até ser recarregada.

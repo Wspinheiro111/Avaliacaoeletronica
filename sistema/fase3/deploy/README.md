@@ -59,10 +59,10 @@ o mesmo, e a versão antiga não avisa da diferença:
 |---|---|
 | Rascunho com desconto fora das opções, como 0,030 | O campo abre vazio, e **salvar ou enviar a ficha é recusado** ("Ocorrência de indumentária inválida"). O valor original continua no banco |
 | Rascunho com o desconto em branco | O campo abre com **0,050 já escolhido**. Salvar ou enviar grava esse desconto, que ninguém informou |
-| Ficha enviada | A nota e a conferência não mudam; só o campo aparece vazio. Não a devolva nem reabra lá: com desconto fora das opções, a reconfirmação é recusada |
+| Ficha enviada, com desconto fora das opções | A nota e a conferência não mudam; só o campo aparece vazio. Se ela estiver reaberta, **reconfirmar é recusado** e o grupo fica sem total. Não a devolva nem reabra lá |
 
-1. Com o sistema no ar, peça a quem avalia Indumentária que preencha os descontos em branco e salve os rascunhos. O que não foi salvo fica
-   só no navegador de cada um e não aparece no passo 2.
+1. Com o sistema no ar, peça a quem avalia Indumentária que preencha os descontos em branco, salve os rascunhos e reconfirme as fichas
+   reabertas. O passo 2 não mostra estas fichas, nem o que não foi salvo, que fica só no navegador de cada um.
 2. Pare o app e rode o comando abaixo, que só lê o banco. Ele mostra os rascunhos dos dois primeiros casos, com o valor original. Guarde o
    resultado; `(0 rows)` quer dizer que não há nada a conferir.
 3. Feita a volta, entregue a cada avaliador a parte dele, antes que ele abra a ficha. Quem decide é o avaliador: escolher uma das opções, ou

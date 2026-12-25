@@ -26,7 +26,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const amb = prepararPostgres();
   after(() => amb.limpar());
   const abrir = () => openPostgres(amb.dsn);
-  // Com o banco ocupado, o servidor espera a vez por 1,5 s e então responde 503. Medido: de 1,51 a 1,61 s, e até 2,47 s na máquina mais lenta em
+  // Com o banco ocupado, o servidor espera a vez por 1,5 s e então responde 503. Medido: de 1,51 a 1,71 s, e até 2,87 s na máquina mais lenta em
   // que rodamos, sobrecarregada de propósito. O resto é folga para o CI. Quem passa de 4 s perdeu o prazo, ou atende a fila um de cada vez.
   const ESPERA_MAXIMA = 4000;
 
