@@ -125,6 +125,11 @@ dos outros scripts e do que eles usam, a cada comando e antes de rodar qualquer 
 
 ### Escolher o caminho
 
+**Em qualquer caminho, a volta só continua com o backup novo feito.** O comando do backup termina com uma linha que começa por
+`Backup: /w9/dados/backups/w9-<UTC>.dump`. Se ele falhar, ou se essa linha não aparecer, pare ali: não reverta, não restaure, não troque o
+banco e não publique. Até aqui nada mudou. Resolva a causa e rode de novo; se for demorar, ligue o app (`docker compose start app`) e depois
+recomece do início.
+
 **Primeiro, veja se a versão anterior usa o mesmo banco.** É o caso de todas a partir da `8f9b0bd`: na pasta dela aparece
 `schema-fase2-postgres-v3.json`.
 
@@ -133,7 +138,8 @@ docker compose run --rm --no-deps importar-fase3 ls /w9/src/$ANTERIOR/sistema/fa
 ```
 
 Se aparece, não há o que reverter nem restaurar, e nada se perde, nem as decisões de TPO. São só dois passos: um backup novo
-(`w9 fazer-backup.sh /w9/dados/backups`) e publicar o `W9_REF` anterior. **Não use os caminhos A e B**, que mexem no banco sem necessidade.
+(`w9 fazer-backup.sh /w9/dados/backups`) e, com ele feito, publicar o `W9_REF` anterior. **Não use os caminhos A e B**, que mexem no banco
+sem necessidade.
 
 Se o que aparece é `schema-fase2-postgres-v2.json` (`da23173` ou mais antiga), a versão anterior recusa o banco v3. O caminho depende do que
 foi gravado depois de publicada a versão nova.
@@ -141,7 +147,7 @@ foi gravado depois de publicada a versão nova.
 **A. Nenhuma decisão de TPO registrada** (situação normal logo depois da publicação). Nada se perde:
 
 ```
-w9 fazer-backup.sh /w9/dados/backups     # 1. backup novo
+w9 fazer-backup.sh /w9/dados/backups &&  # 1. backup novo; se falhar, o passo 2 não roda
 w9 fase2-postgres-v3-reverter.sql        # 2. só remove a tabela nova; recusa com o app no ar ou se houver decisão
 ```
 
@@ -153,7 +159,7 @@ uma versão nova sobre o banco v3. Voltar ao backup só em último caso, porque 
 1. listar o que se perderia: `w9 dados-depois-do-backup.sh /w9/dados/backups/w9-<UTC>.inventario`. Compara tabela por tabela com o
    backup, só lê, e termina com código 0 (nada mudou), 3 (lista o que mudou) ou 1 (não deu para comparar, trate como perda);
 2. mostrar a lista ao responsável pelo evento. Sem a decisão dele, parar aqui;
-3. fazer um backup do estado atual (v3), com `w9 fazer-backup.sh /w9/dados/backups`, e guardar fora da VPS;
+3. fazer um backup do estado atual (v3), com `w9 fazer-backup.sh /w9/dados/backups`, e guardar fora da VPS. Sem ele, parar aqui;
 4. restaurar o backup v2 num banco **novo**. O `--sistema` faz a conferência com as permissões e o runtime da versão anterior, que é quem
    vai usar o banco. O banco em operação não é escrito. A primeira linha só copia o Node, que o container do PostgreSQL não tem:
 
