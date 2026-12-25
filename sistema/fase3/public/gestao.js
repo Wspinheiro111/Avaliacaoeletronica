@@ -4,9 +4,12 @@ import { $, h, limpar, api, exigirLogin, sair, mostrarErro, sessao, reais, dataH
   ROTULO_PAR, ROTULO_CATEGORIA, ROTULO_PAGAMENTO } from './fase3.js';
 
 let painel = null, cfg = null, entidades = [], sel = null, detalhe = null, historico = [], mensagem = null, ocupado = false, geracao = 0, pinNovo = null, formCfg = null, aba = 'inscricoes';
+// Mensagens à entidade em escrita, por inscrição e envio (auditoria da23173, 11). A tela é refeita a cada ação: sem isto, confirmar o
+// pagamento trocava o texto pela sugestão. Caixa em que ninguém escreveu acompanha a conferência.
+const escritas = new Map();
 
 $('#sair').addEventListener('click', sair);
-document.addEventListener('w9-sessao-perdida', () => { painel = null; detalhe = null; entidades = []; pinNovo = null; formCfg = null; geracao++; });
+document.addEventListener('w9-sessao-perdida', () => { painel = null; detalhe = null; entidades = []; pinNovo = null; formCfg = null; escritas.clear(); geracao++; });
 exigirLogin(['coordenador'], s => { $('#usuario').textContent = 'Organização · ' + s.nome; carregar(); });
 
 async function carregar() {
@@ -19,7 +22,11 @@ async function carregar() {
     $('#prazo').textContent = prazo ? '🗓 ' + Math.max(0, Math.ceil((Date.parse(prazo) - Date.parse(p.agora)) / 86400000)) + ' dias' : 'inscrições fechadas';
     if (sel && painel.inscricoes.some(i => i.id === sel)) await abrir(sel, minha); else { sel = null; detalhe = null; }
     desenhar();
-  } catch (e) { if (!e.descartada && e.status !== 401 && e.status !== 403) mostrarErro($('#conteudo'), e); }
+  } catch (e) {
+    if (e.descartada || e.status === 401 || e.status === 403) return;
+    if (!painel) return mostrarErro($('#conteudo'), e);
+    mensagem = { tipo: 'erro', texto: (mensagem ? mensagem.texto + ' ' : '') + 'A tela não foi atualizada: ' + e.message }; desenhar(); // recarga que falhou não apaga o que está na tela
+  }
 }
 async function abrir(id, minha = geracao) {
   const [d, hst] = await Promise.all([api('fase3/inscricoes/' + id), api('fase3/inscricoes/' + id + '/historico')]);
@@ -73,8 +80,13 @@ const acaoAbrir = async id => { try { await abrir(id); desenhar(); } catch (e) {
 function analise() {
   if (!detalhe) return h('div', { class: 'card muted' }, 'Selecione uma inscrição para analisar.');
   const i = detalhe, emAnalise = i.situacao === 'em_analise';
-  const sugestao = i.conferencia.itens.filter(x => x.estado !== 'ok').map(x => x.rotulo + (x.detalhe ? ': ' + x.detalhe : '')).join('. ');
-  const texto = h('textarea', { id: 'mensagem-entidade', maxlength: 2000, disabled: !emAnalise || ocupado, placeholder: 'Mensagem à entidade (obrigatória para devolver)' }, emAnalise && sugestao ? sugestao + '.' : '');
+  const itens = i.conferencia.itens.filter(x => x.estado !== 'ok').map(x => x.rotulo + (x.detalhe ? ': ' + x.detalhe : '')).join('. '), sugestao = itens && itens + '.';
+  const chave = i.id + '|' + i.enviado_em, escrita = escritas.get(chave);
+  const texto = h('textarea', { id: 'mensagem-entidade', maxlength: 2000, disabled: emAnalise ? ocupado : !escrita, readonly: !emAnalise, placeholder: 'Mensagem à entidade (obrigatória para devolver)',
+    oninput: e => escritas.set(chave, { texto: e.target.value, sugestao }) }, escrita ? escrita.texto : emAnalise ? sugestao : '');
+  const avisoMensagem = !escrita ? null : !emAnalise ? h('div', { class: 'aviso', id: 'mensagem-nao-enviada', style: 'margin-bottom:8px' }, 'Este texto não foi enviado: a inscrição não está mais em análise. Copie daqui o que precisar.')
+    : escrita.sugestao !== sugestao ? h('div', { class: 'aviso', id: 'sugestao-mudou', style: 'margin-bottom:8px' }, h('div', {}, 'A conferência mudou depois que você escreveu: confira a mensagem antes de enviar.'),
+      h('button', { type: 'button', class: 'sec', id: 'usar-sugestao', disabled: ocupado, style: 'margin-top:6px', onclick: () => { escritas.delete(chave); desenhar(); } }, 'Trocar pela sugestão atual')) : null;
   // A confirmação leva o valor que está na tela: se a taxa mudou, o servidor recusa e a tela recarrega.
   const falta = i.pagamento === 'confirmado' ? i.quitacao.falta : 0, calculado = i.pagamento === 'confirmado' && i.quitacao.reconstruido && i.quitacao.pago === i.quitacao.devido;
   const pag = (situacao, rotulo, extra = {}) => h('button', { type: 'button', class: 'sec', 'data-pagamento': situacao, disabled: ocupado || i.situacao === 'aprovada' || (i.pagamento === situacao && !(situacao === 'confirmado' && (falta || calculado))),
@@ -85,9 +97,9 @@ function analise() {
       h('div', { class: 'resumo', style: 'margin-top:8px' }, ...[['Cidade / região / estado', `${i.entidade.cidade} · ${i.entidade.regiao} · ${i.entidade.estado}`], ['Patrão', i.dados.patrao.nome || '—'], ['Instrutor', i.dados.instrutor.nome || '—'],
         ['Taxa', reais(i.taxa.total)], ['Pagamento', situacaoPagamento(i)], ...linhasQuitacao(i)].map(([k, v, id]) => h('div', { 'data-valor': id ?? null }, h('span', {}, k), h('b', {}, v)))),
       h('h2', { style: 'margin-top:12px' }, 'Conferência'), ...conferenciasDaAprovacao(i)),
-    h('div', { class: 'card' }, h('h2', {}, 'Mensagem à entidade'), texto,
+    h('div', { class: 'card' }, h('h2', {}, 'Mensagem à entidade'), avisoMensagem, texto,
       h('div', { class: 'acoes', style: 'margin-top:10px' },
-        h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: !emAnalise || ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/devolver', 'POST', { mensagem: texto.value, versao: i.versao }), 'Inscrição devolvida para ajuste.') }, 'Devolver para ajuste'),
+        h('button', { type: 'button', class: 'sec', id: 'devolver', disabled: !emAnalise || ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/devolver', 'POST', { mensagem: texto.value, versao: i.versao }), 'Inscrição devolvida para ajuste.', () => escritas.delete(chave)) }, 'Devolver para ajuste'),
         h('button', { type: 'button', id: 'aprovar', disabled: !emAnalise || !i.conferencia.podeAprovar || ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }), 'Inscrição aprovada.') }, 'Aprovar inscrição')),
       emAnalise && !i.conferencia.podeAprovar ? h('p', { class: 'muted', style: 'margin-top:6px' }, 'Aprovar exige todos os itens da conferência em dia, inclusive o pagamento.') : null),
     h('div', { class: 'card' }, h('h2', {}, 'Pagamento e anexos'),

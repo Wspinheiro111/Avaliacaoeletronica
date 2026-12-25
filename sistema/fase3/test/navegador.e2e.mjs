@@ -264,6 +264,58 @@ test('Achado 10 (tela 17): conflito com outra sessão não prende a tela; junta 
   await ctx.close();
 });
 
+// Auditoria da23173, achado 11: qualquer ação que redesenhava a tela trocava a mensagem em escrita pela sugestão automática.
+test('Achado 11 (tela 18): a mensagem à entidade que está sendo escrita sobrevive ao pagamento, à troca de inscrição e ao erro', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const enviada = async (nome, conta, doc) => {
+    const e = await novaEntidade(nome, conta);
+    let i = (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados;
+    i = (await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(4, doc), versao: i.versao }, e.token)).dados;
+    i = (await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
+    return { ...e, id: i.id, ler: async () => (await req('/api/fase3/inscricoes/' + i.id, 'GET', undefined, coord)).dados };
+  };
+  const a = await enviada('CTG Mensagem A fictício', 'mensa', 700), b = await enviada('CTG Mensagem B fictício', 'mensb', 750);
+  const { p, ctx, erros } = await pagina(base, '/fase3/inscricoes', 'coord', PIN_COORD);
+  const linha = x => p.click(`tr[data-inscricao="${x.id}"]`), msg = () => p.inputValue('#mensagem-entidade');
+  await linha(a); await p.waitForSelector('#analise');
+  const sugerida = await msg(); assert.match(sugerida, /Pagamento/, 'começa com a sugestão da conferência');
+
+  // Texto escrito à mão: fica igual depois de confirmar o pagamento, e a tela avisa que a conferência mudou.
+  const escrita = 'Patrão, falta a foto do cartão do segundo peão. Reenvie até sexta.';
+  await p.fill('#mensagem-entidade', escrita);
+  await p.route('**/api/fase3/gestao', r => r.fulfill({ status: 503, body: '' }), { times: 1 }); // o pagamento vale, mas a recarga falha
+  await p.click('[data-pagamento=confirmado]'); await p.waitForSelector('#mensagem.erro');
+  assert.match(await p.textContent('#mensagem'), /^Pagamento: pago · R\$\s380,00\. A tela não foi atualizada: Servidor indisponível/); assert.equal(await msg(), escrita);
+  await linha(a); await p.waitForSelector('#sugestao-mudou');
+  assert.equal(await msg(), escrita);
+  // Outra inscrição tem a própria mensagem; ao voltar, o rascunho está lá.
+  await linha(b); await p.waitForFunction(() => document.querySelector('#analise h2').textContent.includes('Mensagem B')); assert.equal(await msg(), sugerida);
+  // Sem nada escrito, a caixa acompanha a conferência: o pagamento confirmado sai da sugestão.
+  await p.click('[data-pagamento=confirmado]'); await p.waitForSelector('#mensagem.sucesso'); assert.doesNotMatch(await msg(), /Pagamento/);
+  assert.equal(await p.locator('#sugestao-mudou').count(), 0);
+  await linha(a); await p.waitForFunction(() => document.querySelector('#analise h2').textContent.includes('Mensagem A')); assert.equal(await msg(), escrita);
+  // Recusa do servidor (texto curto demais) também não troca o que foi escrito.
+  await p.fill('#mensagem-entidade', 'oi'); await p.click('#devolver'); await p.waitForSelector('#mensagem.erro'); assert.equal(await msg(), 'oi');
+  // Devolvida: vai o texto escrito, e a próxima análise começa da sugestão, sem o rascunho antigo.
+  await p.fill('#mensagem-entidade', escrita); await p.click('#devolver'); await p.waitForSelector('#mensagem.sucesso');
+  let i = await a.ler(); assert.deepEqual([i.situacao, i.mensagem], ['pendencia', escrita]); assert.equal(await msg(), '');
+  assert.equal((await req('/api/fase3/inscricoes/' + a.id + '/enviar', 'POST', { versao: i.versao }, a.token)).status, 200);
+  await linha(b); await linha(a); await p.waitForFunction(() => document.querySelector('#analise').textContent.includes('em análise')); assert.notEqual(await msg(), escrita);
+
+  // Quem prefere recomeça da sugestão atual com um toque.
+  await p.fill('#mensagem-entidade', 'Rascunho antes de reabrir o pagamento.'); await p.click('[data-pagamento=pendente]'); await p.waitForSelector('#mensagem.sucesso');
+  await p.click('#usar-sugestao'); assert.match(await msg(), /Pagamento/); assert.equal(await p.locator('#sugestao-mudou').count(), 0);
+
+  // Outra pessoa da organização devolveu antes: a mensagem não segue, mas continua na tela para ser copiada.
+  await p.fill('#mensagem-entidade', 'Texto que chegou tarde demais.');
+  i = await a.ler(); assert.equal((await req('/api/fase3/inscricoes/' + a.id + '/devolver', 'POST', { mensagem: 'Devolvida pela outra pessoa.', versao: i.versao }, coord)).status, 200);
+  await p.click('#devolver'); await p.waitForSelector('#mensagem.erro');
+  assert.equal(await msg(), 'Texto que chegou tarde demais.'); assert.match(await p.textContent('#mensagem-nao-enviada'), /não foi enviado/);
+  assert.deepEqual(erros.filter(x => !/status of 503/.test(x)), []);
+  await ctx.close();
+});
+
 test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade vê a posição; ata e telão', { timeout: 120000 }, async t => {
   const { base, abrir, aprovada } = await iniciar(t);
   await abrir();
