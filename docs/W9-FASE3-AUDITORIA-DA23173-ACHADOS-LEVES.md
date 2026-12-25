@@ -1,7 +1,7 @@
 # Achados leves da auditoria do `main` `da23173`
 
 Os oito achados leves (P3, 06 a 13) da auditoria do commit `da23173468edd8868f20630548f9755d20f23f14` e a ressalva que o GPT deixou na
-quarta rodada (P3-DA23-04). O Will autorizou em 25/12/2026 corrigir todos. O achado grave e os quatro moderados estão em
+quarta rodada (P3-DA23-04). O Will autorizou em 24/12/2026 corrigir todos. O achado grave e os quatro moderados estão em
 [W9-FASE3-AUDITORIA-DA23173-CORRECOES.md](W9-FASE3-AUDITORIA-DA23173-CORRECOES.md) e já fazem parte do `main` `8f9b0bd`, que é a base
 deste trabalho.
 
@@ -161,7 +161,8 @@ valor por falta em nenhum documento oficial consultado: Regulamento, Notas de In
 - A lista antiga segue na configuração, que faz parte de regulamentos já gravados, mas não limita mais o valor.
 
 **Diferença da recomendação do relatório.** O relatório esperava a comissão definir uma escala. O regulamento já define o que o sistema
-precisa: o teto e as três casas. Se a comissão tiver uma tabela por falta, ela entra depois como lista de apoio.
+precisa: o teto e as três casas. O valor de cada falta muda, como o Will respondeu em 25/12/2026: "De acordo com peça, é convencionado ano a
+ano". Por isso ele é digitado, e não fica gravado no código.
 
 **Testes.** `fase1/test/complementares.test.js` e `fase2/test/navegador.e2e.mjs`.
 
@@ -215,7 +216,8 @@ Não fazem parte destes achados. Ficam registrados para decisão.
 7. Tela 18 com a rede lenta: tocar em uma inscrição e logo em outra pode terminar mostrando a primeira, porque vale a última resposta e não o
    último toque. O nome no alto da análise é sempre o da inscrição em que os botões agem, e o texto digitado fica guardado na inscrição certa.
 
-## Pergunta que sobrou para a comissão
+## Pergunta sobre a pilcha, já respondida
 
-O MTG tem uma tabela de desconto por falta de pilcha? Enquanto não houver, a recomendação é manter o valor digitado, com participante e
-descrição obrigatórios.
+Perguntamos se existe uma tabela de desconto por falta de pilcha. O Will respondeu em 25/12/2026: "De acordo com peça, é convencionado ano a
+ano". O valor digitado atende: quem avalia lança o que foi combinado para o ano e descreve a peça. Uma tabela por peça, preenchida a cada ano
+na configuração do rodeio, serviria de lista de apoio. Não faz parte destes achados.
