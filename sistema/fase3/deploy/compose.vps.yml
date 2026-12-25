@@ -2,7 +2,7 @@
 # Mesmo projeto Docker e mesmos volumes da demonstração das fases 1 e 2 (sistema/fase2/deploy/compose.vps.yml), mais:
 #   * importar-fase3: backup do banco (pg_dump, volume `dados`) e schema w9_fase3 se ainda não existir; confere/completa as permissões;
 #   * app: ponto de entrada da fase 3 (fase3/src/servidor.js = servidor integrado das fases 1 e 2 + rotas da fase 3);
-#   * verificar: verificação da fase 2 sem mudanças + rotas da fase 3.
+#   * verificar: verificação da fase 2 sem mudanças + rotas da fase 3 + endereço de quem acessa, pelo endereço público (Traefik).
 # Reversão: voltar este projeto ao compose da fase 2 com o W9_REF anterior (o schema w9_fase3 fica, sem uso, ou sai com
 # sql/fase3-postgres-reverter.sql; o backup fica em dados/backups).
 # DEMONSTRAÇÃO SINTÉTICA: PostgreSQL 16 do próprio projeto, 28 danças fictícias, 9 contas sintéticas. Não é produção (a fase 1 ainda
@@ -103,6 +103,9 @@ services:
       importar-fase3:
         condition: service_completed_successfully
     working_dir: /w9/src/${W9_REF}/sistema/fase1
+    environment:
+      # O Traefik desta máquina é a única porta de entrada: o limite de logins conta por quem acessa, não pelo proxy.
+      W9_PROXY_CONFIAVEL: "1"
     command:
       - /bin/sh
       - -c
@@ -122,7 +125,7 @@ services:
     depends_on:
       app:
         condition: service_started
-    command: ["node", "/w9/src/${W9_REF}/sistema/fase3/deploy/verificar-no-ar.mjs", "/w9/dados", "38417"]
+    command: ["node", "/w9/src/${W9_REF}/sistema/fase3/deploy/verificar-no-ar.mjs", "/w9/dados", "38417", "https://avaliacao.w9sistemas.com.br"]
 volumes:
   codigo:
   dados:

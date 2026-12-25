@@ -41,11 +41,11 @@ Camada de sobreposição na fase 2, **sem alterar a fase 1** (o motor `calculo.j
 
 ### Arquivos da fase 1 tocados (mesma lista fechada da integração, precedente D6; nada de motor, fórmulas, assinatura ou regulamento)
 
-`sync-outbox.js` (dois tipos novos em `TIPOS_FASE2`), `sql/sync-central.sql` e `sql/sync-central-migracao-f2.sql` (CHECK com 11 tipos), `test/sync-fase2-tipos.test.js`. A migração do central **continua preparada e NÃO aplicada** (Supabase intocado).
+`sync-outbox.js` (dois tipos novos em `TIPOS_FASE2`), `sql/sync-central.sql` e `sql/sync-central-migracao-f2.sql` (CHECK com 11 tipos; 12 desde a decisão de TPO), `test/sync-fase2-tipos.test.js`. A migração do central **continua preparada e NÃO aplicada** (Supabase intocado).
 
 ### Banco
 
-Schema `w9_fase2` v2 (`sql/fase2-postgres.sql`, manifesto `schema-fase2-postgres-v2.json`). Banco já em v1: `sql/fase2-postgres-migracao-v1-v2.sql` (só acrescenta; teste prova que v1 + migração tem o **mesmo** manifesto da instalação nova; o runtime v2 recusa banco v1). O `deploy/importar.sh` aplica a migração automaticamente em volume já importado.
+Schema `w9_fase2` v2 (`sql/fase2-postgres.sql`, manifesto `schema-fase2-postgres-v2.json`; hoje v3, ver `W9-FASE3-AUDITORIA-DA23173-CORRECOES.md`). Banco já em v1: `sql/fase2-postgres-migracao-v1-v2.sql` (só acrescenta; teste prova que v1 + migração tem o **mesmo** manifesto da instalação nova; o runtime v2 recusa banco v1). O `deploy/importar.sh` aplica a migração automaticamente em volume já importado.
 
 ## 4. Evidências (rodar)
 

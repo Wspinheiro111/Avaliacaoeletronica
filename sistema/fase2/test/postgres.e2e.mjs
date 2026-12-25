@@ -2,7 +2,7 @@
 // Rodar: W9_PG_TEST_DISPOSABLE=1 PGHOST=127.0.0.1 PGDATABASE=w9_test_xxx PGUSER=... node --test test/postgres.e2e.mjs
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +15,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, cronometroVisto } = await import('./apoio.js');
   const { adaptarBanco, instalarFase2 } = await import('../src/esquema.js');
   const { transaction } = await import('../../fase1/src/fase1-db.js');
   const { verificarSchemaFase2 } = await import('../src/esquema-pg.js');
@@ -88,7 +88,15 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     const tab = b => req('/api/fase2/tablado/' + m.id, 'POST', b, tokens.coord);
     assert.equal((await tab({ acao: 'iniciar' })).status, 201);
     assert.equal((await tab({ acao: 'iniciar' })).status, 409);
-    assert.equal((await tab({ acao: 'encerrar' })).status, 201);
+    // Duas telas (reauditoria do PR 24, 05): a confirmação aberta antes da retomada não mexe no ciclo novo.
+    const tela1 = await cronometroVisto(env), fim = await tab({ acao: 'encerrar', ...tela1 });
+    assert.equal(fim.status, 201, JSON.stringify(fim.dados));
+    assert.equal((await tab({ acao: 'retomar', encerramento: fim.dados.id, justificativa: 'Encerrado por engano' })).status, 201);
+    for (const b of [{ acao: 'encerrar', ...tela1 }, { acao: 'cancelar', ciclo: tela1.ciclo, justificativa: 'grupo errado' }]) {
+      const r = await tab(b); assert.equal(r.status, 409, b.acao); assert.equal(r.dados.codigo, 'W9_FASE2_TEMPO_DESATUALIZADO');
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM f2_tablado WHERE apresentacao_id=? AND ciclo=2').get(m.id).n, 1, 'a recusa não grava no ciclo retomado');
+    assert.equal((await tab({ acao: 'encerrar', ...await cronometroVisto(env) })).status, 201);
     const c = (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados;
     assert.equal(c.numeros.apresentacoes, 1); assert.equal(c.numeros.dancaram, 1);
     assert.equal(c.mapa[0].tablado.estado, 'encerrado');
@@ -198,22 +206,89 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.doesNotThrow(() => instalarFase2(db), 'estado original restaurado');
   });
 
-  test('Migração v1 para v2 (D3): schema v1 + migração tem o MESMO manifesto da instalação nova e a v2 recusa o banco v1', async () => {
+  test('Migrações v1 -> v2 -> v3: o resultado tem o MESMO manifesto da instalação nova, o runtime v3 recusa v1 e v2, e a v3 é reversível só sem decisões', async () => {
     const arq = u => fileURLToPath(new URL(u, import.meta.url));
     const { medirSchemaFase2, MANIFESTO } = await import('../src/esquema-pg.js');
-    const permissoesV1 = `GRANT USAGE ON SCHEMA w9_fase2 TO "${amb.papel.user}"; GRANT SELECT, INSERT ON w9_fase2.f2_config_evento, w9_fase2.f2_revisao_acao, w9_fase2.f2_liberacao, w9_fase2.f2_tablado TO "${amb.papel.user}"; GRANT USAGE ON SEQUENCE w9_fase2.f2_revisao_acao_seq_seq, w9_fase2.f2_tablado_seq_seq TO "${amb.papel.user}"`;
+    const manifestoV2 = JSON.parse(readFileSync(arq('./fixtures/schema-fase2-postgres-v2.json'), 'utf8')).postgresql[16];
+    const medir = () => { const db = abrir(); try { return medirSchemaFase2(adaptarBanco(db)); } finally { db.close(); } };
+    const recusa = motivo => { const db = abrir(); try { assert.throws(() => instalarFase2(db), e => e.code?.startsWith('W9_FASE2_SCHEMA_'), motivo); } finally { db.close(); } };
+    const papel = amb.papel.user;
     pg('-c', 'DROP SCHEMA w9_fase2 CASCADE');
     pg('-f', arq('./fixtures/fase2-postgres-v1.sql'));
-    pg('-c', permissoesV1);
-    { const db = abrir(); try { assert.throws(() => instalarFase2(db), e => e.code?.startsWith('W9_FASE2_SCHEMA_'), 'o runtime v2 recusa o banco v1'); } finally { db.close(); } }
+    pg('-c', `GRANT USAGE ON SCHEMA w9_fase2 TO "${papel}"; GRANT SELECT, INSERT ON w9_fase2.f2_config_evento, w9_fase2.f2_revisao_acao, w9_fase2.f2_liberacao, w9_fase2.f2_tablado TO "${papel}"; GRANT USAGE ON SEQUENCE w9_fase2.f2_revisao_acao_seq_seq, w9_fase2.f2_tablado_seq_seq TO "${papel}"`);
+    recusa('o runtime v3 recusa o banco v1');
     pg('-f', arq('../sql/fase2-postgres-migracao-v1-v2.sql'));
-    pg('-v', 'runtime_role=' + amb.papel.user, '-f', arq('../sql/fase2-permissoes-runtime.sql'));
-    const db = abrir();
-    try {
-      assert.deepEqual(medirSchemaFase2(adaptarBanco(db)), MANIFESTO.postgresql[16], 'v1 + migração == manifesto da instalação nova');
-      assert.doesNotThrow(() => instalarFase2(db));
-    } finally { db.close(); }
-    assert.throws(() => pg('-f', arq('../sql/fase2-postgres-migracao-v1-v2.sql')), 'uma segunda execução falha (não é idempotente de propósito)');
+    // Permissões da v2 (as de fase2-permissoes-runtime.sql já citam a tabela da v3).
+    pg('-c', `GRANT SELECT, INSERT ON w9_fase2.f2_reabertura, w9_fase2.f2_ficha_versao TO "${papel}"; GRANT USAGE ON SEQUENCE w9_fase2.f2_reabertura_seq_seq, w9_fase2.f2_ficha_versao_seq_seq TO "${papel}"`);
+    assert.deepEqual(medir(), manifestoV2, 'v1 + migração == manifesto v2');
+    recusa('o runtime v3 recusa o banco v2');
+    pg('-f', arq('../sql/fase2-postgres-migracao-v2-v3.sql'));
+    recusa('v3 ainda sem as permissões do runtime');
+    pg('-v', 'runtime_role=' + papel, '-f', arq('../sql/fase2-permissoes-runtime.sql'));
+    assert.deepEqual(medir(), MANIFESTO.postgresql[16], 'v1 + migrações == manifesto da instalação nova');
+    { const db = abrir(); try { assert.doesNotThrow(() => instalarFase2(db)); } finally { db.close(); } }
+    for (const m of ['v1-v2', 'v2-v3']) assert.throws(() => pg('-f', arq(`../sql/fase2-postgres-migracao-${m}.sql`)), 'uma segunda execução falha (não é idempotente de propósito)');
+    assert.deepEqual(medir(), MANIFESTO.postgresql[16], 'a segunda execução recusada não deixa rastro');
+
+    // Reversão v3 -> v2: permitida sem decisões, recusada com qualquer decisão, sem remover nada.
+    const reverter = () => pg('-f', arq('../sql/fase2-postgres-v3-reverter.sql'));
+    reverter();
+    assert.deepEqual(medir(), manifestoV2, 'v3 revertida == manifesto v2 (o runtime anterior volta a aceitar o banco)');
+    pg('-f', arq('../sql/fase2-postgres-migracao-v2-v3.sql'));
+    pg('-v', 'runtime_role=' + papel, '-f', arq('../sql/fase2-permissoes-runtime.sql'));
+    const ap = pg('-c', "SELECT id FROM w9_avaliacao.apresentacao_manifesto WHERE evento_id='demo' LIMIT 1"), coord = pg('-c', "SELECT id FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='coord'");
+    pg('-c', `INSERT INTO w9_fase2.f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('rev-i','demo','${ap}',1,'iniciar','${coord}','x'),('rev-e','demo','${ap}',1,'encerrar','${coord}','x')`);
+    pg('-c', `INSERT INTO w9_fase2.f2_tpo_decisao(id,evento_id,apresentacao_id,encerramento_id,decisao,segundos,limite_minutos,sugerido,usuario_id,em) VALUES('rev-d','demo','${ap}','rev-e','confirmar',1265,20,2,'${coord}','x')`);
+    assert.throws(reverter, e => /há decisões de TPO registradas/.test(e.stderr?.toString() ?? ''));
+    assert.deepEqual(medir(), MANIFESTO.postgresql[16], 'a recusa não remove objeto nenhum');
+    assert.equal(pg('-c', 'SELECT count(*) FROM w9_fase2.f2_tpo_decisao'), '1');
+  });
+
+  test('TPO sugerido em PostgreSQL: só desconta depois da decisão da coordenação, que é imutável e conferida pelo banco', async t => {
+    pg('-c', 'DELETE FROM w9_avaliacao.tentativa_login');
+    const env = await iniciar(t, { banco: { db: abrir(), dir: mkdtempSync(join(tmpdir(), 'w9-f2pg-tpo-')) } });
+    const { req, tokens } = env, db = adaptarBanco(env.db);
+    if (!(await req('/api/fase2/configuracao', 'GET', null, tokens.coord)).dados.versao)
+      pg('-c', `INSERT INTO w9_fase2.f2_config_evento(evento_id,versao,payload,hash,usuario_id,criado_em) SELECT 'demo',1,p,encode(sha256(convert_to(p,'UTF8')),'hex'),'${pg('-c', "SELECT id FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='coord'")}','x' FROM (SELECT $w9$${JSON.stringify(configRodeio())}$w9$::text p) s`);
+    const m = await novaApresentacao(env, 'Grupo TPO PostgreSQL');
+    await enviarTodas(env, m);
+    const encerramento = dancou(db, m, 1265), posicao = async () => (await req('/api/fase2/coordenacao', 'GET', null, tokens.coord)).dados.classificacao.flatMap(c => c.ranking).find(x => x.apresentacao_id === m.id);
+    let r = await posicao();
+    const cheia = r.resultado.total;
+    assert.equal(r.tpoSituacao, 'pendente'); assert.equal(r.tpoSugerido, 2); assert.equal(r.descontos.tpo, 0);
+    const decidir = (b, tk = tokens.coord) => req(`/api/fase2/tablado/${m.id}/tpo`, 'POST', { encerramento, sugerido: 2, ...b }, tk);
+    assert.equal((await decidir({ decisao: 'confirmar' }, tokens['rev-interpretacao'])).status, 403);
+    const c = await decidir({ decisao: 'confirmar' });
+    assert.equal(c.status, 201, JSON.stringify(c.dados));
+    r = await posicao();
+    assert.equal(r.descontos.tpo, 2); assert.equal(Math.round((cheia - r.resultado.total) * 1000), 2000);
+    assert.equal((await decidir({ decisao: 'afastar', anterior: c.dados.id, justificativa: 'Falha no som' })).status, 201);
+    assert.equal((await posicao()).resultado.total, cheia);
+    // Correção do tempo (achado 05): ciclo novo, decisão de TPO por tomar de novo e o registro antigo preservado.
+    const corr = await req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'corrigir', encerramento, segundos: 1321, justificativa: 'Vídeo mostra 22:01' }, tokens.coord);
+    assert.equal(corr.status, 201, JSON.stringify(corr.dados));
+    r = await posicao(); assert.equal(r.tpoSituacao, 'pendente'); assert.equal(r.tpoSugerido, 3); assert.equal(r.descontos.tpo, 0);
+    assert.equal((await decidir({ decisao: 'confirmar' })).status, 409, 'o encerramento antigo não recebe mais decisão');
+    assert.equal((await decidir({ encerramento: corr.dados.id, sugerido: 3, decisao: 'confirmar' })).status, 201);
+    assert.equal((await posicao()).descontos.tpo, 3);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM f2_tpo_decisao WHERE apresentacao_id=?').get(m.id).n, 3);
+    for (const sql of ["UPDATE f2_tpo_decisao SET decisao=?", 'DELETE FROM f2_tpo_decisao WHERE id<>?'])
+      assert.throws(() => transaction(db, () => db.prepare(sql).run('x')), e => e.code === '42501', sql);
+    // Gatilhos e CHECKs, mesmo para o proprietário.
+    const falha = (sql, trecho) => assert.throws(() => pg('-c', sql), e => String(e.stderr).includes(trecho), sql.slice(0, 120));
+    const id = login => pg('-c', `SELECT id FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='${login}'`);
+    const vigente = corr.dados.id, ins = ({ enc = vigente, seg = 1265, lim = 20, sug = 2, usuario = id('coord'), dec = 'confirmar' }) => `INSERT INTO w9_fase2.f2_tpo_decisao(id,evento_id,apresentacao_id,encerramento_id,decisao,segundos,limite_minutos,sugerido,usuario_id,em) VALUES('x','demo','${m.id}','${enc}','${dec}',${seg},${lim},${sug},'${usuario}','x')`;
+    falha(ins({ usuario: id('rev-interpretacao') }), 'exige coordenação do evento');
+    for (const enc of ['inexistente', encerramento]) falha(ins({ enc }), 'exige o encerramento vigente');
+    for (const o of [{ sug: 3 }, { seg: 1200, sug: 1 }, { dec: 'afastar' }, { lim: 4 }]) falha(ins(o), 'violates check constraint');
+    falha("UPDATE w9_fase2.f2_tpo_decisao SET decisao='afastar'", 'W9 fase 2'); falha('DELETE FROM w9_fase2.f2_tpo_decisao', 'W9 fase 2'); falha('TRUNCATE w9_fase2.f2_tpo_decisao', 'W9 fase 2');
+    pg('-c', `INSERT INTO w9_fase2.f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,justificativa,usuario_id,em) VALUES('canc','demo','${m.id}',2,'cancelar','m','${id('coord')}','x')`);
+    falha(ins({}), 'exige o encerramento vigente');
+  });
+
+  test('Auditoria da23173 (03): PostgreSQL cai e o servidor integrado sai com erro; o processo seguinte atende sem repetir gravação', { timeout: 120000 }, async t => {
+    const { ensaiarQueda } = await import('./queda-pg.js');
+    await ensaiarQueda(t, { entrada: fileURLToPath(new URL('../src/servidor-integrado.js', import.meta.url)), dsn: amb.dsn, segredo: amb.segredo, papel: amb.papel.user, pg });
   });
 
   test('Sem o schema w9_fase2 o montarFase2 recusa com código claro', async t => {

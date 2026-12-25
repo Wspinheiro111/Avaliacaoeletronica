@@ -10,6 +10,8 @@ export function openPostgres(dsn,{administrativo=false}={}){
   backend:'postgresql',
   prepare(sql){const query=args=>channel.call('query',{sql:sqlPostgres(sql,args.length),params:args});return {get(...args){return query(args).rows[0];},all(...args){return query(args).rows;},run(...args){return {changes:query(args).changes};}};},
   exec(sql){const op={'BEGIN IMMEDIATE':'begin','BEGIN READ SNAPSHOT':'snapshot','COMMIT':'commit','ROLLBACK':'rollback'}[sql];if(!op)throw Error('DDL ou comando PostgreSQL não autorizado no runtime');channel.call(op);},
+  // A conexão perdida nunca é reaberta aqui (uma gravação pode ter ficado sem resposta): quem abriu decide o que fazer.
+  aoPerderConexao(fn){channel.aoPerder(fn);},
   close(){channel.close();}
  };
 }

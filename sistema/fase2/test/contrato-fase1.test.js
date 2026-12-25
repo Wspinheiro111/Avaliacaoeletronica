@@ -81,6 +81,22 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/test/complementares.test.js', // idem
   'sistema/fase1/test/integridade.test.js', // idem
   'sistema/fase1/test/perfil-portaria.test.js', // v9: migração SQLite e conta de portaria sem acesso à fase 1
+  // Auditoria da23173 (docs/W9-FASE3-AUDITORIA-DA23173-CORRECOES.md), correções autorizadas pelo Will em 22/12/2026.
+  'sistema/fase1/scripts/fixtures/postgres-perda-fixture.mjs', // 03: worker sintético do teste
+  'sistema/fase1/src/postgres-db.js', // 03: avisa a perda da conexão
+  'sistema/fase1/src/postgres-protocolo.js', // 03: idem
+  'sistema/fase1/src/postgres-worker.js', // 03: idem, sem pedido em curso
+  'sistema/fase1/src/queda-banco.js', // 03: encerra o processo com erro para ser reiniciado
+  'sistema/fase1/src/rede-local.js', // 02: endereço de quem acessa, quando a conexão vem do proxy da própria máquina
+  'sistema/fase1/scripts/sincronizar-local.mjs', // reauditoria do PR 24 (P2-DA23-01): avisa central sem a migração de tipos
+  'sistema/fase1/scripts/validar-cli-sync-tls.mjs', // idem: ensaio do CLI com central antigo
+  'sistema/fase1/src/server.js', // 02: limite de logins conta só falhas; 03: encerra sem o banco
+  'sistema/fase1/src/sync-central.js', // P2-DA23-01: confere no central o tipo antes de gravar
+  'sistema/fase1/src/sync-contrato-central.js', // reauditoria do 601045f (P2-DA23-01): contrato que o central precisa cumprir antes da gravação
+  'sistema/fase1/src/sync-cursor.js', // idem: estado próprio, sem quarentena
+  'sistema/fase1/test/limite-login.test.js', // 02
+  'sistema/fase1/test/queda-banco.test.js', // 03
+  'sistema/fase1/test/sync-falha-operacional.test.js', // P2-DA23-01
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
@@ -195,7 +211,7 @@ test('instalarFase2 é aditivo e idempotente; não altera user_version nem tabel
   instalarFase2(db); instalarFase2(db);
   assert.deepEqual(db.prepare("SELECT name, sql FROM sqlite_master WHERE substr(tbl_name,1,3)<>'f2_' ORDER BY name").all(), antes);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, versao);
-  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_ficha_versao', 'f2_liberacao', 'f2_reabertura', 'f2_revisao_acao', 'f2_tablado']);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'f2_%' ORDER BY name").all().map(x => x.name), ['f2_config_evento', 'f2_ficha_versao', 'f2_liberacao', 'f2_reabertura', 'f2_revisao_acao', 'f2_tablado', 'f2_tpo_decisao']);
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
 });
 

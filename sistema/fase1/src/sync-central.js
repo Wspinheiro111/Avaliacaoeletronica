@@ -1,6 +1,7 @@
 // Ingestão exclusiva servidor-servidor. A conexão pg deve pertencer a um LOGIN
 // dedicado à organização/evento (RLS), não ao proprietário do schema.
 import {validarEnvelope} from './sync-outbox.js';
+import {exigirCentral} from './sync-contrato-central.js';
 import {verificarPapelCentral} from './sync-privilegios.js';
 import {validarAssinaturaCentral} from './sync-assinatura-central.js';
 const confirm=(e,hash,repeticao=false)=>({status:'confirmado',seq:e.seq,auditId:e.auditId,hash,repeticao});
@@ -16,6 +17,9 @@ export async function ingerir(client,envelope){
   await client.query("SET LOCAL synchronous_commit='on'");
   await verificarDurabilidade(client);
   await verificarPapelCentral(client);
+  // Um tipo que o central não aceita, ou uma regra fora do contrato, só apareceria como erro na gravação e a fila repetiria sem fim.
+  // Aqui a causa é lida do próprio banco antes de gravar.
+  await exigirCentral(client,[e.tipo]);
   const {rows:[a]}=await client.query('SELECT epoca,regulamento,versao_regulamento,ativa,bloqueada,seq,audit_id,hash FROM w9_sync.autoridade WHERE org=$1 AND evento=$2 AND papel=current_user FOR UPDATE',key);
   // Nenhuma informação sobre outro tenant; autoridade nunca é transferida automaticamente.
   if(!a||!a.ativa||n(a.epoca)!==e.epoca||a.regulamento!==e.regulamento||a.versao_regulamento!==e.versaoRegulamento){await client.query('ROLLBACK');return {status:'negado',codigo:'AUTORIDADE'};}

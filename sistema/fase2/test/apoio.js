@@ -4,12 +4,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { openDb, seedDemo, passwordHash } from '../../fase1/src/fase1-db.js';
+import { openDb, seedDemo, passwordHash, transaction } from '../../fase1/src/fase1-db.js';
 import { createApp } from '../../fase1/src/server.js';
 import { regrasDemo } from '../../fase1/src/avaliacao.js';
 import { montarFase2 } from '../src/rotas.js';
+import { BLOCOS } from '../../../src/dancas.js';
 
-export const catalogo = Object.fromEntries(Array.from({ length: 28 }, (_, n) => ['D' + n, { correcao: [{ item: 'Figura', pesos: [.1] }], harmonia: [{ item: 'Outros', pesos: [.02] }], interpretacao: Array.from({ length: 9 }, (_, i) => 'Item ' + (i + 1)) }]));
+const comNomes = nomes => Object.fromEntries(nomes.map(n => [n, { correcao: [{ item: 'Figura', pesos: [.1] }], harmonia: [{ item: 'Outros', pesos: [.02] }], interpretacao: Array.from({ length: 9 }, (_, i) => 'Item ' + (i + 1)) }]));
+export const catalogo = comNomes(Array.from({ length: 28 }, (_, n) => 'D' + n));
+// Os mesmos pesos sintéticos com os 28 nomes públicos do concurso (Regulamento ENART 2026, art. 24): para o tempo por dança.
+export const catalogoEnart = comNomes(Object.values(BLOCOS).flat());
 export const pins = ['111111', '222222', '333333', '444444', '555555', '666666', '777777', '888888', '999999'];
 export const SEGREDO = 'segredo-de-teste-somente-1234567890abcdef';
 const LOGIN_PIN = { a1: pins[0], a2: pins[1], coord: pins[2], h1: pins[3], i1: pins[4], musica: pins[5], entrada: pins[6], saida: pins[7], indumentaria: pins[8] };
@@ -17,15 +21,22 @@ export const PIN_EXTRA = '135790';
 
 // Banco SQLite da fase 1 com 5 avaliadores de Interpretação e revisores (contas inseridas
 // diretamente: o provisionamento de revisor ainda não existe na fase 1 — dependência D2).
-export function criarBanco(t, { fecharAoFinal = true } = {}) {
+export function criarBanco(t, { fecharAoFinal = true, dancas = catalogo } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'w9-fase2-'));
   const db = openDb(join(dir, 'db.sqlite'));
   if (fecharAoFinal) t.after(() => { if (db.isOpen) db.close(); rmSync(dir, { recursive: true, force: true }); });
-  seedDemo(db, catalogo, pins);
+  seedDemo(db, dancas, pins);
   const add = db.prepare('INSERT INTO usuario VALUES(?,?,?,?,?,?,?)');
   for (let i = 2; i <= 5; i++) add.run('i' + i, 'demo', 'Avaliador Interpretação ' + i, 'i' + i, passwordHash(PIN_EXTRA), 'avaliador', 'interpretacao');
   for (const q of ['interpretacao', 'correcao', 'harmonia']) add.run('rev-' + q, 'demo', 'Revisor ' + q, 'rev-' + q, passwordHash(PIN_EXTRA), 'revisor', q);
   return { db, dir };
+}
+
+// Fecha o servidor do teste. A tela 09 reconecta sozinha 1 s depois de cair: pela conexão ainda aberta do navegador, ela abriria um
+// fluxo novo num servidor que já está fechando, e o fechamento nunca terminaria. Passado 1 s, o que restar é cortado.
+export async function fecharServidor(app) {
+  const corte = setTimeout(() => app.closeAllConnections(), 1000);
+  try { await new Promise(r => app.close(r)); } finally { clearTimeout(corte); }
 }
 
 // `banco` opcional: { db, dir } já aberto (ex.: runtime PostgreSQL de test/postgres.e2e.mjs). O encerramento
@@ -38,7 +49,7 @@ export async function iniciar(t, { intervaloMs = 40, banco, semGuarda = false, .
   if (semGuarda) f2.desativarGuardaManifesto();
   await new Promise(r => app.listen(0, '127.0.0.1', r));
   // Encerramento em ordem: primeiro o servidor (e os fluxos ao vivo), só depois o banco; evita ciclos tardios sobre banco fechado.
-  t.after(async () => { await new Promise(r => app.close(r)); if (db.isOpen !== false) db.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await fecharServidor(app); if (db.isOpen !== false) db.close(); rmSync(dir, { recursive: true, force: true }); });
   const base = 'http://127.0.0.1:' + app.address().port;
   const req = async (caminho, metodo = 'GET', corpo, token) => {
     const r = await fetch(base + caminho, { method: metodo, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
@@ -59,14 +70,31 @@ export async function iniciar(t, { intervaloMs = 40, banco, semGuarda = false, .
 export const ROSTER = { correcao: ['a1', 'a2'], interpretacao: ['i1', 'i2', 'i3', 'i4', 'i5'], harmonia: ['h1'], musica: ['musica'], indumentaria: ['indumentaria'], entrada: ['entrada'], saida: ['saida'] };
 
 // Cria grupo e apresentação (manifesto) pela rota da fase 1.
-export async function novaApresentacao(env, nome, { roster = ROSTER, etapa = 'Final', categoria = 'adulta' } = {}) {
+export async function novaApresentacao(env, nome, { roster = ROSTER, etapa = 'Final', categoria = 'adulta', dancas } = {}) {
   const { req, tokens } = env;
   const prep = (await req('/api/preparacao', 'GET', null, tokens.coord)).dados;
   const g = await req('/api/preparacao/grupos', 'POST', { nome, cidade: 'Cidade fictícia', regiao: 'Região', estado: 'RS', categoria, requisicao: randomBytes(16).toString('hex') }, tokens.coord);
   if (g.status !== 201) throw Error(JSON.stringify(g.dados));
-  const m = await req('/api/preparacao/apresentacoes', 'POST', { grupo_origem_id: g.dados.id, etapa, dancas: prep.dancas.slice(0, 3).map(x => x.id), avaliadores: roster }, tokens.coord);
+  const m = await req('/api/preparacao/apresentacoes', 'POST', { grupo_origem_id: g.dados.id, etapa, dancas: (dancas ? dancas.map(n => prep.dancas.find(d => d.nome === n)) : prep.dancas.slice(0, 3)).map(x => x.id), avaliadores: roster }, tokens.coord);
   if (m.status !== 201) throw Error(JSON.stringify(m.dados));
   return m.dados;
+}
+
+// Cronômetro com duração conhecida, gravado direto no banco (as rotas usam o relógio do servidor). Devolve o id do encerramento.
+export function dancou(db, m, segundos, { ciclo = 1, inicio = '2026-12-05T20:00:00.000Z' } = {}) {
+  const encerramento = randomBytes(16).toString('hex'), coord = db.prepare("SELECT id FROM usuario WHERE evento_id='demo' AND login='coord'").get().id;
+  transaction(db, () => {
+    const ins = db.prepare('INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,justificativa,usuario_id,em) VALUES(?,?,?,?,?,?,?,?)');
+    ins.run(randomBytes(16).toString('hex'), 'demo', m.id, ciclo, 'iniciar', null, coord, inicio);
+    ins.run(encerramento, 'demo', m.id, ciclo, 'encerrar', null, coord, new Date(Date.parse(inicio) + segundos * 1000).toISOString());
+  });
+  return encerramento;
+}
+
+// O que a tela 09 mostra do cronômetro em curso e devolve ao encerrar ou cancelar: o ciclo e o tempo na hora do toque.
+export async function cronometroVisto(env) {
+  const p = (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados;
+  return { ciclo: p.tablado.ciclo, tempoMs: Date.parse(p.servidorEm) - Date.parse(p.tablado.inicio) };
 }
 
 const zero = { estado: 'zero', ocorrencias: [], descritivo: '' };

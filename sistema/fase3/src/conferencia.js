@@ -69,12 +69,22 @@ export function calcularTaxa(taxas, dados) {
   return { grupo, porDancarino, dancarinos: n, total: grupo + porDancarino * n };
 }
 
+// Auditoria da23173 (04, P2): o que falta pagar é a taxa devida hoje menos o valor gravado na confirmação do pagamento.
+// Confirmação antiga não cobre taxa maior: grupo que cresceu ou tabela que subiu volta a ter pendência só da diferença.
+export function calcularQuitacao(pagamento, devido, pago) {
+  if (pagamento === 'isento') return { devido: 0, pago: 0, falta: 0, aMais: 0 };
+  const valor = pagamento === 'confirmado' ? pago ?? 0 : 0;
+  return { devido, pago: valor, falta: Math.max(0, devido - valor), aMais: Math.max(0, valor - devido) };
+}
+const emReais = centavos => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(centavos / 100);
+
 const item = (id, rotulo, estado, detalhe = null, extra = {}) => ({ id, rotulo, estado, detalhe, ...extra });
 
 // regra: a modalidade da configuração ({ dancarinos:{min,max}, musicos:{max}, paresIguais })
 // contexto: { dataReferenciaIdade, autorizacoes: Set de chaves de identidade (chaveIdentidade) com autorização anexada,
 //             conflitos: Map documento normalizado -> [{ entidade, inscricao_id }] de OUTRAS inscrições da mesma categoria,
-//             pagamento: situação do pagamento, revelarConflitos: true só para a organização }
+//             pagamento: situação do pagamento, quitacao: calcularQuitacao(...) (sem ela, só a situação é conferida),
+//             revelarConflitos: true só para a organização }
 export function conferir(dados, regra, contexto = {}) {
   const itens = [];
   const dancarinos = Array.isArray(dados?.dancarinos) ? dados.dancarinos : [];
@@ -134,9 +144,13 @@ export function conferir(dados, regra, contexto = {}) {
       : semAutorizacao.length ? semAutorizacao.map(d => d.nome).join(', ') : (menores.length ? menores.length + ' autorizada(s)' : null),
     { faltando: semAutorizacao.map(d => normalizarDocumento(d.documento)), semReferencia }));
 
-  const pago = ['confirmado', 'isento'].includes(contexto.pagamento);
-  itens.push(item('pagamento', 'Pagamento confirmado pela organização', pago ? 'ok' : 'pendencia',
-    pago ? (contexto.pagamento === 'isento' ? 'isento' : null) : contexto.pagamento === 'comprovante_enviado' ? 'comprovante enviado, aguardando conferência' : 'aguardando comprovante'));
+  const pago = ['confirmado', 'isento'].includes(contexto.pagamento), q = contexto.quitacao, falta = pago && q?.falta > 0;
+  // Confirmação anterior ao registro do valor: o número é um cálculo, não a prova do que foi recebido.
+  const valorPago = q && emReais(q.pago) + (q.reconstruido ? ' (calculado, confira o comprovante)' : '');
+  itens.push(item('pagamento', 'Pagamento confirmado pela organização', pago && !falta ? 'ok' : 'pendencia',
+    falta ? `pago ${valorPago} de ${emReais(q.devido)}, falta ${emReais(q.falta)}`
+      : pago ? (contexto.pagamento === 'isento' ? 'isento' : q?.aMais > 0 ? `pago ${valorPago}, ${emReais(q.aMais)} acima da taxa` : q?.reconstruido ? `pago ${valorPago}` : null)
+        : contexto.pagamento === 'comprovante_enviado' ? 'comprovante enviado, aguardando conferência' : 'aguardando comprovante'));
 
   const bloqueios = itens.filter(i => i.estado === 'bloqueio').length, pendencias = itens.filter(i => i.estado === 'pendencia').length;
   return { itens, bloqueios, pendencias, podeEnviar: bloqueios === 0, podeAprovar: bloqueios === 0 && pendencias === 0 };

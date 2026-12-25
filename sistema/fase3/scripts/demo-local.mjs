@@ -31,7 +31,7 @@ for (const [k, nome] of ['CTG Exemplo da Tradição (fictício)', 'CTG Ronda Cha
   i = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: d, versao: i.versao }, tk);
   if (k === 1) i = await req('/api/fase3/inscricoes/' + i.id + '/anexos', 'POST', { tipo: 'comprovante_pagamento', referencia: null, nome: 'comprovante.pdf', mime: 'application/pdf', conteudo: PDF, versao: i.versao }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
-  if (k === 1) { i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord); }
+  if (k === 1) { i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, coord); await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord); }
 }
 // Etapa 3B: mais grupos aprovados (fictícios) para a cerimônia de sorteio da tela 19.
 for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', 'CTG Querência (fictício)', 'CTG Rancho (fictício)', 'CTG Minuano (fictício)', 'CTG Lanceiros (fictício)'].entries()) {
@@ -42,7 +42,7 @@ for (const [k, nome] of ['CTG Guapos (fictício)', 'CTG Patrulha (fictício)', '
   let i = await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(12, (k + 3) * 100 + 1), versao: i.versao }, tk);
   i = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, tk);
-  i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord);
+  i = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, coord);
   i = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
   // Etapa 3C: alguns documentos do grupo já enviados (arquivo sintético), um deles devolvido.
   if (k < 3) {

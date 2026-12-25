@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createApp } from '../../fase1/src/server.js';
+import { openDb, digest } from '../../fase1/src/fase1-db.js';
 import { guardaManifestoRegistrada } from '../../fase1/src/apuracao.js';
 import { criarAppIntegrado, CODIGO_INTEGRADO } from '../src/servidor-integrado.js';
 import { guardaManifesto } from '../src/guarda-manifesto.js';
@@ -63,4 +65,22 @@ test('P2-006-01: montagem que não deixa a guarda D4 registrada é recusada com 
   const semGuarda = (app, opcoes) => { const f2 = montarFase2(app, opcoes); f2.desativarGuardaManifesto(); return f2; };
   assert.throws(() => criarAppIntegrado({ db, secret: SEGREDO, montar: semGuarda }), e => e.code === CODIGO_INTEGRADO);
   assert.throws(() => criarAppIntegrado({ db, secret: SEGREDO, montar: () => ({}) }), e => e.code === CODIGO_INTEGRADO);
+});
+
+// Auditoria da23173, achado 02: atrás do Traefik o limite de logins é de quem acessa. A opção sai do compose e chega ao login.
+test('Auditoria da23173 (02): com W9_PROXY_CONFIAVEL=1 a falha de login conta no endereço informado pelo proxy local', async t => {
+  for (const proxy of ['1', undefined]) {
+    const { db, dir } = criarBanco(t); db.close();
+    const r = await subir(t, { W9_DB: dir + '/db.sqlite', W9_SIGNING_KEY: SEGREDO, PORT: '0', ...(proxy ? { W9_PROXY_CONFIAVEL: proxy } : {}) });
+    assert.equal(r.estado, 'ouvindo', r.erro);
+    const x = await fetch(r.url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.1.1.1, 203.0.113.7' }, body: JSON.stringify({ evento: 'demo', login: 'nao-existe', pin: '000000' }) });
+    assert.equal(x.status, 401);
+    const leitura = openDb(dir + '/db.sqlite');
+    try {
+      const chaves = leitura.prepare("SELECT chave FROM tentativa_login WHERE chave LIKE 'ip:%'").all().map(l => l.chave);
+      assert.deepEqual(chaves, ['ip:' + digest(proxy ? '203.0.113.7' : '127.0.0.1')]);
+    } finally { leitura.close(); }
+  }
+  for (const c of ['../deploy/compose.vps.yml', '../../fase3/deploy/compose.vps.yml'])
+    assert.match(readFileSync(new URL(c, import.meta.url), 'utf8'), /\n  app:\n(?:    .*\n)*?    environment:\n(?:      .*\n)*?      W9_PROXY_CONFIAVEL: "1"\n/, c);
 });

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
-import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou, cronometroVisto } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
 import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
@@ -458,6 +458,256 @@ test('Tela 09: painel ao vivo, classificação demonstrativa e relógio desatual
   await foto(page, '09-relogio-desatualizado');
 });
 
+test('Tela 09 (auditoria da23173, 01): o TPO é sugestão; só desconta depois que a coordenação confirma, e pode ser afastado com motivo', async t => {
+  const { env, a, b } = await cenario(t, { intervaloMs: 300 });
+  dancou(env.db, a, 1265); dancou(env.db, b, 1190);
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  await page.waitForSelector('text=ao vivo');
+  const cartao = page.locator(`#tpo [data-tpo="${a.id}"]`), dialogo = page.locator('#dialogo');
+  const linhaAlfa = () => page.locator('#conteudo table').nth(1).locator('tr', { hasText: 'CTG Alfa' });
+  const total = async () => Number((await linhaAlfa().locator('td').nth(2).textContent()).replace(',', '.'));
+  const cheia = await total();
+  assert.equal(await page.locator('#tpo [data-tpo]').count(), 1, 'quem dançou dentro do tempo não aparece');
+  assert.match(await cartao.textContent(), /Dançou 21:05 para um limite de 20:00: sugestão de −2,000/);
+  assert.match(await linhaAlfa().textContent(), /TPO sugerido −2,000, não descontado/);
+  assert.match(await page.locator('#tpo').textContent(), /sem confirmação da coordenação, nada é descontado/);
+  await foto(page, '09-tpo-sugerido');
+
+  // Voltar não grava nada.
+  await cartao.getByRole('button', { name: 'Confirmar desconto' }).click();
+  assert.match(await dialogo.textContent(), /Descontar 2,000 de CTG Alfa/);
+  await page.click('#dialogo-voltar');
+  assert.equal(await dialogo.count(), 0);
+  // O que está sendo digitado sobrevive às atualizações do painel.
+  await cartao.getByRole('button', { name: 'Confirmar desconto' }).click();
+  await dialogo.locator('textarea').fill('Conferido no vídeo');
+  const antes = env.db.prepare("SELECT count(*) n FROM f2_tpo_decisao").get().n;
+  assert.equal((await env.req('/api/fase2/tablado/' + (await novaApresentacao(env, 'CTG Gama (fictício)')).id, 'POST', { acao: 'iniciar' }, env.tokens.coord)).status, 201);
+  await page.waitForSelector('#relogio');
+  assert.equal(await dialogo.locator('textarea').inputValue(), 'Conferido no vídeo'); assert.equal(antes, 0);
+  await foto(page, '09-tpo-dialogo');
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(id => document.querySelector(`#tpo [data-tpo="${id}"]`)?.textContent.includes('Desconto confirmado por'), a.id);
+  assert.equal(await dialogo.count(), 0);
+  assert.equal(Math.round((cheia - await total()) * 1000), 2000);
+  assert.match(await cartao.textContent(), /Motivo: Conferido no vídeo/);
+
+  // Afastar exige motivo (o navegador não envia vazio) e devolve os pontos.
+  await cartao.getByRole('button', { name: 'Afastar desconto' }).click();
+  await page.click('#dialogo-confirmar');
+  assert.equal(await dialogo.count(), 1, 'sem motivo não envia');
+  await dialogo.locator('textarea').fill('Falha no som parou o grupo');
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(id => document.querySelector(`#tpo [data-tpo="${id}"]`)?.textContent.includes('Desconto afastado por'), a.id);
+  assert.equal(await total(), cheia);
+  await foto(page, '09-tpo-afastado');
+
+  // Decisão concorrente: a tela mostra a recusa do servidor, sem fechar a caixa nem perder o texto.
+  await cartao.getByRole('button', { name: 'Confirmar desconto' }).click();
+  await dialogo.locator('textarea').fill('Vídeo revisto');
+  await page.route('**/tpo', r => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ erro: 'O tempo ou a decisão desta apresentação mudou' }) }));
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(() => /mudou/.test(document.querySelector('#dialogo .erro')?.textContent ?? ''));
+  assert.equal(await dialogo.locator('textarea').inputValue(), 'Vídeo revisto');
+  // Sessão perdida fecha a caixa junto com a tela.
+  await page.evaluate(() => import('/fase2/comum.js').then(m => m.perderSessao('teste')));
+  await page.waitForSelector('#login');
+  assert.equal(await dialogo.count(), 0); assert.deepEqual(erros, []);
+});
+
+test('Tela 09 (auditoria da23173, 05): encerrar pede confirmação com o tempo do toque, e o tempo encerrado pode ser corrigido, retomado ou anulado', async t => {
+  const { env, a } = await cenario(t, { intervaloMs: 300 });
+  const acoes = () => env.db.prepare('SELECT acao FROM f2_tablado WHERE apresentacao_id=? ORDER BY ciclo, rowid').all(a.id).map(x => x.acao).join(' ');
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(a.id, new Date(Date.now() - 1190e3).toISOString());
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  const dialogos = []; page.on('dialog', d => { dialogos.push(d.message()); d.dismiss(); });
+  await page.waitForSelector('#relogio');
+  const dialogo = page.locator('#dialogo'), encerrar = page.locator('main, #conteudo').getByRole('button', { name: 'Encerrar apresentação' }).first();
+  // Um clique só abre a caixa, com o foco em "Voltar": Enter por engano não encerra.
+  await encerrar.click();
+  assert.match(await dialogo.textContent(), /Encerrar CTG Alfa \(fictício\) em 19:5\d\?/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dialogo-voltar');
+  await foto(page, '09-encerrar-confirmacao');
+  await page.keyboard.press('Enter');
+  assert.equal(await dialogo.count(), 0); assert.equal(acoes(), 'iniciar', 'o cronômetro continua');
+  // Confirmação demorada: vale o toque (antes de 20:00), não os 12 s seguintes.
+  await encerrar.click();
+  const visto = (await dialogo.locator('h2').textContent()).match(/em (\d+):(\d+)/), segundosVistos = Number(visto[1]) * 60 + Number(visto[2]);
+  await espera(12000);
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
+  const linha = async () => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
+  let l = await linha();
+  assert.equal(l.segundos, segundosVistos, 'grava exatamente o tempo mostrado na caixa'); assert.equal(l.tpoSugerido, 0);
+  // O toque foi avisado na hora: os 12 s de leitura da caixa não geram ressalva.
+  assert.equal(l.ressalva, undefined); assert.equal(await page.locator('.t-conferir').count(), 0);
+
+  // Corrigir: tempo inválido não sai do navegador; o válido vira novo registro com motivo.
+  await page.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+  const cartao = page.locator('#correcao');
+  await cartao.getByRole('button', { name: 'Corrigir tempo' }).click();
+  await dialogo.locator('input[name=tempo]').fill('21:75'); await dialogo.locator('textarea').fill('Vídeo oficial');
+  await page.click('#dialogo-confirmar');
+  assert.equal(await dialogo.count(), 1); assert.equal(acoes(), 'iniciar encerrar');
+  await dialogo.locator('input[name=tempo]').fill('21:05');
+  await foto(page, '09-corrigir-tempo');
+  await page.click('#dialogo-confirmar');
+  await page.waitForFunction(() => /encerrado em 21:05/.test(document.querySelector('#correcao')?.textContent ?? ''));
+  assert.match(await cartao.textContent(), /Tempo corrigido\. Motivo: Vídeo oficial/);
+  assert.match(await page.locator('#tpo').textContent(), /Dançou 21:05/);
+  l = await linha(); assert.equal(l.segundos, 1265); assert.equal(l.tpo.estado, 'pendente');
+
+  await cartao.getByRole('button', { name: 'Retomar cronômetro' }).click();
+  await dialogo.locator('textarea').fill('Encerrado antes da hora'); await page.click('#dialogo-confirmar');
+  await page.waitForSelector('#relogio');
+  assert.equal((await linha()).estado, 'em_curso');
+  await encerrar.click(); await page.click('#dialogo-confirmar');
+  await page.waitForSelector('#correcao');
+  await cartao.getByRole('button', { name: 'Anular tempo' }).click();
+  await dialogo.locator('textarea').fill('Era outro grupo'); await page.click('#dialogo-confirmar');
+  await page.waitForSelector('text=Iniciar CTG Alfa');
+  assert.equal((await linha()).estado, 'cancelado');
+  assert.equal(acoes(), 'iniciar encerrar cancelar iniciar encerrar cancelar iniciar encerrar cancelar');
+  assert.deepEqual(dialogos, [], 'sem prompt() nem alert()'); assert.deepEqual(erros, []);
+});
+
+// Reauditoria do PR 24 (05): duas telas da coordenação abertas ao mesmo tempo e rede lenta.
+test('Tela 09 (reauditoria do PR 24, 05): confirmação aberta antes da retomada é recusada, e o atraso da rede não entra no tempo', async t => {
+  const { env, a } = await cenario(t, { intervaloMs: 300 });
+  const acoes = () => env.db.prepare('SELECT ciclo, acao FROM f2_tablado WHERE apresentacao_id=? ORDER BY ciclo, rowid').all(a.id).map(x => x.ciclo + x.acao).join(' ');
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(a.id, new Date(Date.now() - 1100e3).toISOString());
+  const telas = await Promise.all([1, 2].map(() => abrir(env, 'coordenacao', 'coord', PIN_COORD)));
+  t.after(() => Promise.all(telas.map(x => x.ctx.close())));
+  const [p1, p2] = telas.map(x => x.page), botao = (p, nome) => p.locator('#conteudo').getByRole('button', { name: nome }).first();
+  const recusada = async () => { await p1.click('#dialogo-confirmar'); await p1.waitForFunction(() => /Outra tela mudou o cronômetro/.test(document.querySelector('#dialogo .erro')?.textContent ?? '')); };
+  for (const p of [p1, p2]) await p.waitForSelector('#relogio');
+
+  await botao(p1, 'Encerrar apresentação').click();
+  await botao(p2, 'Encerrar apresentação').click(); await p2.click('#dialogo-confirmar');
+  await p2.waitForFunction(() => !document.querySelector('#relogio'));
+  await p2.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+  await p2.locator('#correcao').getByRole('button', { name: 'Retomar cronômetro' }).click();
+  await p2.locator('#dialogo textarea').fill('Encerrado antes da hora'); await p2.click('#dialogo-confirmar');
+  await p2.waitForSelector('#relogio');
+  await recusada();
+  await foto(p1, '09-confirmacao-antiga-recusada');
+  assert.equal(acoes(), '1iniciar 1encerrar 1cancelar 2iniciar', 'o ciclo retomado continua');
+
+  // O mesmo com "Cancelar cronômetro": a caixa do ciclo 2 não descarta o ciclo 3.
+  await p1.click('#dialogo-voltar');
+  await botao(p1, 'Cancelar cronômetro').click(); await p1.locator('#dialogo textarea').fill('Grupo errado');
+  const visto = await cronometroVisto(env), tab = b => env.req('/api/fase2/tablado/' + a.id, 'POST', b, env.tokens.coord), fim = await tab({ acao: 'encerrar', ...visto });
+  assert.equal(fim.status, 201); assert.equal((await tab({ acao: 'retomar', encerramento: fim.dados.id, justificativa: 'Ainda dançando' })).status, 201);
+  await recusada();
+  assert.equal(await p1.locator('#dialogo textarea').inputValue(), 'Grupo errado', 'o motivo digitado não se perde');
+  assert.equal(acoes(), '1iniciar 1encerrar 1cancelar 2iniciar 2encerrar 2cancelar 3iniciar');
+  await p1.click('#dialogo-voltar');
+
+  // Rede lenta: o pedido leva 8 s para chegar. Vale o tempo mostrado na caixa, sem somar a espera.
+  await p1.route('**/api/fase2/tablado/*', async r => { await espera(8000); await r.continue(); });
+  await botao(p1, 'Encerrar apresentação').click();
+  const h2 = (await p1.locator('#dialogo h2').textContent()).match(/em (\d+):(\d+)/), segundos = Number(h2[1]) * 60 + Number(h2[2]);
+  await p1.click('#dialogo-confirmar');
+  await p1.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
+  const l = (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
+  assert.equal(l.estado, 'encerrado'); assert.equal(l.segundos, segundos, 'o atraso de 8 s não entrou');
+  // Terceira rodada (05): o aviso do toque também levou 8 s, então o servidor não pôde conferir. O tempo vale e a tela diz isso.
+  assert.match(l.ressalva, /o aviso do toque chegou (9|1\d) s depois/);
+  await p1.unroute('**/api/fase2/tablado/*');
+  assert.equal(await p1.locator('#conteudo .t-conferir').count(), 1);
+  await p1.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+  assert.match(await p1.locator('#correcao .ressalva').textContent(), /não conferido pelo servidor.*Confira por outro registro/);
+  await foto(p1, '09-tempo-com-ressalva');
+  // A pessoa conferiu e assume o mesmo tempo: a ressalva sai e o motivo fica.
+  await p1.locator('#correcao').getByRole('button', { name: 'Corrigir tempo' }).click();
+  await p1.locator('#dialogo input[name=tempo]').fill(`${Math.floor(segundos / 60)}:${String(segundos % 60).padStart(2, '0')}`);
+  await p1.locator('#dialogo textarea').fill('Conferido com a mesa'); await p1.click('#dialogo-confirmar');
+  await p1.waitForFunction(() => /Motivo: Conferido com a mesa/.test(document.querySelector('#correcao')?.textContent ?? ''));
+  assert.equal(await p1.locator('.ressalva').count(), 0); assert.equal(await p1.locator('.t-conferir').count(), 0);
+  for (const x of telas) assert.deepEqual(x.erros, []);
+});
+
+// Quarta rodada do PR 24 (05): sem o aviso do toque o servidor não confere o tempo. A tela não deixa a confirmação passar na frente dele.
+test('Tela 09 (quarta rodada, 05): a confirmação espera o aviso do toque; sem ele o tempo sai com ressalva; voltar durante a espera não encerra', async t => {
+  const { env, a } = await cenario(t, { intervaloMs: 300 });
+  const acoes = () => env.db.prepare('SELECT acao FROM f2_tablado WHERE apresentacao_id=? ORDER BY ciclo, rowid').all(a.id).map(x => x.acao).join(' ');
+  const linha = async () => (await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)).dados.mapa.find(x => x.apresentacao_id === a.id).tablado;
+  const auditoria = () => JSON.parse(env.db.prepare("SELECT depois FROM auditoria WHERE acao='f2_tablado_encerrar' ORDER BY id DESC LIMIT 1").get().depois);
+  env.db.prepare("INSERT INTO f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,usuario_id,em) VALUES('i','demo',?,1,'iniciar','coord',?)").run(a.id, new Date(Date.now() - 600e3).toISOString());
+  const { ctx, page, erros } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
+  t.after(() => ctx.close());
+  const botao = nome => page.locator('#conteudo').getByRole('button', { name: nome }).first(), entregues = [];
+  let aviso = 'lento';
+  await page.route('**/api/fase2/tablado/*', async r => {
+    const { acao } = r.request().postDataJSON();
+    if (acao === 'tocar' && aviso === 'perdido') return r.abort();
+    if (acao === 'tocar' && aviso === 'mudo') return; // nunca é respondido
+    if (acao === 'tocar') await espera(1500);
+    entregues.push(acao); await r.continue();
+  });
+  const confirmar = async () => { await botao('Encerrar apresentação').click(); const t0 = Date.now(); await page.click('#dialogo-confirmar'); return t0; };
+  const encerrou = () => page.waitForFunction(() => !document.querySelector('#dialogo') && !document.querySelector('#relogio'));
+  const retomar = async () => {
+    await page.locator('#conteudo td.celula', { hasText: 'CTG Alfa' }).first().click();
+    await page.locator('#correcao').getByRole('button', { name: 'Retomar cronômetro' }).click();
+    await page.locator('#dialogo textarea').fill('Teste'); await page.click('#dialogo-confirmar'); await page.waitForSelector('#relogio');
+  };
+  await page.waitForSelector('#relogio');
+
+  // Aviso lento e a pessoa volta durante a espera: nada é enviado e o cronômetro segue.
+  await confirmar(); assert.equal(await page.locator('#dialogo-confirmar').isDisabled(), true, 'um envio por vez'); await page.click('#dialogo-voltar');
+  await espera(2500);
+  assert.deepEqual(entregues, ['tocar']); assert.equal(acoes(), 'iniciar'); assert.equal(await page.locator('#relogio').count(), 1);
+
+  // Aviso lento e confirmação imediata: a confirmação sai depois do aviso, e o tempo sai conferido.
+  await confirmar(); await encerrou();
+  assert.deepEqual(entregues.splice(0), ['tocar', 'tocar', 'encerrar'], 'o aviso chega antes da confirmação');
+  let l = await linha(), aud = auditoria();
+  assert.equal(l.estado, 'encerrado'); assert.equal(l.ressalva, undefined); assert.equal(aud.conferido, true); assert.ok(aud.toqueAposMs >= 1400 && aud.toqueAposMs < 3000, JSON.stringify(aud));
+  assert.equal(await page.locator('#conteudo .t-conferir').count(), 0);
+
+  // Aviso perdido e confirmação imediata (menos de 3 s): vale o tempo, com a ressalva na tela.
+  await retomar(); entregues.length = 0; aviso = 'perdido'; await confirmar(); await encerrou();
+  l = await linha(); aud = auditoria();
+  assert.deepEqual(entregues, ['encerrar']); assert.ok(aud.recebidoAposMs < 3000, JSON.stringify(aud)); assert.equal(aud.conferido, false); assert.equal(aud.toqueAposMs, null);
+  assert.match(l.ressalva, /o aviso do toque não chegou e a confirmação veio [1-3] s depois\./); assert.equal(l.segundos, Math.floor(aud.tempoMs / 1000)); assert.equal(l.tpoSugerido, 0);
+  await page.waitForSelector('#conteudo .t-conferir'); await foto(page, '09-aviso-perdido');
+
+  // Aviso sem resposta nenhuma: a espera tem limite (4 s depois do toque) e a pessoa não fica presa.
+  await retomar(); entregues.length = 0; aviso = 'mudo'; const t0 = await confirmar(); await encerrou(); const levou = Date.now() - t0;
+  assert.ok(levou >= 3500 && levou < 9000, 'a espera acaba sozinha: ' + levou + ' ms'); assert.deepEqual(entregues, ['encerrar']);
+  l = await linha(); assert.match(l.ressalva, /o aviso do toque não chegou e a confirmação veio [4-7] s depois\./);
+  assert.deepEqual(erros, []);
+});
+
+// Achado 03: quando o PostgreSQL cai o processo sai e volta; nesse intervalo quem responde é o proxy, com uma página e não JSON.
+test('Telas das fases 1 e 2 (auditoria da23173, 03): resposta do proxy enquanto o servidor reinicia vira aviso claro, e a seguinte funciona', async t => {
+  const { env } = await cenario(t);
+  for (const { rotulo, caminho, aviso, dentro } of [
+    { rotulo: 'fase 1', caminho: '/', aviso: /Servidor indisponível no momento\. Preserve a cópia local/, dentro: '#painel' },
+    { rotulo: 'fase 2', caminho: '/fase2/coordenacao', aviso: /Servidor indisponível no momento\. Aguarde/, dentro: '#conteudo' },
+  ]) {
+    const ctx = await navegador.newContext({ serviceWorkers: 'block' }), page = await ctx.newPage();
+    t.after(() => ctx.close());
+    // O Traefik responde 404 enquanto o container está parado (some a rota) e 502 enquanto o processo ainda não escuta.
+    const doProxy = [{ status: 404, body: '404 page not found\n' }, { status: 502, body: 'Bad Gateway' }]; let fora = 0;
+    await page.route('**/api/login', r => fora < doProxy.length ? r.fulfill({ contentType: 'text/plain; charset=utf-8', ...doProxy[fora] }) : r.continue());
+    await page.goto(env.base + caminho);
+    const entrar = async () => { for (const [n, v] of [['evento', 'demo'], ['login', 'coord'], ['pin', PIN_COORD]]) await page.fill(`#login input[name=${n}]`, v); await page.click('#login button[type=submit], #login form button'); };
+    for (; fora < doProxy.length; fora++) {
+      await page.evaluate(() => document.querySelectorAll('.erro, #erro, #mensagem').forEach(e => { e.textContent = ''; }));
+      await entrar();
+      await page.getByText(aviso).waitFor({ timeout: 5000 });
+      assert.doesNotMatch(await page.locator('body').innerText(), /JSON|Unexpected|Bad Gateway|not found|Falha 4/, rotulo);
+    }
+    await entrar();
+    await page.waitForSelector(dentro + ':not([hidden])', { timeout: 10000 });
+    await page.waitForFunction(() => { const l = document.querySelector('#login'); return !l || l.hidden; });
+  }
+});
+
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {
   const { env } = await cenario(t);
   const { ctx, page, token } = await abrir(env, 'coordenacao', 'coord', PIN_COORD);
@@ -774,6 +1024,7 @@ test('Tela 09 (P3-F2-21, rodada 5): painéis com campos lidos pela tela ausentes
     ['alerta sem gravidade', p => { p.alertas.push({ tipo: 'x', texto: 'alerta adulterado' }); }],
     ['revisor sem contadores', p => { delete p.revisores[0].abertas; delete p.revisores[0].aguardandoLiberacao; }],
     ['classificação sem indicadores de TPO e REG', p => { for (const c of p.classificacao) for (const r of c.ranking) { delete r.tpoApurado; delete r.regRegistrado; } }],
+    ['classificação sem a situação do TPO sugerido', p => { for (const c of p.classificacao) for (const r of c.ranking) delete r.tpoSituacao; }],
     ['cronômetro sem limite', p => { delete p.tablado.limiteSegundos; }],
     ['cronômetro do mapa sem tempo medido', p => { for (const x of p.mapa) if (x.tablado.estado === 'em_curso') delete x.tablado.segundos; }],
   ];

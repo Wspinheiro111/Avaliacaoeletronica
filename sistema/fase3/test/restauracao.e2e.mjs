@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, truncateSync, statSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, symlinkSync, writeFileSync, truncateSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -15,8 +15,12 @@ import { SEGREDO, pins, configRodeio, novaApresentacao, enviar } from '../../fas
 
 const FAZER = fileURLToPath(new URL('../deploy/fazer-backup.sh', import.meta.url));
 const RESTAURAR = fileURLToPath(new URL('../deploy/restaurar-backup.sh', import.meta.url));
+const TROCAR = fileURLToPath(new URL('../deploy/trocar-banco.sh', import.meta.url));
+const SISTEMA = fileURLToPath(new URL('../..', import.meta.url));
 const psql = (db, sql) => execFileSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', db, '-c', sql], { encoding: 'utf8' }).trim();
 const existe = db => psql('postgres', `SELECT count(*) FROM pg_database WHERE datname='${db}'`) === '1';
+// O certificado da restauração (etapa 7) é o comentário do banco: '' quer dizer que ele não tem, e trocar-banco.sh o recusa.
+const certificado = db => psql('postgres', `SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname='${db}'`);
 
 async function cenario(t, { assinadas = true } = {}) {
   // Limpeza registrada ANTES do ambiente: os bancos restaurados (que têm GRANT ao papel de runtime de teste) saem antes
@@ -43,10 +47,10 @@ async function cenario(t, { assinadas = true } = {}) {
     const base = readdirSync(pasta).find(f => f.endsWith('.dump')).slice(0, -5);
     return { dump: join(pasta, base + '.dump'), inv: join(pasta, base + '.inventario'), soma: join(pasta, base + '.sha256') };
   };
-  const restaurar = (dump, { banco, chave = SEGREDO, emergencial = false, papel = env.amb.papel.user, url = env.amb.dsn, pgenv = {} } = {}) => {
+  const restaurar = (dump, { banco, chave = SEGREDO, emergencial = false, papel = env.amb.papel.user, url = env.amb.dsn, pgenv = {}, sistema } = {}) => {
     // Só os bancos criados aqui são removidos no fim; um nome passado pelo teste (ex.: o de origem) nunca é removido.
     if (!banco) { banco = 'w9_test_rest' + randomBytes(3).toString('hex'); bancos.push(banco); }
-    const r = spawnSync(RESTAURAR, [...(emergencial ? ['--emergencial'] : []), dump, banco], { encoding: 'utf8', env: { ...process.env, ...pgenv,
+    const r = spawnSync(RESTAURAR, [...(sistema ? ['--sistema', sistema] : []), ...(emergencial ? ['--emergencial'] : []), dump, banco], { encoding: 'utf8', env: { ...process.env, ...pgenv,
       W9_RUNTIME_ROLE: papel, W9_RUNTIME_URL: String(url), W9_SIGNING_KEY: chave } });
     return { ...r, banco, saida: r.stdout + r.stderr };
   };
@@ -87,6 +91,10 @@ test('P2-GERAL-12: backup com inventário no mesmo snapshot e restauração ofic
   assert.match(r.stdout, /CHAVE comprovada: [1-9]\d* registro/); assert.match(r.stdout, /Chave de assinatura: comprovada/);
   assert.doesNotMatch(r.saida, new RegExp(SEGREDO));
   assert.match(r.stdout, /enviadas=([1-9]\d*) verificadas=\1 /); assert.match(r.stdout, /[1-9]\d* arquivo\(s\) conferido\(s\)/); assert.doesNotMatch(r.saida, /password|senha=/i);
+  // O certificado gravado no banco identifica o backup pelos sha256 do manifesto; o banco de origem não recebe nenhum.
+  const doManifesto = f => readFileSync(b.soma, 'utf8').split('\n').find(l => l.endsWith(f)).slice(0, 64), base = b.dump.split('/').pop().slice(0, -5);
+  assert.match(certificado(r.banco), new RegExp(`^w9-restaurado: certificada; backup ${base}; dump ${doManifesto('.dump')}; inventario ${doManifesto('.inventario')}; versao -; em 20[0-9-]+T[0-9:]+Z$`));
+  assert.equal(certificado(origem), ''); assert.match(r.stdout, new RegExp(`trocar-banco\\.sh --backup ${base} ${r.banco}`));
   // O banco de origem não foi tocado e o restaurado tem os mesmos dados (independente da comparação do script).
   const conta = db => psql(db, 'SELECT (SELECT count(*) FROM w9_fase3.f3_cracha) || \',\' || (SELECT count(*) FROM w9_fase3.f3_documento) || \',\' || (SELECT count(*) FROM w9_avaliacao.planilha)');
   assert.equal(conta(r.banco), conta(origem));
@@ -113,10 +121,10 @@ test('P2-GERAL-12: a recuperação recusa dump corrompido, banco existente, inve
   // 3) Inventário divergente (cópia de inventário de outro momento, com manifesto recalculado): recusado na etapa 4.
   const invRuim = join(dir, 'inv-ruim'); writeFileSync(invRuim, readFileSync(b.inv, 'utf8').replace(/^(tabela\|w9_fase3\.f3_cracha\|)(\d+)/m, (_, p, n) => p + (Number(n) + 1)));
   r = restaurar(copia(b, { inv: invRuim }));
-  assert.match(r.saida, /FALHA na etapa 4: inventário diverge do backup/); assert.match(r.saida, /f3_cracha/);
+  assert.match(r.saida, /FALHA na etapa 4: inventário diverge do backup/); assert.match(r.saida, /f3_cracha/); assert.equal(certificado(r.banco), '', 'recusado não ganha certificado');
   // 4) Chave de assinatura errada: o runtime sobe, mas a auditoria HMAC falha na etapa 6.
   r = restaurar(b.dump, { chave: randomBytes(32).toString('hex') });
-  assert.match(r.saida, /FALHA {1,}assinaturas HMAC/); assert.match(r.saida, /FALHA na etapa 6/);
+  assert.match(r.saida, /FALHA {1,}assinaturas HMAC/); assert.match(r.saida, /FALHA na etapa 6/); assert.equal(certificado(r.banco), '', 'recusado não ganha certificado');
   // 5) Backup feito com um gatilho de imutabilidade desabilitado: a restauração acusa na etapa 4.
   psql(origem, 'ALTER TABLE w9_fase3.f3_historico DISABLE TRIGGER USER');
   let b2;
@@ -160,6 +168,7 @@ test('P2-GERAL-12 (rodada 3): modo EMERGENCIAL restaura sem manifesto e sem inve
   assert.match(r.stdout, /RESTAURAÇÃO EMERGENCIAL NÃO CERTIFICADA/); assert.doesNotMatch(r.stdout, /RESTAURAÇÃO CONFERIDA/);
   assert.match(r.stdout, /sem manifesto/); assert.match(r.stdout, /sem inventário/);
   assert.equal(existe(r.banco), true, 'o banco emergencial existe para decisão do responsável');
+  assert.match(certificado(r.banco), new RegExp(`^w9-restaurado: emergencial; backup [A-Za-z0-9-]+; dump ${createHash('sha256').update(readFileSync(d)).digest('hex')}; `));
 });
 
 test('P2-GERAL-12 (rodada 3): banco sem nenhum registro assinado: restauração conferida, mas a chave NÃO é dada como comprovada', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)' }, async t => {
@@ -241,7 +250,7 @@ test('P2-GERAL-12 (rodada 4): DSN do runtime noutra instância, com banco de mes
   assert.match(r.saida, /FALHA +runtime conectado ao banco restaurado nesta instância/); assert.match(r.saida, /outro banco ou outra instância/);
   assert.match(r.saida, /FALHA na etapa 6/); assert.doesNotMatch(r.saida, /RESTAURAÇÃO CONFERIDA/);
   // A marca usada na prova não fica no banco restaurado.
-  assert.equal(psql('postgres', `SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname='${banco}'`), '');
+  assert.equal(certificado(banco), '');
   // Controle: na mesma instância, a prova passa.
   const ok = restaurar(b.dump);
   assert.equal(ok.status, 0, ok.saida); assert.match(ok.stdout, /OK +runtime conectado ao banco restaurado nesta instância/);
@@ -381,4 +390,49 @@ test('P2-020-R2-01: estado B sem uso recusa as duas reversões; criação concor
   const banco3 = restaurar(bA.dump); assert.equal(banco3.status, 0, banco3.saida);
   const ok = rodar(banco3.banco, REV_V2); assert.equal(ok.status, 0, ok.stderr);
   assert.equal(funcao(banco3.banco), '0');
+});
+
+// Reauditoria do PR 24, rodada 4 (P3-DA23-02): a corrente inteira com os scripts reais. O certificado que restaurar-backup.sh grava é o que
+// trocar-banco.sh lê; aqui os dois formatos se encontram, com os três schemas de verdade e o runtime real na etapa 6.
+test('P3-DA23-02 (rodada 4): backup, restauração conferida, troca, uso e volta, com os scripts reais; só entra o banco certificado e sem mudança', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)', timeout: 180000 }, async t => {
+  const { env, dir, backup, restaurar, bancos } = await cenario(t);
+  const dados = join(dir, 'dados'), pasta = join(dados, 'backups'); mkdirSync(pasta, { recursive: true });
+  const b = backup(pasta), base = b.dump.split('/').pop().slice(0, -5);
+  // Na VPS a DSN e a chave ficam em runtime.env, e cada versão numa pasta com o SHA completo.
+  const SHA = 'ab'.repeat(20), raiz = join(dir, SHA); mkdirSync(raiz); symlinkSync(SISTEMA, join(raiz, 'sistema'));
+  writeFileSync(join(dados, 'runtime.env'), `W9_DATABASE_URL=${env.amb.dsn}\nW9_SIGNING_KEY=${SEGREDO}\nPORT=1\n`);
+  const nome = () => { const n = 'w9_test_rest' + randomBytes(3).toString('hex'); bancos.push(n); return n; };
+  const comDados = (...args) => { const { W9_RUNTIME_URL, W9_SIGNING_KEY, ...resto } = process.env; const r = spawnSync(RESTAURAR, args, { encoding: 'utf8', env: { ...resto, W9_DADOS: dados, W9_RUNTIME_ROLE: env.amb.papel.user } }); return { status: r.status, saida: r.stdout + r.stderr }; };
+  const senha = new URL(env.amb.dsn).password;
+  // `op` faz o papel do banco em operação: o mesmo evento, com dado gravado depois do backup.
+  const op = nome(), novo = nome(), guard = nome();
+  assert.equal(restaurar(b.dump, { banco: op }).status, 0); psql('postgres', `COMMENT ON DATABASE ${op} IS NULL`);
+  psql(op, "INSERT INTO w9_avaliacao.auditoria(id, evento_id, usuario_id, acao, alvo, em) SELECT max(id) + 1, min(evento_id), min(usuario_id), 'login', 'x', '2099-01-01T00:00:00.000Z' FROM w9_avaliacao.auditoria");
+  const r = comDados('--sistema', join(raiz, 'sistema'), b.dump, novo);
+  assert.equal(r.status, 0, r.saida); assert.match(r.saida, /RESTAURAÇÃO CONFERIDA/); assert.doesNotMatch(r.saida, new RegExp(SEGREDO)); if (senha) assert.ok(!r.saida.includes(senha), 'a senha da DSN não aparece');
+  assert.match(certificado(novo), new RegExp(`^w9-restaurado: certificada; backup ${base}; .*; versao ${SHA}; em `));
+  const trocar = (...args) => { const x = spawnSync('sh', [TROCAR, ...args, novo, guard], { encoding: 'utf8', env: { ...process.env, PGDATABASE: op, W9_DADOS: dados } }); return { status: x.status, saida: x.stdout + x.stderr }; };
+  let s = trocar('--situacao'); assert.match(s.saida, new RegExp(`Origem: CONFERE\\. ${novo} é o backup ${base}, inteiro e sem mudança, de: org-demo/demo#[0-9a-f]{16} \\(`), s.saida);
+  s = trocar('--backup', base); assert.equal(s.status, 0, s.saida); assert.match(s.saida, new RegExp(`Versão que conferiu este banco na restauração: W9_REF ${SHA}`));
+  const depois = db => psql(db, "SELECT count(*) FROM w9_avaliacao.auditoria WHERE em = '2099-01-01T00:00:00.000Z'");
+  assert.equal(depois(op), '0', 'em operação, o banco do backup'); assert.equal(depois(guard), '1', 'guardado, o de antes, com tudo');
+  assert.equal(trocar('--desfazer').status, 0); assert.equal(depois(op), '1'); assert.equal(depois(novo), '0');
+  // Uma cópia do banco em operação (o jeito errado de "restaurar") e o próprio backup restaurado sem este script não têm certificado.
+  const aMao = nome(); psql('postgres', `CREATE DATABASE ${aMao} TEMPLATE template0`); execFileSync('pg_restore', ['--exit-on-error', '--single-transaction', '-d', aMao, b.dump]);
+  const x = spawnSync('sh', [TROCAR, '--backup', base, aMao, guard], { encoding: 'utf8', env: { ...process.env, PGDATABASE: op, W9_DADOS: dados } });
+  assert.equal(x.status, 1); assert.match(x.stderr, /não tem o certificado de uma restauração conferida/); assert.equal(existe(guard), false);
+});
+
+test('P3-DA23-02 (rodada 4): --sistema errado, programa faltando, nome estranho e backup de outra versão do schema param com o motivo e sem certificado', { skip: !EM_PG && 'só no PostgreSQL (W9_FASE3_PG=1)', timeout: 180000 }, async t => {
+  const { dir, backup, restaurar, copia } = await cenario(t, { assinadas: false }), b = backup();
+  const parcial = join(dir, 'parcial', 'sistema'); mkdirSync(join(parcial, 'fase3', 'deploy'), { recursive: true });
+  for (const sistema of [join(dir, 'nao-existe'), parcial]) { const r = restaurar(b.dump, { sistema }); assert.equal(r.status, 1); assert.match(r.saida, /FALHA na etapa 1: a pasta de --sistema não existe ou não é a pasta sistema de uma versão completa/); assert.equal(existe(r.banco), false); }
+  // Sem o Node (o container do PostgreSQL não o tem): diz o que falta, em vez de acusar o manifesto.
+  const bin = join(dir, 'bin'); mkdirSync(bin); for (const c of ['sh', 'dirname', 'basename', 'mktemp', 'rm', 'psql', 'pg_restore', 'sed', 'cat']) symlinkSync(execFileSync('sh', ['-c', `PATH="/usr/bin:/bin:$PATH"; command -v ${c}`], { encoding: 'utf8' }).trim(), join(bin, c));
+  let r = restaurar(b.dump, { pgenv: { PATH: bin } }); assert.equal(r.status, 1, r.saida); assert.match(r.saida, /FALHA na etapa 1: falta o programa node/); assert.equal(existe(r.banco), false);
+  for (const estranho of ["w9-x'y.dump", 'w9-é.dump', 'w9-x y.dump', '.dump', 'w9;x.dump']) { const d = join(dir, estranho); writeFileSync(d, 'x'); r = restaurar(d, { emergencial: true }); assert.equal(r.status, 1); assert.match(r.saida, /FALHA na etapa 1: o nome do arquivo de backup só pode ter/, estranho); assert.equal(existe(r.banco), false); }
+  // Backup do w9_fase2 v2 (o que a volta usa) com as permissões e o runtime do v3: precisa dizer que falta o --sistema da versão anterior.
+  const v2 = restaurar(b.dump).banco; execFileSync('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', v2, '-f', join(SISTEMA, 'fase2/sql/fase2-postgres-v3-reverter.sql')], { stdio: 'pipe' });
+  const p = join(dir, 'v2'); mkdirSync(p); const f = spawnSync(FAZER, [p], { encoding: 'utf8', env: { ...process.env, PGDATABASE: v2 } }); assert.equal(f.status, 0, f.stderr);
+  r = restaurar(join(p, readdirSync(p).find(a => a.endsWith('.dump')))); assert.equal(r.status, 1, r.saida); assert.match(r.saida, /FALHA na etapa 3: as permissões de fase2.* repita em outro banco com --sistema/); assert.equal(certificado(r.banco), '');
 });

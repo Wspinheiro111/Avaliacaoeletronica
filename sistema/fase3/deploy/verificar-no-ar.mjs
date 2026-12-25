@@ -1,11 +1,12 @@
 // Verificação de fumaça do sistema com a fase 3 (loopback, só leitura): primeiro a verificação da fase 2, sem mudanças,
 // depois as rotas da fase 3 sobre o PostgreSQL. Imprime só estados HTTP; PINs e tokens nunca são impressos.
-// Uso: node verificar-no-ar.mjs DIRETORIO_DE_DADOS PORTA_APP
+// Com o endereço público, confere também pelo Traefik se o limite de logins conta por quem acessa (conferir-proxy.mjs).
+// Uso: node verificar-no-ar.mjs DIRETORIO_DE_DADOS PORTA_APP [https://endereco-publico]
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-const [dir, porta] = process.argv.slice(2);
+const [dir, porta, publico] = process.argv.slice(2);
 let falhou = false;
 try { process.stdout.write(execFileSync(process.execPath, [fileURLToPath(new URL('../../fase2/deploy/verificar-no-ar.mjs', import.meta.url)), dir, porta], { encoding: 'utf8' })); }
 catch (e) { process.stdout.write(String(e.stdout ?? '')); falhou = true; }
@@ -33,6 +34,10 @@ if (token) {
     checa('GET ' + c + ' (fase 3 sobre PostgreSQL)', (r.status === 200 || semConfig) && r.json !== null && typeof r.json === 'object', 'status ' + r.status + (semConfig ? ' (inscrições ainda não abertas)' : ''));
   }
   await req('/api/logout', { metodo: 'POST', token });
+}
+if (publico) {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./conferir-proxy.mjs', import.meta.url)), dir, publico], { encoding: 'utf8' });
+  checa('endereço público:', r.status === 0, (r.stdout ?? '').trim().replace(/^(OK|FALHA) +/, ''));
 }
 console.log('VERIFICACAO FASE 3 ' + ok + '/' + total);
 process.exit(ok === total && !falhou ? 0 : 1);

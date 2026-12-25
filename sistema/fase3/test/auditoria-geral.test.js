@@ -16,7 +16,7 @@ async function emAnalise(env, { nome, dados = dadosValidos(4, 5000), categoria =
   r = await env.req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados, versao: i.versao }, e.token); i = r.dados;
   r = await env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token);
   assert.equal(r.status, 200, JSON.stringify(r.dados)); i = r.dados;
-  r = await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, env.coord); i = r.dados;
+  r = await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, env.coord); i = r.dados;
   return { ...e, inscricao: i };
 }
 const aprovar = (env, i) => env.req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, env.coord);

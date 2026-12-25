@@ -18,7 +18,7 @@ O plano (`docs/PLANO.md`) define a fase 3 como "antes do evento" (módulos H, I,
 **Organização (perfil coordenador), `/fase3/inscricoes`:**
 - Prazos (inscrição, substituição, pesquisa de indumentária, sorteio), data de referência da idade, taxas (por grupo e por dançarino) e, por modalidade, categorias abertas, mínimo e máximo de dançarinos, máximo de músicos e se peões e prendas devem ser em número igual. Cada gravação cria uma **versão imutável** (com hash); conflito de versão é recusado.
 - Cadastro das entidades (nome, cidade, região, estado) com conta de acesso própria: o sistema gera um PIN de 6 dígitos, mostrado **uma vez**. "Novo PIN" invalida o anterior e encerra as sessões abertas da entidade.
-- Números do evento (inscritos, aprovados, com pendência, valor pago de total), lista das inscrições, análise com a conferência completa (inclusive em qual outra entidade está o dançarino repetido), anexos, mensagem à entidade, **devolver para ajuste** (mensagem obrigatória), **confirmar pagamento / isentar / voltar a pendente** e **aprovar**. Histórico de cada inscrição.
+- Números do evento (inscritos, aprovados, com pendência, valor pago de total), lista das inscrições, análise com a conferência completa (inclusive em qual outra entidade está o dançarino repetido), anexos, mensagem à entidade, **devolver para ajuste** (mensagem obrigatória), **confirmar pagamento (grava o valor; se a taxa crescer, confirma a diferença) / isentar / voltar a pendente** e **aprovar**. Histórico de cada inscrição.
 
 **Entidade (perfil entidade), `/fase3/inscricao`:** 6 etapas (entidade, modalidade, grupo e dançarinos, documentos, pagamento, conferir).
 - Uma inscrição por modalidade e categoria. Patrão, instrutor, dançarinos (nome, par, nascimento, documento) e músicos (nome, instrumento).
@@ -33,7 +33,7 @@ O plano (`docs/PLANO.md`) define a fase 3 como "antes do evento" (módulos H, I,
 | Item | Gravidade |
 |---|---|
 | Patrão e instrutor informados; dados completos de cada dançarino; nº de dançarinos dentro do mínimo e do máximo; peões = prendas (se a modalidade exigir); nº e dados de músicos; mesmo documento repetido no grupo | **bloqueio**: impede enviar |
-| Dançarino em outra inscrição **enviada** da mesma categoria; menor de 18 anos na data de referência sem autorização anexada; pagamento não confirmado | **pendência**: envia, mas impede aprovar |
+| Dançarino em outra inscrição **enviada** da mesma categoria; menor de 18 anos na data de referência sem autorização anexada; pagamento não confirmado ou menor que a taxa devida | **pendência**: envia, mas impede aprovar |
 
 - Documento comparado só por letras e dígitos (`12.345.678-9` = `123456789`).
 - A entidade vê que há conflito, mas **não** vê em qual outra entidade; a organização vê.

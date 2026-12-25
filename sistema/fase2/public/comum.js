@@ -21,7 +21,7 @@ export const ROTULO = {
   liberado: 'liberado', dispensado: 'liberado (sem revisor)', pronto: 'pronto p/ liberar', pendencias: 'pendência', devolvido: 'devolvido',
   avaliando: 'avaliando', integridade: 'integridade', sem_escala: '—', verificado: 'enviado', rascunho: 'rascunho', nao_iniciada: 'não iniciada',
   invalido: 'inválida', legado_sem_snapshot: 'legado', urgente: 'urgente', conferir: 'conferir', aberto: 'aberto', em_curso: 'em curso', ok: 'ok',
-  reaberta: 'reaberta · aguarda reassinatura', em_revisao: 'em revisão', revisada: 'revisão concluída', demonstrativo: 'demonstrativa · não oficial', incompativel: 'incompatível',
+  reaberta: 'reaberta · aguarda reassinatura', em_revisao: 'em revisão', revisada: 'revisão concluída', demonstrativo: 'demonstrativa · não oficial', incompativel: 'incompatível', tpo_pendente: 'a decidir',
 };
 export const tag = estado => h('span', { class: 'tag t-' + estado }, ROTULO[estado] ?? estado);
 
@@ -102,11 +102,12 @@ export async function api(caminho, metodo = 'GET', corpo, { sinal } = {}) {
   if (sinal) { if (sinal.aborted) c.abort(); else sinal.addEventListener('abort', () => c.abort(), { once: true }); }
   try {
     const r = await fetch('/api/' + caminho, { method: metodo, signal: c.signal, headers: { ...(s && !login ? { Authorization: 'Bearer ' + s.token } : {}), ...(corpo ? { 'Content-Type': 'application/json' } : {}) }, ...(corpo ? { body: JSON.stringify(corpo) } : {}) });
-    const dados = await r.json().catch(() => ({}));
+    // O sistema sempre responde JSON. Resposta de erro sem JSON é do proxy, com o sistema reiniciando (o Traefik usa 404, 502, 503 ou 504).
+    const lido = await r.json().catch(() => null), dados = lido ?? {};
     // Resposta de uma requisição iniciada antes de a sessão acabar: nunca chega a quem pediu.
     if (!login && (minha !== epoca || sessaoPerdida)) throw erroSessao();
     if ((r.status === 401 || r.status === 403) && !login) { perderSessao(r.status === 401 ? 'Sessão inválida ou revogada' : 'Sem autorização'); throw Object.assign(new Error(dados.erro || dados.error || 'Sem autorização'), { status: r.status, codigo: dados.codigo }); }
-    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || 'Falha ' + r.status), { status: r.status, codigo: dados.codigo });
+    if (!r.ok) throw Object.assign(new Error(dados.erro || dados.error || (lido === null || [502, 503, 504].includes(r.status) ? 'Servidor indisponível no momento. Aguarde alguns segundos e tente de novo.' : 'Falha ' + r.status)), { status: r.status, codigo: dados.codigo });
     return dados;
   } catch (e) {
     // Falha de rede/cancelamento causada pelo fim da sessão: quem pediu recebe "sessão encerrada", nunca um erro que sobrescreva o login.

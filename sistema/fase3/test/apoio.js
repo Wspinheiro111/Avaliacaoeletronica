@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { passwordHash } from '../../fase1/src/fase1-db.js';
-import { criarBanco, SEGREDO, pins } from '../../fase2/test/apoio.js';
+import { criarBanco, fecharServidor, SEGREDO, pins } from '../../fase2/test/apoio.js';
 import { criarAppFase3 } from '../src/servidor.js';
 import { instalarFase3, TABELAS } from '../src/esquema.js';
 import { adaptadorPg } from '../src/esquema-pg.js';
@@ -89,7 +89,7 @@ export async function iniciar(t) {
   const { app } = criarAppFase3({ db: bruto, secret: SEGREDO, intervaloMs: 40, relogio: () => relogio.agora });
   await new Promise(r => app.listen(0, '127.0.0.1', r));
   t.after(async () => {
-    await new Promise(r => app.close(r));
+    await fecharServidor(app);
     try { if (bruto.isOpen !== false) bruto.close(); } finally { rmSync(dir, { recursive: true, force: true }); amb?.limpar(); }
   });
   const db = EM_PG ? bancoProprietario(instalarFase3(bruto)) : bruto;
@@ -122,7 +122,7 @@ export async function iniciar(t) {
     let r = await req('/api/fase3/inscricoes', 'POST', { modalidade, categoria }, e.token); let i = r.dados;
     r = await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(4, docBase), versao: i.versao }, e.token); i = r.dados; docBase += 10;
     r = await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token); i = r.dados;
-    r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, coord); i = r.dados;
+    r = await req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, coord); i = r.dados;
     r = await req('/api/fase3/inscricoes/' + i.id + '/aprovar', 'POST', { versao: i.versao }, coord);
     if (r.status !== 200) throw Error('aprovar: ' + JSON.stringify(r.dados));
     return { ...e, inscricao: r.dados };

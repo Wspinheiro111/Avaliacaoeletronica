@@ -19,7 +19,7 @@ async function grupo(env) {
   let i = (await env.req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados;
   i = (await env.req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados, versao: i.versao }, e.token)).dados;
   i = (await env.req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
-  await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', versao: i.versao }, env.coord);
+  await env.req('/api/fase3/inscricoes/' + i.id + '/pagamento', 'POST', { situacao: 'confirmado', valor: i.taxa.total, versao: i.versao }, env.coord);
   const doc = dados.dancarinos[1].documento;
   return { e, id: i.id, doc, norm: doc.replace(/[^0-9a-z]/gi, '').toUpperCase(), url: '/api/fase3/inscricoes/' + i.id + '/documentos' };
 }

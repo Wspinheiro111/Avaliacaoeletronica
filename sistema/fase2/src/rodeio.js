@@ -6,6 +6,7 @@ import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { fail, ensure } from './erros.js';
 import { exigirEsquema, ordem, colunaSeq } from './esquema.js';
 import { QUESITOS, QUESITOS_DANCA, LIMITES_AVALIADORES, MAXIMO } from './contexto.js';
+import { DANCAS_TEMPO_ESPECIAL, tempoEspecialMinutos } from './tempo.js';
 
 export const MODALIDADES = {
   dancas_tradicionais: { nome: 'Danças tradicionais', suportadaPeloMotor: true },
@@ -53,15 +54,18 @@ export function validarConfiguracao(c) {
   else ensure(quesitos.entrada.avaliadores === 0 && quesitos.saida.avaliadores === 0, 400, 'Sem modalidade de entrada e saída, deixe esses quesitos com 0 avaliadores');
 
   const r = c.regras;
-  ensure(chavesExatas(r, ['tempoMinutos', 'notasCegas', 'telao', 'recurso', 'sorteioDancas']), 400, 'Regras incompletas');
+  // tempoEspecialMinutos é opcional: configurações gravadas antes dele continuam válidas (ver tempo.js).
+  const especial = r != null && typeof r === 'object' && Object.hasOwn(r, 'tempoEspecialMinutos');
+  ensure(chavesExatas(r, ['tempoMinutos', ...(especial ? ['tempoEspecialMinutos'] : []), 'notasCegas', 'telao', 'recurso', 'sorteioDancas']), 400, 'Regras incompletas');
   ensure(inteiro(r.tempoMinutos, 5, 60), 400, 'Tempo por grupo: inteiro de 5 a 60 minutos');
+  if (especial) ensure(inteiro(r.tempoEspecialMinutos, r.tempoMinutos, 60), 400, `Tempo com ${DANCAS_TEMPO_ESPECIAL.join(', ')}: inteiro do tempo por grupo (${r.tempoMinutos}) até 60 minutos`);
   // A fase 1 só oferece notas cegas (avaliador vê apenas as próprias fichas). Desligar exigiria mudar a fase 1.
   ensure(r.notasCegas === true, 409, 'Notas cegas desligadas não são suportadas pela fase 1');
   ensure(typeof r.telao === 'boolean' && typeof r.recurso === 'boolean', 400, 'Telão e recurso devem ser explícitos');
   ensure(SORTEIO_DANCAS.includes(r.sorteioDancas), 400, 'Sorteio das danças: ' + SORTEIO_DANCAS.join(', '));
   if (c.tipo === 'enart') ensure(r.sorteioDancas === 'importado', 400, 'No ENART o sorteio é do MTG: use "importado"');
 
-  return { esquema: 1, tipo: c.tipo, modalidades, quesitos, regras: { tempoMinutos: r.tempoMinutos, notasCegas: true, telao: r.telao, recurso: r.recurso, sorteioDancas: r.sorteioDancas } };
+  return { esquema: 1, tipo: c.tipo, modalidades, quesitos, regras: { tempoMinutos: r.tempoMinutos, ...(especial ? { tempoEspecialMinutos: r.tempoEspecialMinutos } : {}), notasCegas: true, telao: r.telao, recurso: r.recurso, sorteioDancas: r.sorteioDancas } };
 }
 
 // Regras derivadas, nunca configuráveis: refletem o motor existente.
@@ -69,7 +73,8 @@ export function derivados(config) {
   return {
     descarte: Object.fromEntries(QUESITOS_DANCA.map(q => [q, config.quesitos[q].avaliadores > 3])),
     agregacao: 'soma',
-    descontoTempo: { porMinutoOuFracao: 1, limiteMinutos: config.regras.tempoMinutos, fonte: 'calculo.descontoTempo (fase 1)' },
+    descontoTempo: { porMinutoOuFracao: 1, limiteMinutos: config.regras.tempoMinutos, limiteEspecialMinutos: tempoEspecialMinutos(config.regras), dancasEspeciais: [...DANCAS_TEMPO_ESPECIAL],
+      aplicacao: 'sugestao', fonte: 'calculo.descontoTempo (fase 1)' },
   };
 }
 
@@ -79,7 +84,8 @@ export function capacidades(config) {
     { opcao: 'avaliadores por quesito', efeito: 'conferido contra cada manifesto fechado', ativo: true },
     { opcao: 'revisor por quesito', efeito: 'exige liberação do revisor; desligado libera ao verificar todas as fichas', ativo: true },
     { opcao: 'limite de desvio', efeito: 'gera pendência de desvio para o revisor', ativo: true },
-    { opcao: 'tempo por grupo', efeito: 'cronômetro da coordenação e TPO na classificação ao vivo', ativo: true },
+    { opcao: 'tempo por grupo', efeito: 'cronômetro da coordenação; o TPO calculado é só sugestão e entra na nota se a coordenação confirmar', ativo: true },
+    { opcao: 'tempo com danças de tempo maior', efeito: `limite usado quando a apresentação tem ${DANCAS_TEMPO_ESPECIAL.join(', ')}`, ativo: true },
     { opcao: 'notas cegas', efeito: 'garantido pela fase 1 (sempre ligado)', ativo: true },
     { opcao: 'telão', efeito: 'registrado; tela 12 é da fase 4', ativo: false },
     { opcao: 'recurso da entidade', efeito: 'registrado; tela 13 é da fase 4', ativo: false },
@@ -122,7 +128,7 @@ export function lerConfiguracao(db, u) {
   if (!['coordenador', 'revisor'].includes(u.perfil)) fail(403, 'Sem acesso');
   const r = registro(ultima(db, u.evento_id));
   const sit = situacaoConfiguracao(db, u.evento_id);
-  return { evento_id: u.evento_id, travada: sit.travada, situacao: sit, categorias: CATEGORIAS, modalidades: MODALIDADES, limites: LIMITES_AVALIADORES,
+  return { evento_id: u.evento_id, travada: sit.travada, situacao: sit, categorias: CATEGORIAS, modalidades: MODALIDADES, limites: LIMITES_AVALIADORES, dancasTempoEspecial: DANCAS_TEMPO_ESPECIAL,
     ...(r ? { ...r, derivados: derivados(r.config), capacidades: capacidades(r.config) } : { versao: 0, config: null }) };
 }
 

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { iniciar, configExemplo, PIN_COORD, SEGUNDO } from './apoio.js';
+import { iniciar, configExemplo, dadosValidos, PIN_COORD, SEGUNDO } from './apoio.js';
 import { PDF_VALIDO, PNG_VALIDO } from './arquivos-sinteticos.js';
 
 const exigir = createRequire(import.meta.url);
@@ -87,6 +87,85 @@ test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, p
   await ent.p.reload();
   assert.match(await ent.p.textContent('[data-inscricao]'), /aprovado/);
   assert.equal(await ent.p.locator('#salvar').count(), 0, 'aprovada não tem edição');
+  assert.deepEqual([...org.erros, ...ent.erros], []);
+  await org.ctx.close(); await ent.ctx.close();
+});
+
+test('Telas 17 e 18 (reauditoria do PR 24, 04): pagamento antigo, sem valor gravado, aparece como calculado até o comprovante ser conferido', { timeout: 120000 }, async t => {
+  const { base, db, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const e = await novaEntidade('CTG Antigo fictício', 'antigo');
+  let i = (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados;
+  const url = '/api/fase3/inscricoes/' + i.id;
+  i = (await req(url, 'PUT', { dados: dadosValidos(4, 800), versao: i.versao }, e.token)).dados;
+  await req(url + '/enviar', 'POST', { versao: i.versao }, e.token);
+  // Como a versão anterior gravava: só a situação, sem o valor.
+  const u = db.prepare("SELECT id,evento_id FROM usuario WHERE login='coord'").get();
+  db.prepare("UPDATE f3_inscricao SET pagamento='confirmado', versao=versao+1 WHERE id=?").run(i.id);
+  db.prepare('INSERT INTO f3_historico(evento_id,inscricao_id,usuario_id,perfil,acao,detalhe,em) VALUES(?,?,?,?,?,?,?)').run(u.evento_id, i.id, u.id, 'coordenador', 'pagamento', JSON.stringify({ antes: 'pendente', depois: 'confirmado' }), new Date().toISOString());
+
+  const ent = await pagina(base, '/fase3/inscricao', 'antigo', (await req('/api/fase3/entidades/' + e.id + '/pin', 'POST', {}, coord)).dados.pin);
+  await ent.p.waitForSelector('[data-inscricao]'); await ent.p.click('[data-passo="5"]');
+  assert.match(await ent.p.textContent('#valor-calculado'), /não a prova do valor recebido\. Se o comprovante mostrar outro valor, avise a organização/);
+  const org = await pagina(base, '/fase3/inscricoes', 'coord', PIN_COORD);
+  await org.p.click('tr[data-inscricao]'); await org.p.waitForSelector('#analise');
+  assert.match(await org.p.textContent('#numeros'), /R\$\s380,00 calculados, sem valor gravado/);
+  assert.match(await org.p.textContent('#analise [data-valor=pago]'), /Valor pago \(calculado\)R\$\s380,00/);
+  assert.match(await org.p.textContent('#valor-calculado'), /Confira o comprovante antes de cobrar diferença ou aprovar/);
+  const capturas = process.env.W9_CAPTURAS;
+  if (capturas) { await org.p.screenshot({ path: capturas + '/04-calculado-gestao.png', fullPage: true }); await ent.p.screenshot({ path: capturas + '/04-calculado-entidade.png', fullPage: true }); }
+  const botao = org.p.locator('[data-pagamento=confirmado]');
+  assert.match(await botao.textContent(), /Comprovante conferido: gravar R\$\s380,00/);
+  await botao.click(); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.equal(await org.p.locator('#valor-calculado').count(), 0); assert.match(await org.p.textContent('#analise [data-valor=pago]'), /^Valor pagoR/);
+  assert.doesNotMatch(await org.p.textContent('#numeros'), /calculados/); assert.equal(await botao.isEnabled(), false);
+  assert.deepEqual([...org.erros, ...ent.erros], []);
+  await org.ctx.close(); await ent.ctx.close();
+});
+test('Telas 17 e 18 (da23173, 04): valor pago gravado, diferença cobrada nas duas telas e taxa mudada no meio da confirmação', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const e = await novaEntidade('CTG Diferença fictício', 'diferenca');
+  let i = (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados;
+  const url = '/api/fase3/inscricoes/' + i.id;
+  i = (await req(url, 'PUT', { dados: dadosValidos(4, 700), versao: i.versao }, e.token)).dados;
+  i = (await req(url + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
+  const org = await pagina(base, '/fase3/inscricoes', 'coord', PIN_COORD);
+  await org.p.click('tr[data-inscricao]'); await org.p.waitForSelector('#analise');
+  const botao = org.p.locator('[data-pagamento=confirmado]');
+  assert.match(await botao.textContent(), /Confirmar pagamento de R\$\s380,00/);
+
+  // A taxa muda com a tela aberta: confirmar R$ 380,00 é recusado, a tela recarrega e mostra o valor novo.
+  await req('/api/fase3/config', 'PUT', { versao: 1, config: configExemplo({ taxas: { grupo: 30000, porDancarino: 3000 } }) }, coord);
+  await botao.click(); await org.p.waitForSelector('#mensagem.erro');
+  assert.match(await org.p.textContent('#mensagem'), /taxa mudou/); assert.match(await botao.textContent(), /R\$\s420,00/);
+  await botao.click(); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.match(await org.p.textContent('#mensagem'), /pago · R\$\s420,00/);
+  assert.match(await org.p.textContent('#analise [data-valor=pago]'), /R\$\s420,00/);
+  assert.equal(await org.p.isEnabled('#aprovar'), true); assert.equal(await botao.isEnabled(), false);
+
+  // O grupo volta com 6 dançarinos: só a diferença (2 × R$ 30,00) fica pendente, nas duas telas.
+  await org.p.fill('#mensagem-entidade', 'Ajuste a lista de dançarinos.'); await org.p.click('#devolver'); await org.p.waitForSelector('#mensagem.sucesso');
+  i = (await req(url, 'GET', undefined, e.token)).dados;
+  i = (await req(url, 'PUT', { dados: dadosValidos(6, 700), versao: i.versao }, e.token)).dados;
+  await req(url + '/enviar', 'POST', { versao: i.versao }, e.token);
+  const novo = await req('/api/fase3/entidades/' + e.id + '/pin', 'POST', {}, coord);
+  const ent = await pagina(base, '/fase3/inscricao', 'diferenca', novo.dados.pin);
+  await ent.p.waitForSelector('[data-inscricao]'); await ent.p.click('[data-passo="5"]');
+  assert.match(await ent.p.textContent('#conteudo'), /pago em parte/); assert.match(await ent.p.textContent('#diferenca'), /faltam R\$\s60,00/); assert.match(await ent.p.textContent('[data-valor=falta]'), /R\$\s60,00/);
+  await org.p.reload(); await org.p.waitForSelector('tr[data-inscricao]');
+  assert.match(await org.p.textContent('tr[data-inscricao]'), /falta R\$\s60,00/);
+  assert.match(await org.p.textContent('#numeros'), /R\$\s420,00.*R\$\s480,00/);
+  await org.p.click('tr[data-inscricao]'); await org.p.waitForSelector('#analise');
+  assert.match(await org.p.textContent('[data-item=pagamento]'), /pago R\$\s420,00 de R\$\s480,00, falta R\$\s60,00/);
+  assert.equal(await org.p.isEnabled('#aprovar'), false);
+  assert.match(await botao.textContent(), /Confirmar diferença de R\$\s60,00/);
+  const capturas = process.env.W9_CAPTURAS;
+  if (capturas) { await org.p.screenshot({ path: capturas + '/04-gestao.png', fullPage: true }); await ent.p.screenshot({ path: capturas + '/04-entidade.png', fullPage: true }); }
+  await botao.click(); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.match(await org.p.textContent('#historico'), /pagamento: pago · R\$\s420,00[\s\S]*pagamento: pago · R\$\s480,00/);
+  await org.p.click('#aprovar'); await org.p.waitForSelector('#mensagem.sucesso');
+  assert.match(await org.p.textContent('#inscricoes'), /aprovado/);
   assert.deepEqual([...org.erros, ...ent.erros], []);
   await org.ctx.close(); await ent.ctx.close();
 });

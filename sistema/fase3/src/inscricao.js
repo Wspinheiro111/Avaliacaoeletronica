@@ -6,7 +6,7 @@ import { digest, id, now, passwordHash } from '../../fase1/src/fase1-db.js';
 import { CATEGORIAS } from '../../fase1/src/calculo.js';
 import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
-import { conferir, calcularTaxa, normalizarDocumento, dataValida, instanteValido, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
+import { conferir, calcularTaxa, calcularQuitacao, normalizarDocumento, dataValida, instanteValido, chaveIdentidade, documentoDaChave, PARES, LIMITES_LISTA } from './conferencia.js';
 import { dancarinosVigentes, dadosVigentes } from './vigente.js';
 import { criarContaEntidade } from './esquema.js';
 import { validarArquivo, CODIGO_ARQUIVO_INVALIDO } from './arquivo.js';
@@ -56,12 +56,14 @@ export function validarConfig(c) {
   return { esquema: 1, prazos: Object.fromEntries(PRAZOS.map(k => [k, c.prazos[k]])), dataReferenciaIdade: c.dataReferenciaIdade, taxas: { grupo: c.taxas.grupo, porDancarino: c.taxas.porDancarino }, modalidades };
 }
 
-export function configVigente(db, eventoId) {
-  const r = get(db, 'SELECT * FROM f3_config_inscricao WHERE evento_id=? ORDER BY versao DESC LIMIT 1', eventoId);
+const abrirConfig = r => {
   if (!r) return null;
   if (digest(r.payload) !== r.hash) fail(409, 'Configuração de inscrição adulterada', { code: 'W9_FASE3_CONFIG_INVALIDA' });
   return { versao: r.versao, config: JSON.parse(r.payload), criado_em: r.criado_em };
-}
+};
+export const configVigente = (db, eventoId) => abrirConfig(get(db, 'SELECT * FROM f3_config_inscricao WHERE evento_id=? ORDER BY versao DESC LIMIT 1', eventoId));
+const configDaVersao = (db, eventoId, versao) => abrirConfig(get(db, 'SELECT * FROM f3_config_inscricao WHERE evento_id=? AND versao=?', eventoId, versao));
+const configEm = (db, eventoId, instante) => abrirConfig(get(db, 'SELECT * FROM f3_config_inscricao WHERE evento_id=? AND criado_em<=? ORDER BY versao DESC LIMIT 1', eventoId, instante));
 export const exigirConfig = (db, eventoId) => configVigente(db, eventoId) ?? fail(409, 'A organização ainda não abriu as inscrições deste evento', { code: CODIGO_SEM_CONFIG });
 
 export function lerConfig(db, u) {
@@ -184,6 +186,30 @@ export function mapaConflitos(db, r) {
 // (conferencia_aprovacao). `base_conferencia` diz qual composição foi usada. `dados` continua sendo a inscrição original.
 const autorizacoesDosSubstitutos = (db, r) => all(db, `SELECT s.entra FROM f3_substituicao s WHERE s.inscricao_id=? AND s.situacao='aprovada'
   AND EXISTS(SELECT 1 FROM f3_substituicao_anexo x WHERE x.substituicao_id=s.id AND x.tipo='autorizacao_menor')`, r.id).map(s => chaveIdentidade(JSON.parse(s.entra)));
+
+// Auditoria da23173 (04, P2): a taxa devida segue a tabela vigente até a aprovação. Depois dela vale a tabela com que a
+// inscrição foi aprovada (a aprovação é imutável e guarda config_versao): mudar a taxa não cobra de novo quem já foi aprovado.
+const ultimaAprovacao = (db, r) => get(db, "SELECT detalhe,em FROM f3_historico WHERE inscricao_id=? AND acao='aprovada' ORDER BY rowid DESC LIMIT 1", r.id);
+function taxaDevida(db, r, config, dados) {
+  const versao = r.situacao === 'aprovada' ? JSON.parse(ultimaAprovacao(db, r)?.detalhe ?? '{}').config_versao : null;
+  return calcularTaxa((versao ? configDaVersao(db, r.evento_id, versao)?.config : config)?.taxas, dados);
+}
+// Valor pago = o gravado na última confirmação (f3_historico, append-only). Confirmação anterior a esta regra não tem o
+// valor: ele é refeito com o que valia naquele instante, também append-only (nº de dançarinos do último rascunho salvo
+// antes dela e a versão da configuração vigente na hora).
+function valorConfirmado(db, r) {
+  if (r.pagamento !== 'confirmado') return null;
+  let dancarinos = 0, ultima = null;
+  for (const h of all(db, "SELECT acao,detalhe,em FROM f3_historico WHERE inscricao_id=? AND acao IN ('dados_salvos','pagamento') ORDER BY rowid", r.id)) {
+    const d = JSON.parse(h.detalhe);
+    if (h.acao === 'dados_salvos') dancarinos = d.dancarinos; else ultima = { valor: d.valor, dancarinos, em: h.em };
+  }
+  if (!ultima) return null;
+  if (Number.isInteger(ultima.valor)) return { valor: ultima.valor, em: ultima.em, reconstruido: false };
+  const taxas = configEm(db, r.evento_id, ultima.em)?.config.taxas;
+  return { valor: calcularTaxa(taxas, { dancarinos: Array(ultima.dancarinos).fill(null) }).total, em: ultima.em, reconstruido: true };
+}
+
 function avaliar(db, r, config, { revelarConflitos }) {
   const dados = JSON.parse(r.dados), composicaoVigente = r.situacao === 'aprovada';
   const conferidos = composicaoVigente ? dadosVigentes(db, r) : dados, chaves = new Set(conferidos.dancarinos.map(chaveIdentidade).filter(Boolean));
@@ -191,13 +217,15 @@ function avaliar(db, r, config, { revelarConflitos }) {
   const regra = config?.modalidades.find(m => m.id === r.modalidade && m.categorias.includes(r.categoria));
   const autorizacoes = new Set(anexos.filter(a => a.tipo === 'autorizacao_menor').map(a => a.chave));
   if (composicaoVigente) for (const k of autorizacoesDosSubstitutos(db, r)) autorizacoes.add(k);
-  const c = conferir(conferidos, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, revelarConflitos });
+  const taxa = taxaDevida(db, r, config, dados), confirmado = valorConfirmado(db, r);
+  const quitacao = { ...calcularQuitacao(r.pagamento, taxa.total, confirmado?.valor), confirmado_em: confirmado?.em ?? null, reconstruido: confirmado?.reconstruido ?? false };
+  const c = conferir(conferidos, regra, { dataReferenciaIdade: config?.dataReferenciaIdade ?? null, autorizacoes, conflitos: mapaConflitos(db, r), pagamento: r.pagamento, quitacao, revelarConflitos });
   c.base_conferencia = composicaoVigente ? 'composicao_vigente' : 'inscricao';
   if (!regra) {
     c.itens.unshift({ id: 'modalidade', rotulo: 'Modalidade e categoria abertas pela organização', estado: 'bloqueio', detalhe: 'Fora da configuração vigente' });
     c.bloqueios++; c.podeEnviar = false; c.podeAprovar = false;
   }
-  return { dados, anexos: anexos.map(({ chave, ...a }) => a), conferencia: c, taxa: calcularTaxa(config?.taxas, dados) };
+  return { dados, anexos: anexos.map(({ chave, ...a }) => a), conferencia: c, taxa, quitacao };
 }
 
 // Auditoria geral P3-GERAL-13: a conferência gravada NO MOMENTO da aprovação (itens e estados, sem revelar onde estão os
@@ -207,7 +235,7 @@ function avaliar(db, r, config, { revelarConflitos }) {
 const resumoConferencia = c => ({ itens: c.itens.map(({ id, rotulo, estado, detalhe }) => ({ id, rotulo, estado, detalhe: detalhe ?? null })),
   bloqueios: c.bloqueios, pendencias: c.pendencias, podeAprovar: c.podeAprovar });
 function conferenciaDaAprovacao(db, r, atual) {
-  const h = get(db, "SELECT detalhe,em FROM f3_historico WHERE inscricao_id=? AND acao='aprovada' ORDER BY rowid DESC LIMIT 1", r.id);
+  const h = ultimaAprovacao(db, r);
   if (!h) return {};
   const d = JSON.parse(h.detalhe), registrada = !!d.conferencia;
   const estados = c => Object.fromEntries(c.itens.map(x => [x.id, x.estado]));
@@ -220,10 +248,10 @@ function conferenciaDaAprovacao(db, r, atual) {
 
 function apresentar(db, r, config, perfil) {
   const e = get(db, 'SELECT nome,cidade,regiao,estado FROM f3_entidade WHERE id=?', r.entidade_id);
-  const { dados, anexos, conferencia, taxa } = avaliar(db, r, config, { revelarConflitos: perfil === 'coordenador' });
+  const { dados, anexos, conferencia, taxa, quitacao } = avaliar(db, r, config, { revelarConflitos: perfil === 'coordenador' });
   return { id: r.id, entidade: { id: r.entidade_id, ...e }, modalidade: r.modalidade, modalidadeNome: MODALIDADES[r.modalidade]?.nome ?? r.modalidade, categoria: r.categoria,
     situacao: r.situacao, pagamento: r.pagamento, versao: r.versao, mensagem: r.mensagem, criado_em: r.criado_em, atualizado_em: r.atualizado_em,
-    enviado_em: r.enviado_em, aprovado_em: r.aprovado_em, dados, anexos, conferencia, taxa,
+    enviado_em: r.enviado_em, aprovado_em: r.aprovado_em, dados, anexos, conferencia, taxa, quitacao,
     ...(r.situacao === 'aprovada' ? conferenciaDaAprovacao(db, r, conferencia) : {}) };
 }
 
@@ -397,16 +425,27 @@ export function aprovar(db, u, inscricaoId, b) {
   return detalhe(db, u, r.id);
 }
 
+// Confirmar grava QUANTO foi confirmado: a taxa devida naquele momento. `valor` (obrigatório) é o total que estava na tela
+// de quem confirmou; se a taxa mudou nesse meio-tempo, recusa em vez de dar como pago um valor que a pessoa não viu.
+// Confirmar de novo uma inscrição já paga registra a diferença (grupo que cresceu ou taxa que subiu).
 export function definirPagamento(db, u, inscricaoId, b) {
   coordenacao(u);
-  ensure(chavesExatas(b, ['situacao', 'versao']), 400, 'Informe situacao e versao');
-  ensure(['pendente', 'confirmado', 'isento'].includes(b.situacao), 400, 'Situação de pagamento inválida');
+  ensure(['pendente', 'confirmado', 'isento'].includes(b?.situacao), 400, 'Situação de pagamento inválida');
+  const confirmar = b.situacao === 'confirmado';
+  ensure(chavesExatas(b, confirmar ? ['situacao', 'valor', 'versao'] : ['situacao', 'versao']), 400, confirmar ? 'Informe o valor confirmado; recarregue a tela' : 'Informe situacao e versao');
+  ensure(!confirmar || inteiro(b.valor, 0, Number.MAX_SAFE_INTEGER), 400, 'Valor em centavos, inteiro e não negativo');
   const r = linha(db, u, inscricaoId); exigirVersao(r, b.versao);
   if (r.situacao === 'aprovada') fail(409, 'Inscrição aprovada não pode ser alterada', { code: 'W9_FASE3_SITUACAO' });
+  let registro = {};
+  if (confirmar) {
+    const { versao, config } = exigirConfig(db, u.evento_id), taxa = calcularTaxa(config.taxas, JSON.parse(r.dados));
+    if (b.valor !== taxa.total) fail(409, 'A taxa mudou desde a sua leitura; recarregue e confira o valor', { code: CODIGO_CONFLITO, versao: r.versao });
+    registro = { valor: taxa.total, valor_anterior: valorConfirmado(db, r)?.valor ?? 0, taxa, config_versao: versao };
+  }
   const comprovante = get(db, "SELECT COUNT(*) n FROM f3_anexo WHERE inscricao_id=? AND tipo='comprovante_pagamento' AND removido_em IS NULL", r.id).n;
   const situacao = b.situacao === 'pendente' && comprovante ? 'comprovante_enviado' : b.situacao;
   db.prepare('UPDATE f3_inscricao SET pagamento=?, versao=versao+1, atualizado_em=? WHERE id=?').run(situacao, now(), r.id);
-  historico(db, u, r.id, 'pagamento', { antes: r.pagamento, depois: situacao });
+  historico(db, u, r.id, 'pagamento', { antes: r.pagamento, depois: situacao, ...registro });
   return detalhe(db, u, r.id);
 }
 
@@ -420,14 +459,14 @@ export function gestao(db, u, agora = Date.now()) {
       const faltam = a.conferencia.itens.find(x => x.id === 'autorizacao_menor')?.faltando.length ?? 0;
       return { id: a.id, entidade: a.entidade, modalidade: a.modalidade, modalidadeNome: a.modalidadeNome, categoria: a.categoria, situacao: a.situacao,
         pagamento: a.pagamento, versao: a.versao, dancarinos: a.dados.dancarinos.length, documentosFaltando: faltam,
-        bloqueios: a.conferencia.bloqueios, pendencias: a.conferencia.pendencias, taxa: a.taxa.total, atualizado_em: a.atualizado_em };
+        bloqueios: a.conferencia.bloqueios, pendencias: a.conferencia.pendencias, taxa: a.taxa.total, pago: a.quitacao.pago, falta: a.quitacao.falta, reconstruido: a.quitacao.reconstruido, atualizado_em: a.atualizado_em };
     });
   const enviadas = lista.filter(x => SITUACOES_ENVIADAS.includes(x.situacao));
   const numeros = {
     inscritas: enviadas.length, aprovadas: lista.filter(x => x.situacao === 'aprovada').length,
     comPendencia: enviadas.filter(x => x.situacao === 'pendencia' || (x.situacao === 'em_analise' && x.pendencias > 0)).length,
     rascunhos: lista.filter(x => x.situacao === 'rascunho').length,
-    valorPago: enviadas.filter(x => x.pagamento === 'confirmado').reduce((s, x) => s + x.taxa, 0),
+    valorPago: enviadas.reduce((s, x) => s + x.pago, 0),
     valorTotal: enviadas.filter(x => x.pagamento !== 'isento').reduce((s, x) => s + x.taxa, 0),
   };
   return { evento: { id: u.evento_id, ...ev }, config: cfg, agora: new Date(agora).toISOString(), numeros, inscricoes: lista };
