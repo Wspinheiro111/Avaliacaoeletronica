@@ -75,6 +75,9 @@ const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 // Texto colado da planilha ou digitado: uma linha por grupo, "posição; entidade" ou só "entidade" na ordem.
 // Aceita separador ; tab , ou "-" depois do número. Exige todos os participantes exatamente uma vez.
+// Auditoria da23173 (08): há entidade cujo nome começa com número ("35 CTG"). Com TODAS as linhas numeradas de 1 a n o número é
+// posição; fora disso vale primeiro o nome inteiro da linha e só depois "posição + nome".
+const NUMERADA = /^(\d{1,4})\s*(?:[;\t,.)º°-]|\s)\s*(.+)$/;
 export function lerOrdemImportada(texto, participantes) {
   if (typeof texto !== 'string' || texto.length > 20000) return { erros: ['Cole a ordem oficial (até 20.000 caracteres)'] };
   const linhas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -83,12 +86,23 @@ export function lerOrdemImportada(texto, participantes) {
   const agrupar = chave => { const m = new Map(); for (const p of participantes) { const k = chave(p.entidade); m.set(k, [...(m.get(k) ?? []), p]); } return m; };
   const porExato = agrupar(exato), porNome = agrupar(normalizar);
   const descrever = ps => ps.map(p => p.entidade + (p.cidade ? ' (' + p.cidade + ')' : '')).join(' e ');
+  const ler = (posicao, resto) => {
+    const nome = resto.split(/[;\t]/)[0].trim(), exatos = porExato.get(exato(nome)) ?? [];
+    return { posicao, nome, exatos, candidatos: exatos.length ? exatos : porNome.get(normalizar(nome)) ?? [] };
+  };
+  const leituras = linhas.map(l => { const m = NUMERADA.exec(l); return { inteira: ler(null, l), numerada: m && ler(Number(m[1]), m[2]) }; });
+  const todasNumeradas = leituras.every(x => x.numerada);
+  const completa = todasNumeradas && leituras.every(x => x.numerada.candidatos.length)
+    && leituras.map(x => x.numerada.posicao).sort((a, b) => a - b).every((v, i) => v === i + 1);
+  const escolher = ({ inteira, numerada }) => {
+    if (!numerada) return inteira;
+    if (completa) return numerada;
+    if (inteira.candidatos.length) return inteira;
+    // Nome desconhecido numa lista sem numeração: a mensagem mostra a linha como foi escrita ("35 CTG", e não "CTG").
+    return numerada.candidatos.length || todasNumeradas || /^\d+$/.test(inteira.nome) ? numerada : inteira;
+  };
   const erros = [], itens = [];
-  linhas.forEach((l, i) => {
-    const m = /^(\d{1,4})\s*(?:[;\t,.)º°-]|\s)\s*(.+)$/.exec(l);
-    const posicao = m ? Number(m[1]) : null, nome = (m ? m[2] : l).split(/[;\t]/)[0].trim();
-    const exatos = porExato.get(exato(nome)) ?? [], semelhantes = porNome.get(normalizar(nome)) ?? [];
-    const candidatos = exatos.length ? exatos : semelhantes;
+  leituras.map(escolher).forEach(({ posicao, nome, exatos, candidatos }, i) => {
     if (!candidatos.length) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" não é entidade aprovada nesta modalidade e categoria');
     else if (candidatos.length > 1) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" é ambíguo: corresponde a ' + descrever(candidatos)
       + (exatos.length > 1 ? '; os cadastros têm o mesmo nome: corrija o cadastro de uma delas' : '; escreva o nome exatamente como cadastrado'));

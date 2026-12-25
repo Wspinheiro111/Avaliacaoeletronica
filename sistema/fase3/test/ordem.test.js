@@ -57,6 +57,36 @@ test('ENART: leitura da ordem oficial colada (com ou sem número, acentos e sepa
   assert.match(lerOrdemImportada('1; CTG Ronda Fictícia\nCTG Querência Fictícia\nCTG Os Lanceiros Fictícios', p).erros.join(), /Numere todas/);
 });
 
+// Auditoria da23173, achado 08: "35 CTG" é nome de entidade nos resultados oficiais e era lido como posição 35 da entidade "CTG".
+test('Achado 08: nome que começa com número é lido como nome na lista sem numeração, e como posição só na lista toda numerada', () => {
+  const part = (...nomes) => nomes.map((entidade, i) => ({ inscricao_id: 'i' + (i + 1), entidade }));
+  const ordem = (texto, p) => { const r = lerOrdemImportada(texto, p); assert.ok(r.ordem, JSON.stringify(r)); return r.ordem.map(x => x.inscricao_id).join(); };
+  const p = part('CTG Querência Fictícia', '35 CTG', '20 de Setembro Fictício');
+  assert.equal(ordem('35 CTG\nCTG Querência Fictícia\n20 de Setembro Fictício', p), 'i2,i1,i3');
+  assert.equal(ordem('20 de setembro ficticio; Cidade X\n35 ctg\nCTG Querência Fictícia', p), 'i3,i2,i1', 'sem acento e com cidade');
+  for (const sep of ['; ', '\t', ' ', ' - ', '. ', 'º ']) assert.equal(ordem(['2' + sep + '35 CTG', '1' + sep + 'CTG Querência Fictícia', '3' + sep + '20 de Setembro Fictício'].join('\n'), p), 'i1,i2,i3', 'numerada com "' + sep + '"');
+  assert.equal(ordem('35 CTG', part('35 CTG')), 'i1', 'uma entidade só');
+  // As duas leituras existem: a numeração completa de 1 a n decide; sem ela, vale o nome inteiro.
+  const dois = part('CTG Fictício', '2 CTG Fictício');
+  assert.equal(ordem('1 2 CTG Fictício\n2 CTG Fictício', dois), 'i2,i1');
+  assert.equal(ordem('2 CTG Fictício\nCTG Fictício', dois), 'i2,i1');
+  // O que não confere continua recusado, e a mensagem mostra o nome como foi escrito.
+  const semEla = lerOrdemImportada('35 CTG\nCTG Querência Fictícia', part('CTG Querência Fictícia', 'CTG')).erros;
+  assert.match(semEla.join(), /Numere todas/, 'com a entidade "CTG" aprovada, 35 é posição e a lista está incompleta');
+  assert.deepEqual(lerOrdemImportada('CTG Querência Fictícia\n35 CTG', part('CTG Querência Fictícia')).erros, ['Linha 2: "35 CTG" não é entidade aprovada nesta modalidade e categoria']);
+  assert.match(lerOrdemImportada('1; CTG Querência Fictícia\n2; CTG Outro', part('CTG Querência Fictícia')).erros.join(), /^Linha 2: "CTG Outro" não é entidade aprovada/);
+  assert.match(lerOrdemImportada('1; 35 CTG\n35 CTG\n3; CTG Querência Fictícia', p).erros.join(), /Numere todas/);
+});
+
+test('Achado 08: importar pela tela 19 só os nomes, com "35 CTG" entre eles', async t => {
+  const env = await iniciar(t); await env.abrir();
+  const a = await env.aprovada('CTG Alfa fictício'), b = await env.aprovada('35 CTG');
+  const o = (await env.req('/api/fase3/ordens', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta', modo: 'importada', inicio: '2027-02-20T08:00-03:00', tempoMin: 25, trocaMin: 5 }, env.coord)).dados;
+  const r = await env.req('/api/fase3/ordens/' + o.id + '/importar', 'POST', { versao: o.versao, texto: '35 CTG\nCTG Alfa fictício' }, env.coord);
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  assert.deepEqual(r.dados.posicoes.map(x => x.inscricao_id), [b.inscricao.id, a.inscricao.id]);
+});
+
 test('Ordem (rodeio): só aprovadas, compromisso da semente, sortear, desfazer com motivo, trocar, publicar trava e a entidade vê a posição', async t => {
   const { db, req, coord, abrir, aprovada, novaEntidade } = await iniciar(t);
   await abrir();
