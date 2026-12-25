@@ -19,14 +19,63 @@ async function carregar() {
     dados = d; ordens = o; docs = {}; for (const k in subs) delete subs[k]; $('#conexao').textContent = '● sincronizado';
     $('#prazo').textContent = d.config ? '🗓 até ' + dataCurta(d.config.prazos.inscricao) : 'inscrições fechadas';
     if (!sel || !d.inscricoes.some(i => i.id === sel)) sel = d.inscricoes[0]?.id ?? null;
-    desenhar();
-  } catch (e) { if (!e.descartada && e.status !== 401 && e.status !== 403) mostrarErro($('#conteudo'), e); }
+    conciliar(); desenhar();
+  } catch (e) {
+    if (e.descartada || e.status === 401 || e.status === 403) return;
+    if (!dados) return mostrarErro($('#conteudo'), e);
+    // Só há recarga depois de um conflito: se ela falhar, o que está na tela fica.
+    mensagem = { tipo: 'erro', texto: 'Outra sessão alterou a inscrição e a versão nova não chegou (' + e.message + ') O que você digitou continua aqui: salve de novo em instantes.' }; desenhar();
+  }
 }
 
 const atual = () => dados?.inscricoes.find(i => i.id === sel) ?? null;
 const editavel = i => i && (i.situacao === 'pendencia' || (i.situacao === 'rascunho' && dados.prazoAberto));
 const anexavel = i => i && i.situacao !== 'aprovada' && (i.situacao !== 'rascunho' || dados.prazoAberto);
 const regraDe = i => dados.config?.modalidades.find(m => m.id === i.modalidade);
+
+// Conflito com outra sessão (auditoria da23173, 10). O formulário lembra de onde partiu (base e original). Recarregada a inscrição,
+// cada parte fica com quem mexeu nela; a parte em que os dois mexeram espera a pessoa escolher. Nada digitado some sozinho.
+const PARTES = { patrao: 'Patrão', instrutor: 'Instrutor', dancarinos: 'Dançarinos', musicos: 'Músicos' };
+const igual = (a, b, k) => { const [x, y] = [a, b].map(d => JSON.stringify(d[k], (_, v) => typeof v === 'string' ? v.trim() : v)); return x === y; };
+const novoForm = i => ({ id: i.id, base: i.versao, original: structuredClone(i.dados), dados: structuredClone(i.dados), sujo: false, disputa: [] });
+const nomes = partes => partes.map(k => PARTES[k]).join(', ');
+function conciliar() {
+  const i = atual();
+  if (!i || form?.id !== i.id || form.base === i.versao) return;
+  const minhas = Object.keys(PARTES).filter(k => !igual(form.dados, form.original, k) && !igual(form.dados, i.dados, k));
+  const deles = Object.keys(PARTES).filter(k => !igual(i.dados, form.original, k));
+  if (!minhas.length) { form = null; mensagem = { tipo: 'aviso', texto: 'A inscrição foi alterada em outra sessão. A tela já mostra a versão atual: confira e tente de novo.' }; return; }
+  const vindas = deles.filter(k => !minhas.includes(k));
+  for (const k of vindas) form.dados[k] = structuredClone(i.dados[k]);
+  Object.assign(form, { base: i.versao, original: structuredClone(i.dados), sujo: true, disputa: editavel(i) ? minhas.filter(k => deles.includes(k)) : minhas });
+  const chegou = vindas.length ? 'Outra sessão (aparelho ou aba) salvou: ' + nomes(vindas) + '. Isso já está na tela. ' : 'A inscrição foi atualizada enquanto você editava. ';
+  mensagem = form.disputa.length ? (vindas.length ? { tipo: 'aviso', texto: chegou } : null) : { tipo: 'aviso', texto: chegou + 'O que você digitou continua aqui: confira e salve de novo.' };
+}
+const linhasDe = (dados, k) => k === 'dancarinos' ? dados[k].map(d => [d.nome.trim() || '(sem nome)', ROTULO_PAR[d.par] ?? '—', dataBr(d.nascimento.trim()), d.documento.trim() || '(sem documento)'].join(' · '))
+  : k === 'musicos' ? dados[k].map(m => [m.nome.trim() || '(sem nome)', m.instrumento.trim() || '—'].join(' · ')) : [dados[k].nome.trim() || '(vazio)'];
+// Linhas de a que não estão em b (contando repetidas). Só a ordem mudou: diz isso em vez de mostrar uma célula vazia.
+function soEm(a, b) {
+  const resto = [...b], so = a.filter(x => { const k = resto.indexOf(x); if (k >= 0) resto.splice(k, 1); return k < 0; });
+  return so.length ? so : [a.length === b.length ? '(as mesmas linhas, em outra ordem)' : '(não tem as linhas ao lado)'];
+}
+function cartaoConflito(i) {
+  if (!form.disputa.length) return null;
+  const pode = editavel(i);
+  const resolver = (salva, texto) => {
+    if (salva) for (const k of form.disputa) form.dados[k] = structuredClone(i.dados[k]);
+    form.disputa = []; if (Object.keys(PARTES).every(k => igual(form.dados, i.dados, k))) form = null;
+    mensagem = texto ? { tipo: 'aviso', texto } : null; desenhar();
+  };
+  return h('div', { class: 'card', id: 'conflito' }, h('h2', {}, 'Outra sessão alterou esta inscrição'),
+    h('div', { class: 'aviso' }, pode ? 'Enquanto você editava, a mesma parte foi salva em outro aparelho ou aba. Compare e escolha qual versão continua na tela.'
+      : 'Enquanto você editava, a inscrição deixou de poder ser alterada (' + (i.situacao === 'em_analise' ? 'foi enviada para análise' : i.situacao === 'aprovada' ? 'foi aprovada' : 'o prazo encerrou') + '). O que você digitou não foi salvo: copie daqui o que precisar.'),
+    h('table', { style: 'margin-top:8px' }, h('tr', {}, ['', 'Versão salva', 'O que você digitou'].map(x => h('th', {}, x))),
+      form.disputa.map(k => { const salvo = linhasDe(i.dados, k), meu = linhasDe(form.dados, k);
+        return h('tr', {}, h('td', {}, h('b', {}, PARTES[k])), h('td', {}, soEm(salvo, meu).map(x => h('div', {}, x))), h('td', {}, soEm(meu, salvo).map(x => h('div', {}, x)))); })),
+    h('div', { class: 'acoes', style: 'margin-top:10px' },
+      pode ? h('button', { type: 'button', class: 'sec', id: 'ficar-digitado', onclick: () => resolver(false, 'Ficou o que você digitou. Ao salvar, substitui a versão da outra sessão.') }, 'Ficar com o que digitei') : null,
+      h('button', { type: 'button', class: 'sec', id: 'usar-salvo', onclick: () => resolver(true, pode ? 'Ficou a versão salva.' : null) }, pode ? 'Usar a versão salva' : 'Já copiei, mostrar a versão salva')));
+}
 
 // Aplica a resposta do servidor (inscrição atualizada) sem perder a seleção.
 function aplicar(nova, texto) {
@@ -40,7 +89,7 @@ async function acao(fn, texto) {
   try { aplicar(await fn(), texto); }
   catch (e) {
     if (e.descartada) return;
-    mensagem = { tipo: 'erro', texto: e.message + (e.codigo === 'W9_FASE3_CONFLITO' ? ' (outra sessão alterou a inscrição)' : '') };
+    mensagem = { tipo: 'erro', texto: e.message };
     if (e.codigo === 'W9_FASE3_CONFLITO') { ocupado = false; await carregar(); return; }
   } finally { ocupado = false; }
   desenhar();
@@ -62,7 +111,7 @@ function desenhar() {
   const main = $('#conteudo');
   if (!dados.config) return limpar(main, h('div', { class: 'card' }, h('h2', {}, dados.evento.nome), h('div', { class: 'aviso' }, 'A organização ainda não abriu as inscrições deste evento.')));
   const i = atual();
-  if (i && (!form || form.id !== i.id)) form = { id: i.id, base: i.versao, dados: structuredClone(i.dados), sujo: false };
+  if (i && form?.id !== i.id) form = novoForm(i);
   const topo = h('div', { class: 'card' },
     h('div', { class: 'linha' }, h('h2', {}, dados.evento.nome + ' · ' + dados.entidade.nome), h('span', { class: 'grow' }),
       h('span', { class: 'muted' }, 'Inscrições até ' + dataHora(dados.config.prazos.inscricao) + (dados.prazoAberto ? '' : ' · prazo encerrado'))),
@@ -75,7 +124,7 @@ function desenhar() {
   const passos = h('div', { class: 'passos' }, PASSOS.map((p, k) => h('button', { type: 'button', class: 'passo ' + (k + 1 === passo ? 'atual' : k + 1 < passo ? 'feito' : ''), 'data-passo': k + 1,
     onclick: () => { passo = k + 1; desenhar(); } }, (k + 1) + ' · ' + p)));
   const corpo = [passoEntidade, passoModalidade, passoGrupo, passoDocumentos, passoPagamento, passoConferir][passo - 1](i);
-  limpar(main, topo, msg, ordem, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, passos, corpo, cartaoSubstituicao(i)), lateral(i)));
+  limpar(main, topo, msg, cartaoConflito(i), ordem, h('div', { class: 'grid2' }, h('div', { style: 'display:grid;gap:16px;align-content:start' }, passos, corpo, cartaoSubstituicao(i)), lateral(i)));
 }
 
 // Etapa 3B: posição e horário previstos de cada inscrição aprovada, depois que a organização publica a ordem.
@@ -90,7 +139,8 @@ function cartaoOrdem() {
 }
 
 const marcar = () => { if (!form.sujo) { form.sujo = true; const s = $('#salvar'); if (s) s.textContent = 'Salvar rascunho (alterado)'; } };
-const campo = (valor, aoMudar, attrs = {}) => h('input', { value: valor ?? '', disabled: !editavel(atual()) || ocupado, ...attrs, oninput: e => { aoMudar(e.target.value); marcar(); } });
+const livre = i => editavel(i) && !ocupado && !form.disputa.length;
+const campo = (valor, aoMudar, attrs = {}) => h('input', { value: valor ?? '', disabled: !livre(atual()), ...attrs, oninput: e => { aoMudar(e.target.value); marcar(); } });
 
 function passoEntidade(i) {
   const e = dados.entidade;
@@ -127,7 +177,7 @@ function importar(texto) {
 }
 
 function passoGrupo(i) {
-  const ed = editavel(i) && !ocupado, conf = i.conferencia;
+  const ed = livre(i), conf = i.conferencia;
   const incompletas = new Set(conf.itens.find(x => x.id === 'dados_dancarinos')?.linhas ?? []);
   const conflitos = new Set((conf.itens.find(x => x.id === 'outro_grupo')?.conflitos ?? []).map(c => c.documento));
   const menores = new Set(conf.itens.find(x => x.id === 'autorizacao_menor')?.faltando ?? []);
@@ -351,7 +401,7 @@ function lateral(i) {
       .map(([k, v]) => h('div', {}, h('span', {}, k), h('b', { id: k === 'Total' ? 'total' : null }, v))), h('p', { class: 'muted' }, 'Valores definidos pela organização do evento.')),
     h('div', { class: 'card resumo', id: 'pendencias' }, h('h2', {}, 'Pendências para concluir'),
       pend.length ? pend.map(x => h('div', {}, h('span', {}, x.rotulo), etiqueta(x.estado === 'bloqueio' ? 'bloqueio' : 'pendencia_item', x.estado === 'bloqueio' ? 'corrigir' : 'pendente'))) : h('div', {}, h('span', {}, 'Nenhuma'), etiqueta('ok', '✓'))),
-    editavel(i) ? h('button', { type: 'button', id: 'salvar', disabled: ocupado, onclick: () => acao(() => api('fase3/inscricoes/' + i.id, 'PUT', { dados: form.dados, versao: form.base }), 'Rascunho salvo.') },
+    editavel(i) ? h('button', { type: 'button', id: 'salvar', disabled: !livre(i), onclick: () => acao(() => api('fase3/inscricoes/' + i.id, 'PUT', { dados: form.dados, versao: form.base }), 'Rascunho salvo.') },
       form.sujo ? 'Salvar rascunho (alterado)' : 'Salvar rascunho') : null,
     editavel(i) && passo < 6 ? h('button', { type: 'button', class: 'sec', onclick: () => { passo++; desenhar(); } }, 'Próxima etapa →') : null,
     h('p', { class: 'muted', style: 'text-align:center' }, 'A inscrição só é confirmada quando a organização aprovar.'));

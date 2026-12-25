@@ -40,7 +40,7 @@ O plano (`docs/PLANO.md`) define a fase 3 como "antes do evento" (módulos H, I,
 - **Categoria pela idade não é validada** (decisão do Will, 04/12/2026): a coordenação confere. A idade só serve para exigir a autorização de menor.
 - Situações: `rascunho → em_analise → (pendencia → em_analise)* → aprovada`. Aprovada é imutável (também no banco, por gatilho).
 - **Prazo**: até o prazo de inscrição a entidade cria, edita, anexa e envia. Depois do prazo, só a inscrição **devolvida** pela organização pode ser ajustada e reenviada. Anexos continuam aceitos em análise e em pendência.
-- Concorrência: toda escrita informa a `versao` lida; versão diferente → 409 `W9_FASE3_CONFLITO`.
+- Concorrência: toda escrita informa a `versao` lida; versão diferente → 409 `W9_FASE3_CONFLITO`. A tela 17 recarrega sem perder o que foi digitado: cada parte (patrão, instrutor, dançarinos, músicos) fica com quem mexeu nela e, se as duas sessões mexeram na mesma, as duas versões aparecem lado a lado para a pessoa escolher.
 - Sessão relida dentro da transação de escrita (sessão revogada não grava), como nas fases 1 e 2.
 - Contrato para a etapa 3B: `GET /api/fase3/aprovadas` devolve só inscrições aprovadas.
 

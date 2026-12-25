@@ -189,6 +189,81 @@ test('Tela 17: outra conta não abre a tela da entidade e a sessão revogada lim
   await avaliador.ctx.close(); await ent.ctx.close();
 });
 
+// Auditoria da23173, achado 10: depois de um conflito com outra sessão, todo salvamento falhava até recarregar, e o texto se perdia.
+test('Achado 10 (tela 17): conflito com outra sessão não prende a tela; junta o que não bate, mostra as duas versões do que bate e nada digitado some', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const e = await novaEntidade('CTG Duas Telas fictício', 'duastelas');
+  const url = '/api/fase3/inscricoes/' + (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados.id;
+  const ler = async () => (await req('/api/fase3/portal', 'GET', undefined, e.token)).dados.inscricoes[0];
+  // A outra sessão (outro aparelho da mesma entidade) salva mudando só o que recebe aqui.
+  const outra = async mudar => { const i = await ler(), dados = structuredClone(i.dados); mudar(dados); const r = await req(url, 'PUT', { dados, versao: i.versao }, e.token); assert.equal(r.status, 200, JSON.stringify(r.dados)); };
+  await outra(d => Object.assign(d, dadosValidos(4, 900)));
+
+  const { p, ctx, erros } = await pagina(base, '/fase3/inscricao', 'duastelas', e.pin);
+  const abrirPasso = n => p.click(`[data-passo="${n}"]`);
+  const aviso = trecho => p.waitForFunction(x => document.querySelector('#mensagem')?.textContent.includes(x), trecho);
+  await p.waitForSelector('[data-inscricao]'); await abrirPasso(1);
+
+  // 1. Cada um mexeu numa parte: as duas ficam, sem pergunta. O segundo salvamento já vale.
+  await p.fill('#patrao', 'Patrão digitado aqui');
+  await outra(d => { d.instrutor.nome = 'Instrutor da outra sessão'; });
+  await p.route('**/api/fase3/portal', r => r.fulfill({ status: 503, body: '' }), { times: 1 }); // a recarga que falha não apaga a tela
+  await p.click('#salvar'); await aviso('Servidor indisponível'); assert.equal(await p.inputValue('#patrao'), 'Patrão digitado aqui');
+  await p.click('#salvar'); await aviso('Instrutor');
+  assert.deepEqual([await p.inputValue('#patrao'), await p.inputValue('#instrutor')], ['Patrão digitado aqui', 'Instrutor da outra sessão']);
+  assert.equal((await ler()).dados.patrao.nome, 'Patrão fictício', 'nada é gravado sem a pessoa salvar de novo');
+  await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+  assert.deepEqual([(await ler()).dados.patrao.nome, (await ler()).dados.instrutor.nome], ['Patrão digitado aqui', 'Instrutor da outra sessão']);
+
+  // 2. Os dois mexeram na mesma parte: as duas versões aparecem e a tela espera a escolha. Fica o que foi digitado.
+  await p.fill('#patrao', 'Patrão A (tela)');
+  await outra(d => { d.patrao.nome = 'Patrão B (outra)'; d.musicos.push({ nome: 'Segundo músico', instrumento: 'violão' }); });
+  await p.click('#salvar'); await p.waitForSelector('#conflito');
+  assert.match(await p.textContent('#conflito'), /Patrão B \(outra\)[\s\S]*Patrão A \(tela\)/);
+  assert.doesNotMatch(await p.textContent('#conflito table'), /Músicos/, 'só a parte em disputa'); assert.match(await p.textContent('#mensagem'), /Músicos/);
+  assert.equal(await p.isDisabled('#salvar'), true); assert.equal(await p.isDisabled('#patrao'), true);
+  await p.click('#ficar-digitado');
+  assert.equal(await p.locator('#conflito').count(), 0); assert.equal(await p.inputValue('#patrao'), 'Patrão A (tela)');
+  await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+  assert.equal((await ler()).dados.patrao.nome, 'Patrão A (tela)'); assert.equal((await ler()).dados.musicos.length, 2, 'a parte que só a outra sessão mexeu continua a dela');
+
+  // 3. Mesma parte de novo, agora na lista de dançarinos, e fica a versão salva.
+  await abrirPasso(3);
+  await p.fill('[aria-label="Nome 1"]', 'Dançarino digitado aqui');
+  await outra(d => { d.dancarinos[0].nome = 'Dançarino da outra sessão'; });
+  await p.click('#salvar'); await p.waitForSelector('#conflito');
+  const quadro = await p.textContent('#conflito table');
+  assert.match(quadro, /Dançarino da outra sessão[\s\S]*Dançarino digitado aqui/); assert.doesNotMatch(quadro, /DOC00901/, 'só as linhas que diferem');
+  await p.click('#usar-salvo');
+  assert.equal(await p.inputValue('[aria-label="Nome 1"]'), 'Dançarino da outra sessão');
+  await abrirPasso(1); await p.fill('#instrutor', 'Instrutor final'); await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+  assert.equal((await ler()).dados.instrutor.nome, 'Instrutor final');
+
+  // 4. A organização só mexeu no pagamento: não há o que escolher, é salvar de novo.
+  await p.fill('#patrao', 'Patrão com pagamento no meio');
+  let i = await ler(); assert.equal((await req(url + '/pagamento', 'POST', { situacao: 'isento', versao: i.versao }, coord)).status, 200);
+  await p.click('#salvar'); await aviso('salve de novo');
+  assert.equal(await p.locator('#conflito').count(), 0); assert.equal(await p.inputValue('#patrao'), 'Patrão com pagamento no meio');
+  await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+
+  // 5. Sem nada digitado, outra ação em conflito traz a versão salva para a tela.
+  await outra(d => { d.patrao.nome = 'Patrão visto na outra tela'; });
+  await abrirPasso(6); await p.click('#enviar'); await aviso('versão atual');
+  await abrirPasso(1); assert.equal(await p.inputValue('#patrao'), 'Patrão visto na outra tela');
+
+  // 6. A outra sessão enviou: aqui não dá mais para salvar, mas o que foi digitado aparece antes de sair.
+  await p.fill('#patrao', 'Patrão que não coube');
+  i = await ler(); assert.equal((await req(url + '/enviar', 'POST', { versao: i.versao }, e.token)).status, 200);
+  await p.click('#salvar'); await p.waitForSelector('#conflito');
+  assert.match(await p.textContent('#conflito'), /não foi salvo[\s\S]*Patrão que não coube/);
+  assert.equal(await p.locator('#salvar').count() + await p.locator('#ficar-digitado').count(), 0);
+  await p.click('#usar-salvo');
+  assert.equal(await p.inputValue('#patrao'), 'Patrão visto na outra tela'); assert.equal(await p.locator('#conflito').count(), 0);
+  assert.deepEqual(erros.filter(x => !/status of 503/.test(x)), []);
+  await ctx.close();
+});
+
 test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade vê a posição; ata e telão', { timeout: 120000 }, async t => {
   const { base, abrir, aprovada } = await iniciar(t);
   await abrir();
