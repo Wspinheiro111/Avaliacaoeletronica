@@ -33,6 +33,7 @@ aqui: nenhuma destas correções desconta ou troca um valor sozinha.
 - `escrever()`, em `fase2/src/rotas.js`, é o único caminho de gravação da fase 2: rota nova já nasce com a espera.
 - O cronômetro usa a hora em que o pedido chegou ao servidor. Sem isso, a espera atrasaria o início gravado e contaria como demora de quem
   confirma o encerramento.
+- O painel ao vivo calculado durante a espera é descartado, para não mostrar por mais dois segundos a situação de antes da gravação.
 
 **Testes.** `fase2/test/escritor-ocupado.test.js` e `postgres.e2e.mjs` (bloqueio real no PostgreSQL).
 
@@ -177,6 +178,20 @@ de implantação não mudaram.
 **Provas.** Com uma das conexões 1,5 s mais lenta, os testes antigos falham e os novos passam. Tirando do script o `LOCK TABLE`, ou a
 conferência da fila, o teste novo falha.
 
+**O mesmo cuidado nos testes de tela.** Na primeira rodada do PR no GitHub o teste do achado 11 falhou: ele esperava aparecer "em análise", que
+a inscrição anterior também mostra, e às vezes digitava antes de a certa abrir. Era o teste; a tela estava certa. Os testes de tela dos achados
+11, 12 e 13 agora esperam um texto que só a resposta certa escreve. Nos do 12 e do 13 a ficha não chegava a ser reaberta, e agora é. Com as
+respostas do servidor atrasadas ao acaso em até 0,9 s, cada um dos quatro testes de tela novos passou nas 13 rodadas. As suítes de tela das
+fases 2 e 3 também rodaram inteiras com atraso de até 0,3 s. A única falha foi um teste antigo da tela 08, que cobrava a sessão revogada logo
+que o login aparecia, antes de o servidor responder. Ele agora espera o aviso "revogada no servidor".
+
+## Os testes vigiam as correções
+
+Cada trecho corrigido foi estragado de propósito numa cópia, um de cada vez, em 68 variações, e em todas o teste do achado reprovou. Antes
+de cada rodada os mesmos testes passam sem nada estragado. Sete trechos não tinham teste que os vigiasse e ganharam um: o painel ao vivo lido
+durante a espera e o aviso de banco fora do ar (06), a troca da chave (07), o mesmo nome escrito nas duas sessões (10), o texto de um envio
+antigo (11), a "má formação" e a cópia que abre sem internet (12).
+
 ## Publicar e voltar atrás
 
 Não há migração: o banco continua no mesmo schema e `importar.sh` não tem nada a fazer. Voltar é publicar de novo a versão `8f9b0bd`, sem
@@ -197,6 +212,8 @@ Não fazem parte destes achados. Ficam registrados para decisão.
 4. Tela 19: a lista colada do ENART é refeita a cada redesenho da tela (visto no código, não reproduzido).
 5. Corrigir valores de uma ficha reaberta só é possível pela API; a tela oferece apenas reconfirmar.
 6. O §1º do art. 19 fala do participante, e o sistema limita a 2 o total do grupo. É como já funcionava.
+7. Tela 18 com a rede lenta: tocar em uma inscrição e logo em outra pode terminar mostrando a primeira, porque vale a última resposta e não o
+   último toque. O nome no alto da análise é sempre o da inscrição em que os botões agem, e o texto digitado fica guardado na inscrição certa.
 
 ## Pergunta que sobrou para a comissão
 
