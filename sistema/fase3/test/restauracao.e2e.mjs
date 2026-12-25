@@ -3,7 +3,7 @@
 //   W9_FASE3_PG=1 node --test test/restauracao.e2e.mjs      (incluído em npm run test:postgres)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, spawn, execFileSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, symlinkSync, writeFileSync, truncateSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { iniciarSegundaInstancia } from './instancia-pg.js';
 import { iniciar, PDF, EM_PG, comIdentidade } from './apoio.js';
 import { SEGREDO, pins, configRodeio, novaApresentacao, enviar } from '../../fase2/test/apoio.js';
+import { ate, sessaoPsql } from '../../fase2/test/disputa-pg.js';
 
 const FAZER = fileURLToPath(new URL('../deploy/fazer-backup.sh', import.meta.url));
 const RESTAURAR = fileURLToPath(new URL('../deploy/restaurar-backup.sh', import.meta.url));
@@ -347,8 +348,10 @@ test('P2-020-R2-01: estado B sem uso recusa as duas reversões; criação concor
   const funcao = db => psql(db, "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='w9_fase3' AND p.proname='f3_criar_conta_portaria'");
   const contas = db => psql(db, "SELECT count(*) FROM w9_avaliacao.usuario WHERE perfil='portaria'");
   const privilegios = db => psql(db, "SELECT coalesce(p.proacl::text,'') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='w9_fase3' AND p.proname='f3_criar_conta_portaria'");
-  const espera = ms => new Promise(r => setTimeout(r, ms));
-  const sessao = (db, sql) => { const p = spawn('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', db, '-c', sql], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', d => o += d); p.stderr.on('data', d => o += d); return { fim: new Promise(r => p.on('close', c => r({ codigo: c, saida: o }))) }; };
+  // Cada sessão das disputas tem nome próprio: o teste só segue quando o PostgreSQL mostra que ela já está na fila do bloqueio.
+  const sessao = (db, programa, ...args) => sessaoPsql({ args: ['-d', db, ...args], env: { ...process.env, PGAPPNAME: programa } });
+  const naFila = (db, programa) => ate(() => psql(db, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.datname = current_database()
+    AND a.application_name = '${programa}' AND l.relation = 'w9_avaliacao.usuario'::regclass AND NOT l.granted`) === '1', 10000, `${programa} na fila do bloqueio de usuario`);
   const criar = id => `SELECT w9_fase3.f3_criar_conta_portaria('${id}', 'demo', 'Portão ${id}', '${id}', 'x')`;
   // Estado A: a reversão é permitida e a v2 volta; reaplicar a v2 e criar a conta leva ao estado B SEM uso.
   assert.equal(funcao(origem), '1'); assert.equal(contas(origem), '0');
@@ -366,25 +369,31 @@ test('P2-020-R2-01: estado B sem uso recusa as duas reversões; criação concor
   assert.equal(funcao(rest.banco), '0', 'o teste detecta a implementação anterior: ela removia a função com conta existente');
   assert.equal(contas(rest.banco), '1');
   // Concorrência 1: conta criada em transação ainda aberta quando a reversão começa. A reversão espera o lock, vê a conta e recusa.
-  const c1 = sessao(origem, `BEGIN; ${criar('conc1')}; SELECT pg_sleep(3); COMMIT;`);
-  await espera(1000);
-  const r1 = spawnSync('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', origem, '-f', REV_V2], { encoding: 'utf8' });
-  assert.equal((await c1.fim).codigo, 0);
-  assert.notEqual(r1.status, 0); assert.match(r1.stderr, /há contas de portaria/);
-  assert.equal(funcao(origem), '1'); assert.equal(contas(origem), '2');
+  // Banco do estado A (nenhuma conta): sem a espera a reversão não veria a conta em criação e removeria a função.
+  const banco1 = restaurar(bA.dump); assert.equal(banco1.status, 0, banco1.saida);
+  const c1 = sessao(banco1.banco, 'w9-cria-conc1');
+  try {
+    await c1.executar(`BEGIN; ${criar('conc1')};`); assert.equal(contas(banco1.banco), '0', 'a conta ainda não foi confirmada');
+    const r1 = sessao(banco1.banco, 'w9-reverte-conc1', '-f', REV_V2); await naFila(banco1.banco, 'w9-reverte-conc1');
+    await c1.executar('COMMIT;');
+    const { codigo, erro } = await r1.fim;
+    assert.notEqual(codigo, 0); assert.match(erro, /há contas de portaria/);
+  } finally { await c1.fechar(); }
+  assert.equal(funcao(banco1.banco), '1'); assert.equal(contas(banco1.banco), '1');
   // Concorrência 2: a reversão já tem o lock e uma criação de conta fica ESPERANDO na fila: a reversão recusa (escrita pendente).
   // Banco restaurado do backup do estado A (nenhuma conta): a recusa abaixo vem só da escrita pendente.
   const banco2 = restaurar(bA.dump); assert.equal(banco2.status, 0, banco2.saida);
   assert.equal(contas(banco2.banco), '0'); assert.equal(funcao(banco2.banco), '1');
-  const segura = sessao(banco2.banco, "BEGIN; LOCK TABLE w9_avaliacao.usuario IN SHARE ROW EXCLUSIVE MODE; SELECT pg_sleep(4); COMMIT;");
-  await espera(1000);
-  const rev = sessao(banco2.banco, `\\i ${REV_V2}`);
-  await espera(700);
-  const cri = sessao(banco2.banco, criar('conc2'));
-  const [rr, rc, rs] = [await rev.fim, await cri.fim, await segura.fim];
-  assert.equal(rs.codigo, 0);
-  assert.notEqual(rr.codigo, 0); assert.match(rr.saida, /escrita pendente em w9_avaliacao\.usuario/);
-  assert.equal(rc.codigo, 0, 'a criação que esperava segue depois da recusa');
+  const segura = sessao(banco2.banco, 'w9-segura-conc2');
+  try {
+    await segura.executar('BEGIN; LOCK TABLE w9_avaliacao.usuario IN SHARE ROW EXCLUSIVE MODE;');
+    const rev = sessao(banco2.banco, 'w9-reverte-conc2', '-f', REV_V2); await naFila(banco2.banco, 'w9-reverte-conc2');
+    const cri = sessao(banco2.banco, 'w9-cria-conc2', '-c', criar('conc2')); await naFila(banco2.banco, 'w9-cria-conc2');
+    await segura.executar('COMMIT;'); // solta o bloqueio: quem chegou primeiro na fila, a reversão, passa e vê a criação esperando
+    const [rr, rc] = [await rev.fim, await cri.fim];
+    assert.notEqual(rr.codigo, 0); assert.match(rr.erro, /escrita pendente em w9_avaliacao\.usuario/);
+    assert.equal(rc.codigo, 0, 'a criação que esperava segue depois da recusa: ' + rc.erro); assert.equal(contas(banco2.banco), '1');
+  } finally { await segura.fechar(); }
   assert.equal(funcao(banco2.banco), '1', 'a reversão recusada não removeu a função');
   // Estado A de verdade (sem conta e sem escrita): a reversão da v2 é permitida e remove só a função.
   const banco3 = restaurar(bA.dump); assert.equal(banco3.status, 0, banco3.saida);

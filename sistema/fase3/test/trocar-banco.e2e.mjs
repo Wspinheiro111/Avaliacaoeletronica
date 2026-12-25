@@ -156,7 +156,10 @@ test('P3-DA23-02: com alguém conectado a qualquer um dos bancos a troca recusa,
 test('P3-DA23-02: a primeira mudança de nome dá certo e a segunda falha: as duas são descartadas e o sistema continua com o banco de antes', opcoes, async t => {
   const { op, novo, trocar, tudo, recusa, quem, desvio } = cenario(t), antes = tudo();
   // Alguém se conecta ao restaurado DEPOIS da conferência de conexões e antes da troca: só a segunda mudança é recusada pelo PostgreSQL.
-  const r = trocar(novo, desvio(`PGAPPNAME=w9-corrida "$REAL" -X -q -d ${novo} -c 'SELECT pg_sleep(9)' > /dev/null 2>&1 &\nsleep 1\nexec "$REAL" "$@"`));
+  // A troca só segue quando o PostgreSQL já mostra essa conexão.
+  const r = trocar(novo, desvio(`PGAPPNAME=w9-corrida "$REAL" -X -q -d ${novo} -c 'SELECT pg_sleep(9)' > /dev/null 2>&1 &
+n=0; until [ "$("$REAL" -X -qAt -d postgres -c "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'w9-corrida'")" = 1 ] || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done
+exec "$REAL" "$@"`));
   recusa(new RegExp(`database "${novo}" is being accessed by other users`), r, antes); assert.match(r.saida, /descartadas juntas/); assert.equal(quem(op), 'atual');
   while (psql('postgres', "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'w9-corrida'") !== '0') await espera(200);
   assert.equal(trocar(novo).status, 0, 'depois que a conexão sai, repetir o mesmo comando conclui');
