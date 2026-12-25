@@ -1,7 +1,8 @@
 // Operação local, presencial. Nunca expor a recuperação por PIN ou via HTTP.
 import {randomInt} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-import {openConfiguredDb,transaction,audit,now,passwordHash,passwordMatches,digest} from './fase1-db.js';
+import {openConfiguredDb,transaction,audit,now,passwordHash,passwordMatches} from './fase1-db.js';
+import {esquecerConta} from './limite-login.js';
 import {estadoChave,chavePublica,hashChave} from './assinatura-individual.js';
 function transicao(db,evento,login,anterior,motivo,acao,novo){
  if(typeof motivo!=='string'||!motivo.trim()||motivo.length>1000)throw Error('Justificativa obrigatória (até 1000 caracteres)');
@@ -18,7 +19,7 @@ function transicao(db,evento,login,anterior,motivo,acao,novo){
   let pin;do{pin=String(randomInt(100000,1000000));}while(passwordMatches(pin,u.hash));
   db.prepare('UPDATE usuario SET hash=? WHERE id=?').run(passwordHash(pin),u.id);
   const sessoes_revogadas=db.prepare('DELETE FROM sessao WHERE usuario_id=?').run(u.id).changes;
-  db.prepare('DELETE FROM tentativa_login WHERE chave=?').run('conta:'+digest(JSON.stringify([evento,login])));
+  esquecerConta(db,evento,login);
   audit(db,u,acao+'_chave_local',u.id,{estado:estado.estado,fingerprint:anterior},{origem:'operador_local',em,motivo:motivo.trim(),fingerprint:novo?.fingerprint??anterior,sessoes_revogadas});
   return {evento,login,estado:novo?'ativa':'revogada',fingerprint:novo?.fingerprint??anterior,em,sessoes_revogadas,pin};
  });

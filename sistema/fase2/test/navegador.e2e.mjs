@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
-import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou, cronometroVisto } from './apoio.js';
+import { iniciar, novaApresentacao, enviarTodas, configRodeio, PIN_EXTRA, pins, dados, dancou, cronometroVisto, criarBanco, catalogo } from './apoio.js';
 import { transaction } from '../../fase1/src/fase1-db.js';
 import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { salvarConfiguracao } from '../src/rodeio.js';
@@ -430,7 +430,7 @@ test('Tela 08: sessão revogada limpa a tela; "Sair" revoga o token no servidor'
   const tk2 = await n.token();
   assert.equal((await env.req('/api/fase2/revisao', 'GET', null, tk2)).status, 200);
   await n.page.click('#sair');
-  await n.page.waitForSelector('#login');
+  await n.page.waitForFunction(() => /revogada no servidor/.test(document.querySelector('#login-aviso')?.textContent ?? '')); // o login aparece antes: a revogação é confirmada depois
   assert.equal((await env.req('/api/fase2/revisao', 'GET', null, tk2)).status, 401);
   registro('[08] botão Sair: token antigo recebe 401');
 });
@@ -706,6 +706,115 @@ test('Telas das fases 1 e 2 (auditoria da23173, 03): resposta do proxy enquanto 
     await page.waitForSelector(dentro + ':not([hidden])', { timeout: 10000 });
     await page.waitForFunction(() => { const l = document.querySelector('#login'); return !l || l.hidden; });
   }
+});
+
+// Foto só da parte visível: a de página inteira mexe na janela do Chromium, a rolagem volta sozinha no desenho seguinte e o próximo toque erra o botão.
+const fotoVisivel = async (page, alvo, nome) => { await alvo.scrollIntoViewIfNeeded(); await page.screenshot({ path: join(EVID, nome + '.png') }); };
+// A tela da fase 1 (/) com a ficha de um avaliador aberta, como ele chega nela: entra e toca na ficha da lista.
+async function abrirFicha(t, env, login, pin, grupo) {
+  const ctx = await navegador.newContext({ viewport: { width: 1024, height: 900 } }), page = await ctx.newPage(), erros = [];
+  t.after(() => ctx.close());
+  page.on('pageerror', e => erros.push(e.message)); page.on('dialog', d => d.accept());
+  await page.goto(env.base + '/');
+  for (const [n, v] of [['evento', 'demo'], ['login', login], ['pin', pin]]) await page.fill(`#login input[name=${n}]`, v);
+  await page.click('#login form button');
+  await page.locator('#lista button', { hasText: grupo }).first().click();
+  await page.waitForSelector('#ficha:not([hidden])');
+  return { page, erros };
+}
+// Toca de novo na ficha que já está aberta. A tela ignora o toque enquanto a ação anterior não termina, e tudo o que a ficha mostra já estava
+// lá antes: a espera é por um texto que só a ficha recarregada escreve.
+async function reabrirFicha(page, grupo, onde, texto) {
+  await page.waitForSelector('#salvar:not([disabled])', { state: 'attached' });
+  await page.locator('#lista button', { hasText: grupo }).first().click();
+  await page.waitForFunction(([o, t]) => document.querySelector(o).textContent.startsWith(t), [onde, texto]);
+}
+
+// Achado 12: pelo painel oficial de Harmonia não há ganho por formações propostas quando a mesma ficha desconta má disposição. A tela
+// lembra disso enquanto a ficha é preenchida; quem recusa é o servidor, e o valor só muda se quem avalia mudar.
+test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorização aparece na hora e o servidor não aceita valor acima dele', async t => {
+  const itens = ['Má disposição do grupo de dança na sala', 'Erro de Par', 'Outros'].map(item => ({ item, pesos: [.02] }));
+  const dancas = Object.fromEntries(Object.entries(catalogo).map(([n, f]) => [n, { ...f, harmonia: itens }]));
+  const env = await iniciar(t, { banco: criarBanco(t, { fecharAoFinal: false, dancas }) });
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  await novaApresentacao(env, 'CTG Alfa (fictício)');
+  const { page, erros } = await abrirFicha(t, env, 'h1', pins[3], 'CTG Alfa');
+  const aviso = page.locator('#campos .aviso'), estado = i => page.locator('#campos article').nth(i).locator('.estado');
+  const descontar = async i => { await page.locator('#campos article').nth(i).getByRole('button', { name: 'Adicionar ocorrência' }).click(); await page.locator('#campos article').nth(i).locator('textarea').fill('Descrição do desconto'); };
+  assert.equal(await aviso.textContent(), '');
+  await page.fill('.valorizacao', '0.03');
+  await page.fill('.justBonus', 'Evolução clara das figuras');
+  await page.fill('#parecer', 'Parecer sintético');
+  assert.equal(await aviso.textContent(), '', 'sem desconto não há o que avisar');
+
+  await descontar(1);
+  assert.match(await aviso.textContent(), /^Há desconto por erro individual ou de par: se foi nas figuras valorizadas/);
+  await descontar(0);
+  assert.match(await aviso.textContent(), /^Com desconto em “Má disposição do grupo de dança na sala”, a valorização vai só até 0,015.*Há desconto por erro individual/);
+  await estado(2).selectOption('zero');
+  await fotoVisivel(page, aviso, '12-harmonia-aviso');
+  assert.equal(await page.inputValue('.valorizacao'), '0.03', 'a tela não mexe no valor de quem avalia');
+
+  // O servidor recusa com o motivo, e a cópia do aparelho continua guardada.
+  await page.click('#enviar');
+  await page.waitForFunction(() => /até 0,015/.test(document.querySelector('#msg').textContent));
+  assert.match(await page.locator('#msg').textContent(), /Reduza a valorização ou reveja o desconto\. Cópia cifrada preservada\./);
+  assert.equal(env.db.prepare('SELECT count(*) AS n FROM registro_enviado').get().n, 0);
+  await fotoVisivel(page, page.locator('#msg'), '12-harmonia-recusa');
+
+  // Reaberta, a ficha volta com o aviso; tirar o desconto apaga o aviso daquele item; dentro do limite o envio passa.
+  await page.fill('.valorizacao', '0.015');
+  await estado(1).selectOption('zero');
+  assert.match(await aviso.textContent(), /até 0,015/); assert.doesNotMatch(await aviso.textContent(), /erro individual/);
+  await page.click('#salvar');
+  await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Rascunho salvo.');
+  await reabrirFicha(page, 'CTG Alfa', '#nota', 'Prévia do rascunho');
+  assert.match(await aviso.textContent(), /até 0,015/);
+  await page.click('#enviar');
+  await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Registro enviado e bloqueado.');
+  assert.match(await page.locator('#nota').textContent(), /^Nota enviada: 1,995$/);
+  assert.deepEqual(erros, []);
+});
+
+// Achado 13: para a pilcha o regulamento só dá o teto de 2 pontos, e os resultados oficiais trazem descontos como 0,002 e 0,030. A lista fixa
+// do protótipo (0,050 a 2,000) não deixava lançar nenhum deles e já vinha com 0,050 escolhido.
+test('Tela da fase 1 (auditoria da23173, 13): na Indumentária o desconto da pilcha é digitado, começa em branco e aceita milésimos', async t => {
+  const env = await iniciar(t);
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  await novaApresentacao(env, 'CTG Alfa (fictício)');
+  const { page, erros } = await abrirFicha(t, env, 'indumentaria', pins[8], 'CTG Alfa');
+  const pilcha = page.locator('#fiscalizacao'), valor = pilcha.locator('.peso'), nota = page.locator('#nota');
+  // A mensagem do toque anterior sai antes: a espera vale para a resposta deste toque.
+  const tocar = async (botao, texto) => {
+    await page.evaluate(() => { document.querySelector('#msg').textContent = ''; });
+    await page.click(botao); await page.waitForFunction(t => document.querySelector('#msg').textContent.startsWith(t), texto);
+  };
+  for (const [i, v] of ['3', '2', '3', '2'].entries()) await page.locator('.criterio-complementar .valor').nth(i).fill(v);
+  await page.fill('#parecer', 'Parecer sintético');
+  await pilcha.getByRole('button', { name: 'Adicionar ocorrência' }).click();
+  assert.equal(await valor.inputValue(), '', 'nenhum desconto vem escolhido');
+  assert.equal(await pilcha.getByLabel('Desconto (0,001 a 2,000)').count(), 1);
+  await pilcha.locator('.participante').fill('14');
+  await pilcha.locator('.descritivo').fill('Lenço fora do padrão');
+
+  // Sem o valor a ficha fica pendente: o rascunho guarda o que há e o envio diz o que falta.
+  await page.click('#calcular');
+  await page.waitForFunction(() => document.querySelector('#nota').textContent === 'Prévia (não válida): Pendente · IND: Pendente');
+  await tocar('#salvar', 'Rascunho salvo.');
+  await tocar('#enviar', 'Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
+  assert.equal(env.db.prepare('SELECT count(*) AS n FROM registro_enviado').get().n, 0);
+  await valor.fill('2.5');
+  await tocar('#calcular', 'Informe o desconto de cada ocorrência da fiscalização: de 0,001 a 2,000');
+
+  await valor.fill('0.002');
+  await fotoVisivel(page, valor, '13-pilcha-milesimos');
+  await tocar('#enviar', 'Registro enviado e bloqueado.');
+  assert.equal(await nota.textContent(), 'Nota enviada: 10,000 · IND: −0,002');
+  assert.deepEqual(JSON.parse(env.db.prepare('SELECT payload FROM registro_enviado').get().payload).dados.fiscalizacao, [{ valor: 0.002, participante: '14', descritivo: 'Lenço fora do padrão' }]);
+  // Reaberta só para leitura, a ficha mostra o valor lançado.
+  await reabrirFicha(page, 'CTG Alfa', '#msg', 'Integridade do registro confirmada');
+  assert.equal(await valor.inputValue(), '0.002'); assert.equal(await valor.isDisabled(), true);
+  assert.deepEqual(erros, []);
 });
 
 test('Tela 09: sessão revogada encerra o fluxo ao vivo e limpa a tela', async t => {

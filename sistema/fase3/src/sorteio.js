@@ -69,12 +69,28 @@ export function proximaPosicao({ semente, ordemId, n, participantes, colocados, 
   return { posicao, inscricao_id: escolhido, origem: 'sorteio', regra: regrasAplicadas.join('; ') || '—', alerta, sorteio_n: n, candidatos: conjunto, indice };
 }
 
+// Depois de uma troca de posições (auditoria da23173, 09): refaz a regra da mesma região nas posições mexidas e nas que vêm logo
+// depois delas, porque o alerta fica sempre na segunda do par. `lista` já na ordem nova: [{ posicao, regiao, regra, ... }].
+const TEXTO_REGIAO = /^Mesma região do nº \d+(: permitido| (sem alternativa|depois da troca): decisão da coordenação)$/;
+export function refazerRegiao(lista, mexidas, regras) {
+  const por = new Map(lista.map(p => [p.posicao, p]));
+  return [...new Set(mexidas.flatMap(n => [n, n + 1]))].filter(n => por.has(n)).sort((x, y) => x - y).map(n => {
+    const p = por.get(n), mesma = por.get(n - 1)?.regiao === p.regiao, alerta = mesma && !regras.mesmaRegiaoEmSequencia;
+    const outros = p.regra.split('; ').filter(t => t !== '—' && !TEXTO_REGIAO.test(t));
+    const regiao = mesma ? ['Mesma região do nº ' + (n - 1) + (alerta ? ' depois da troca: decisão da coordenação' : ': permitido')] : [];
+    return { ...p, regra: [...regiao, ...outros].join('; ') || '—', alerta };
+  });
+}
+
 // ---------------------------------------------------------------- ordem oficial importada (ENART)
 const exato = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
 const normalizar = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 // Texto colado da planilha ou digitado: uma linha por grupo, "posição; entidade" ou só "entidade" na ordem.
 // Aceita separador ; tab , ou "-" depois do número. Exige todos os participantes exatamente uma vez.
+// Auditoria da23173 (08): há entidade cujo nome começa com número ("35 CTG"). Com TODAS as linhas numeradas de 1 a n o número é
+// posição; fora disso vale primeiro o nome inteiro da linha e só depois "posição + nome".
+const NUMERADA = /^(\d{1,4})\s*(?:[;\t,.)º°-]|\s)\s*(.+)$/;
 export function lerOrdemImportada(texto, participantes) {
   if (typeof texto !== 'string' || texto.length > 20000) return { erros: ['Cole a ordem oficial (até 20.000 caracteres)'] };
   const linhas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -83,12 +99,23 @@ export function lerOrdemImportada(texto, participantes) {
   const agrupar = chave => { const m = new Map(); for (const p of participantes) { const k = chave(p.entidade); m.set(k, [...(m.get(k) ?? []), p]); } return m; };
   const porExato = agrupar(exato), porNome = agrupar(normalizar);
   const descrever = ps => ps.map(p => p.entidade + (p.cidade ? ' (' + p.cidade + ')' : '')).join(' e ');
+  const ler = (posicao, resto) => {
+    const nome = resto.split(/[;\t]/)[0].trim(), exatos = porExato.get(exato(nome)) ?? [];
+    return { posicao, nome, exatos, candidatos: exatos.length ? exatos : porNome.get(normalizar(nome)) ?? [] };
+  };
+  const leituras = linhas.map(l => { const m = NUMERADA.exec(l); return { inteira: ler(null, l), numerada: m && ler(Number(m[1]), m[2]) }; });
+  const todasNumeradas = leituras.every(x => x.numerada);
+  const completa = todasNumeradas && leituras.every(x => x.numerada.candidatos.length)
+    && leituras.map(x => x.numerada.posicao).sort((a, b) => a - b).every((v, i) => v === i + 1);
+  const escolher = ({ inteira, numerada }) => {
+    if (!numerada) return inteira;
+    if (completa) return numerada;
+    if (inteira.candidatos.length) return inteira;
+    // Nome desconhecido numa lista sem numeração: a mensagem mostra a linha como foi escrita ("35 CTG", e não "CTG").
+    return numerada.candidatos.length || todasNumeradas || /^\d+$/.test(inteira.nome) ? numerada : inteira;
+  };
   const erros = [], itens = [];
-  linhas.forEach((l, i) => {
-    const m = /^(\d{1,4})\s*(?:[;\t,.)º°-]|\s)\s*(.+)$/.exec(l);
-    const posicao = m ? Number(m[1]) : null, nome = (m ? m[2] : l).split(/[;\t]/)[0].trim();
-    const exatos = porExato.get(exato(nome)) ?? [], semelhantes = porNome.get(normalizar(nome)) ?? [];
-    const candidatos = exatos.length ? exatos : semelhantes;
+  leituras.map(escolher).forEach(({ posicao, nome, exatos, candidatos }, i) => {
     if (!candidatos.length) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" não é entidade aprovada nesta modalidade e categoria');
     else if (candidatos.length > 1) erros.push('Linha ' + (i + 1) + ': "' + nome.slice(0, 80) + '" é ambíguo: corresponde a ' + descrever(candidatos)
       + (exatos.length > 1 ? '; os cadastros têm o mesmo nome: corrija o cadastro de uma delas' : '; escreva o nome exatamente como cadastrado'));

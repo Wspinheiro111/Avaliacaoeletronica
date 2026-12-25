@@ -36,6 +36,7 @@ const ESTATICOS = {
   '/fase2/ligacao.js': ['ligacao.js', 'text/javascript; charset=utf-8'],
   '/fase2/fase2.css': ['fase2.css', 'text/css; charset=utf-8'],
 };
+const ESPERA_ESCRITOR_MS = 1500;
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 // Escrita no fluxo ao vivo com controle de backpressure (P3-F2-13):
@@ -86,14 +87,24 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
     for await (const x of req) { n += x.length; if (n > limite) fail(413, 'Dados excessivos'); partes.push(x); }
     try { return JSON.parse(Buffer.concat(partes)); } catch { fail(400, 'JSON inválido'); }
   }
-  // Escrita: a sessão é relida dentro da transação, como na fase 1 (sessão revogada não grava).
-  function escrever(req, inicial, fn) {
-    cache.clear();
-    return transaction(db, () => {
-      const u = usuarioDaSessao(db, req);
-      if (u.id !== inicial.id || u.evento_id !== inicial.evento_id || u.perfil !== inicial.perfil || u.quesito !== inicial.quesito) fail(401, 'Sessão alterada');
-      return fn(u);
-    });
+  // Escrita: a sessão é relida dentro da transação, como na fase 1 (sessão revogada não grava). No PostgreSQL, o escritor único
+  // ocupado (W9_PG_ESCRITOR_OCUPADO, recusado ANTES de executar a função) é aguardado por até 1,5 s, como nas fases 1 e 3;
+  // persistindo, a resposta é 503. Toda gravação da fase 2 passa por aqui (auditoria da23173, achado 06).
+  async function escrever(req, inicial, fn) {
+    const prazo = performance.now() + ESPERA_ESCRITOR_MS;
+    for (;;) {
+      cache.clear(); // a cada tentativa: durante a espera o fluxo ao vivo pode ter guardado o painel de antes da gravação
+      try {
+        return transaction(db, () => {
+          const u = usuarioDaSessao(db, req);
+          if (u.id !== inicial.id || u.evento_id !== inicial.evento_id || u.perfil !== inicial.perfil || u.quesito !== inicial.quesito) fail(401, 'Sessão alterada');
+          return fn(u);
+        });
+      } catch (e) {
+        if (e.code !== 'W9_PG_ESCRITOR_OCUPADO' || performance.now() >= prazo) throw e;
+        await new Promise(r => setTimeout(r, 25));
+      }
+    }
   }
 
   function aoVivo(req, res, u) {
@@ -133,18 +144,8 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
     if (!s || !(u.perfil === 'coordenador' || (u.perfil === 'avaliador' && u.id === s.usuario_id && u.quesito === s.quesito))) fail(404, 'Ficha indisponível');
     return s;
   };
-  // Mesmo comportamento da fase 1 para estas rotas: com PostgreSQL, o escritor ocupado é aguardado por até 1,5 s antes de recusar.
   const indisponivelPg = e => e instanceof AggregateError ? e.errors.some(indisponivelPg)
     : /^(W9_PG_INDISPONIVEL|W9_PG_ESCRITOR_OCUPADO|W9_CONEXAO_ENCERRADA|W9_SCHEMA_SESSAO|W9_PG_DURABILIDADE|08[A-Z0-9]{3}|57P0[123]|53300|55P03|57014|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(e.code ?? '');
-  async function escreverAguardando(req, u, fn) {
-    const prazo = performance.now() + 1500;
-    for (;;) {
-      try { return escrever(req, u, fn); } catch (e) {
-        if (e.code !== 'W9_PG_ESCRITOR_OCUPADO' || performance.now() >= prazo) throw e;
-        await new Promise(r => setTimeout(r, 25));
-      }
-    }
-  }
   async function assumirRotaFase1(req, res, path, m) {
     const ap = path.match(/^\/api\/apresentacoes\/([^/]+)\/previa$/), cmp = path.match(/^\/api\/planilhas\/([^/]+)\/comprovante$/);
     const previaR = m === 'POST' && ap, classR = m === 'POST' && path === '/api/classificacoes-demo', compR = m === 'GET' && cmp, verifR = m === 'POST' && path === '/api/comprovantes/verificar';
@@ -163,8 +164,8 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
         if (v.estado !== 'verificado' || !equalHex(c.hash, v.hash)) fail(409, 'Código não corresponde ao registro autenticado');
         return enviar(res, 200, comprovante(v, c.id)), true;
       }
-      if (previaR) return enviar(res, 200, await escreverAguardando(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return previa(db, x, ap[1], b, idEscala => verificar(x.evento_id, idEscala)); })), true;
-      const r = await escreverAguardando(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return gerarClassificacao(db, x, b, idEscala => verificar(x.evento_id, idEscala), mac); });
+      if (previaR) return enviar(res, 200, await escrever(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return previa(db, x, ap[1], b, idEscala => verificar(x.evento_id, idEscala)); })), true;
+      const r = await escrever(req, u, x => { if (x.perfil !== 'coordenador') fail(403, 'Somente coordenação'); return gerarClassificacao(db, x, b, idEscala => verificar(x.evento_id, idEscala), mac); });
       return enviar(res, r.ranking ? 201 : 200, r), true;
     } catch (e) {
       if (res.headersSent) { res.end(); return true; }
@@ -187,29 +188,36 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       const tb = path.match(/^\/api\/fase2\/tablado\/([^/]+)$/), tp = path.match(/^\/api\/fase2\/tablado\/([^/]+)\/tpo$/);
       const rb = path.match(/^\/api\/fase2\/apresentacoes\/([^/]+)\/reabrir$/), rs = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/enviar$/), rf = path.match(/^\/api\/fase2\/reaberturas\/([^/]+)\/ficha$/);
       if (m === 'GET' && path === '/api/fase2/configuracao') return enviar(res, 200, leitura(() => lerConfiguracao(db, u))), true;
-      if (m === 'PUT' && path === '/api/fase2/configuracao') { const b = await corpo(req); return enviar(res, 200, escrever(req, u, x => salvarConfiguracao(db, x, b?.config, { versaoEsperada: b?.versao }))), true; }
-      if (m === 'POST' && path === '/api/fase2/configuracao/duplicar') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => duplicarConfiguracao(db, x, b?.origem_evento_id, b?.versao))), true; }
+      if (m === 'PUT' && path === '/api/fase2/configuracao') { const b = await corpo(req); return enviar(res, 200, await escrever(req, u, x => salvarConfiguracao(db, x, b?.config, { versaoEsperada: b?.versao }))), true; }
+      if (m === 'POST' && path === '/api/fase2/configuracao/duplicar') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => duplicarConfiguracao(db, x, b?.origem_evento_id, b?.versao))), true; }
       if (m === 'GET' && path === '/api/fase2/configuracao/eventos') return enviar(res, 200, leitura(() => eventosDaOrganizacao(db, u))), true;
       if (m === 'GET' && path === '/api/fase2/revisao') return enviar(res, 200, leitura(() => listarParaRevisao(db, u, verificar, q))), true;
       if (m === 'GET' && rv && !rv[2]) return enviar(res, 200, leitura(() => painelRevisao(db, u, verificar, rv[1], q))), true;
-      if (m === 'POST' && rv?.[2] === '/acoes') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => registrarAcao(db, x, verificar, rv[1], b))), true; }
-      if (m === 'POST' && rv?.[2] === '/liberar') { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => liberarQuesito(db, x, verificar, rv[1], b))), true; }
+      if (m === 'POST' && rv?.[2] === '/acoes') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => registrarAcao(db, x, verificar, rv[1], b))), true; }
+      if (m === 'POST' && rv?.[2] === '/liberar') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => liberarQuesito(db, x, verificar, rv[1], b))), true; }
       if (m === 'GET' && path === '/api/fase2/coordenacao') return enviar(res, 200, leitura(() => painelCoordenacao(db, u, verificar))), true;
       if (m === 'GET' && path === '/api/fase2/coordenacao/ao-vivo') { aoVivo(req, res, u); return true; }
       if (m === 'GET' && path === '/api/fase2/reaberturas') return enviar(res, 200, leitura(() => listarReaberturas(db, u, verificar, url.searchParams.get('apresentacao')))), true;
       if (m === 'GET' && rf) return enviar(res, 200, leitura(() => fichaParaReconfirmar(db, u, secret, rf[1]))), true;
-      if (m === 'POST' && rb) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => reabrirFicha(db, x, verificar, rb[1], b))), true; }
-      if (m === 'POST' && rs) { const b = await corpo(req, 128000); return enviar(res, 200, escrever(req, u, x => reassinarFicha(db, x, secret, rs[1], b))), true; }
+      if (m === 'POST' && rb) { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => reabrirFicha(db, x, verificar, rb[1], b))), true; }
+      if (m === 'POST' && rs) { const b = await corpo(req, 128000); return enviar(res, 200, await escrever(req, u, x => reassinarFicha(db, x, secret, rs[1], b))), true; }
       // O toque não grava nada: não espera a vez de escrita, para o servidor anotar a chegada sem demora.
       if (m === 'POST' && tb) {
-        const b = await corpo(req);
-        if (b?.acao === 'tocar') return enviar(res, 202, leitura(() => acaoTablado(db, usuarioDaSessao(db, req), tb[1], b, toques))), true;
-        return enviar(res, 201, escrever(req, u, x => acaoTablado(db, x, tb[1], b, toques))), true;
+        const b = await corpo(req), chegada = Date.now(); // a espera pelo banco não entra no tempo do grupo nem na demora de quem confirma
+        if (b?.acao === 'tocar') return enviar(res, 202, leitura(() => acaoTablado(db, usuarioDaSessao(db, req), tb[1], b, toques, chegada))), true;
+        return enviar(res, 201, await escrever(req, u, x => acaoTablado(db, x, tb[1], b, toques, chegada))), true;
       }
-      if (m === 'POST' && tp) { const b = await corpo(req); return enviar(res, 201, escrever(req, u, x => decidirTpo(db, x, tp[1], b))), true; }
+      if (m === 'POST' && tp) { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => decidirTpo(db, x, tp[1], b))), true; }
       fail(404, 'Não encontrado');
     } catch (e) {
       if (res.headersSent) { res.end(); return true; }
+      if (db.backend === 'postgresql' && indisponivelPg(e)) {
+        const ocupado = e.code === 'W9_PG_ESCRITOR_OCUPADO';
+        res.setHeader('Retry-After', '2');
+        return enviar(res, 503, ocupado
+          ? { erro: 'Banco ocupado por outra gravação: nada foi gravado, tente de novo em instantes.', codigo: 'W9_FASE2_BANCO_OCUPADO' }
+          : { erro: 'Banco local indisponível. Preserve a cópia local e confirme o estado antes de reenviar.', codigo: 'W9_FASE2_BANCO_INDISPONIVEL' }), true;
+      }
       const status = Number.isInteger(e.status) ? e.status : 500;
       if (status === 500) console.error('fase2:', e);
       enviar(res, status, { erro: status === 500 ? 'Erro interno' : e.message, ...(e.code ? { codigo: e.code } : {}) });

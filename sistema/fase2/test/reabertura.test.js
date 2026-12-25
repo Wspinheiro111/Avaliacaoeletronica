@@ -8,7 +8,8 @@ import { vincularChave } from '../../fase1/src/vincular-chave.js';
 import { hashChave } from '../../fase1/src/assinatura-individual.js';
 import { TIPOS_FASE2 } from '../../fase1/src/sync-outbox.js';
 import { criarVerificadorEfetivo } from '../src/reabertura.js';
-import { iniciar, novaApresentacao, enviarTodas, dados, SEGREDO, configRodeio } from './apoio.js';
+import { chaveRegistro, sha256 } from '../../fase1/src/seguranca-registros.js';
+import { iniciar, novaApresentacao, enviarTodas, dados, SEGREDO, configRodeio, criarBanco, catalogo } from './apoio.js';
 
 const intervalo = () => new Promise(r => setTimeout(r, 15));
 const rid = () => randomBytes(16).toString('hex');
@@ -308,6 +309,46 @@ test('D3 (P1-009-01 rodada 3): modo reconfirmacao exige hash e dados da versão 
   const r2 = (await reabrir({ escala_id: alvo.id, ...valido })).dados;
   const corr = await enviarNova(r2.id, corpoNovo({ versao: 2, dados: dados('interpretacao', { interp: 3.2 }) }));
   assert.equal(corr.status, 200, JSON.stringify(corr.dados)); assert.equal(corr.dados.versao, 3);
+});
+
+// Achado 12 da auditoria da23173: com desconto de má disposição a valorização passou a ir só até 0,015. O limite vale para o que é lançado
+// agora: a ficha assinada antes dele não muda e, se for reaberta, pode ser reconfirmada como está. Valor novo segue o limite.
+test('D3 (auditoria da23173, 12): ficha assinada antes do limite da valorização pode ser reconfirmada; valor novo segue o limite', async t => {
+  const dancas = Object.fromEntries(Object.entries(catalogo).map(([n, f]) => [n, { ...f, harmonia: [{ item: 'Má disposição do grupo de dança na sala', pesos: [.02] }] }]));
+  const env = await iniciar(t, { banco: criarBanco(t, { fecharAoFinal: false, dancas }) });
+  const { req, tokens, db } = env, revisor = tokens['rev-harmonia'];
+  assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
+  const m = await novaApresentacao(env, 'Grupo D3');
+  const alvo = m.esperado.find(s => s.quesito === 'harmonia');
+  const ficha = valorizacao => ({ itens: [{ estado: 'desconto', ocorrencias: [{ valor: .02, quem: 'grupo' }], descritivo: 'Espaço vazio à direita' }], parecer: 'Parecer sintético', valorizacao, justificativaValorizacao: 'Evolução clara' });
+  assert.equal((await req(`/api/planilhas/${alvo.id}/enviar`, 'POST', { versao: 0, dados: ficha(.015), manifesto_hash: m.hash, requisicao: rid() }, tokens.h1)).status, 200);
+  // Como a versão anterior do sistema gravou: mesmo desconto com 0,030, nota 2,000 e assinatura interna válida.
+  const antiga = JSON.parse(db.prepare('SELECT payload FROM registro_enviado WHERE escala_id=?').get(alvo.id).payload);
+  antiga.dados.valorizacao = .03; antiga.nota = 2;
+  const payload = JSON.stringify(antiga), assinatura = chaveRegistro(SEGREDO)(payload);
+  db.exec('DROP TRIGGER registro_imutavel; DROP TRIGGER bloquear_enviada');
+  db.prepare('UPDATE registro_enviado SET payload=?,hash=?,assinatura=? WHERE escala_id=?').run(payload, sha256(payload), assinatura, alvo.id);
+  db.prepare('UPDATE planilha SET dados=?,nota=?,assinatura=? WHERE escala_id=?').run(JSON.stringify(antiga.dados), 2, assinatura, alvo.id);
+
+  const painel = async () => (await req('/api/fase2/revisao/' + m.id, 'GET', null, revisor)).dados;
+  const pendencia = (await painel()).pendencias.find(p => p.tipo === 'valorizacao');
+  assert.equal(pendencia.titulo, 'Valorização de +0,030');
+  assert.match(pendencia.detalhe, /^Evolução clara · Com desconto em “Má disposição.*até 0,015/, 'o revisor vê a justificativa e o limite');
+  const reaberta = async () => {
+    assert.equal((await req(`/api/fase2/revisao/${m.id}/acoes`, 'POST', { acao: 'devolver', escala_id: alvo.id, texto: 'Rever a valorização', versao: (await painel()).versao }, revisor)).status, 201);
+    const r = await req(`/api/fase2/apresentacoes/${m.id}/reabrir`, 'POST', { escala_id: alvo.id, ...valido }, tokens.coord);
+    assert.equal(r.status, 201, JSON.stringify(r.dados));
+    return `/api/fase2/reaberturas/${r.dados.id}`;
+  };
+  const primeira = await reaberta(), f = (await req(primeira + '/ficha', 'GET', null, tokens.h1)).dados;
+  const confirmada = await req(primeira + '/enviar', 'POST', { modo: 'reconfirmacao', versao: 1, hash_anterior: f.hash, manifesto_hash: m.hash, dados: f.snapshot.dados, requisicao: rid() }, tokens.h1);
+  assert.equal(confirmada.status, 200, JSON.stringify(confirmada.dados)); assert.equal(confirmada.dados.nota, 2);
+
+  const segunda = await reaberta(), corrigir = v => req(segunda + '/enviar', 'POST', { versao: 2, manifesto_hash: m.hash, dados: ficha(v), requisicao: rid() }, tokens.h1);
+  const recusada = await corrigir(.03);
+  assert.equal(recusada.status, 400); assert.match(recusada.dados.erro, /até 0,015/);
+  const corrigida = await corrigir(.015);
+  assert.equal(corrigida.status, 200, JSON.stringify(corrigida.dados)); assert.equal(corrigida.dados.nota, 1.995);
 });
 
 // P3-009-06 (rodada 4): o contrato do envio (modo e hash anterior) vale também para a repetição idempotente. A repetição legítima

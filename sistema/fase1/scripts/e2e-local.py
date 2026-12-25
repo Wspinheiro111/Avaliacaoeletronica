@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='w9-e2e-') as td:
                         values=['2.85','1.9','2.8','1.95'] if q=='indumentaria' else ['8.85','8.75','8.8','8.79']
                         for n,v in enumerate(values):page.locator('.criterio-complementar .valor').nth(n).fill(v)
                         if q=='indumentaria':
-                            card=page.locator('#fiscalizacao');card.get_by_role('button',name='Adicionar ocorrência').click();card.locator('.peso').select_option('0.1');card.locator('.participante').fill('14');card.locator('.descritivo').fill('Exemplo')
+                            card=page.locator('#fiscalizacao');card.get_by_role('button',name='Adicionar ocorrência').click();card.locator('.peso').fill('0.1');card.locator('.participante').fill('14');card.locator('.descritivo').fill('Exemplo')
                         page.locator('#parecer').fill('Parecer de teste');send()
                     else:expect(page.locator('#enviar')).to_be_hidden()
                     expect(page.locator('#nota')).to_contain_text('9,500' if q=='indumentaria' else '8,797')

@@ -97,6 +97,15 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/test/limite-login.test.js', // 02
   'sistema/fase1/test/queda-banco.test.js', // 03
   'sistema/fase1/test/sync-falha-operacional.test.js', // P2-DA23-01
+  // Achados leves da mesma auditoria (docs/W9-FASE3-AUDITORIA-DA23173-ACHADOS-LEVES.md), autorizados pelo Will em 25/12/2026.
+  'sistema/fase1/src/ciclo-chave.js', // 07: PIN novo libera a espera da conta (só o contador de login; protocolo de chave igual)
+  'sistema/fase1/src/limite-login.js', // 07: espera por conta e endereço
+  'sistema/fase1/src/reemitir-pin.js', // 07: PIN novo libera a espera da conta
+  'sistema/fase1/public/valorizacao-harmonia.js', // 12: o que o painel oficial de Harmonia permite de valorização conforme os descontos da ficha
+  'sistema/fase1/src/avaliacao.js', // 12: recusa a valorização acima desse limite; a conta da nota não muda
+  'sistema/fase1/test/valorizacao-harmonia.test.js', // 12
+  'sistema/fase1/src/quesitos-complementares.js', // 13: desconto da pilcha em milésimos, até o teto do regulamento; a conta não muda
+  'sistema/fase1/scripts/e2e-local.py', // 13: o ensaio digita o desconto em vez de escolher na lista
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.

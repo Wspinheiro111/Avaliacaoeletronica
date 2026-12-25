@@ -49,7 +49,7 @@ heartbeat de 15 s, até 4 streams por usuário. Sem Supabase Realtime (ADR 001).
 | Nota máxima | Interpretação com nota 4 em item sem descritivo | conferir |
 | Descritivo ausente | Item com desconto sem descritivo (interpretação, indumentária, entrada/saída) | conferir |
 | Tradicionalidade | Desconto C da interpretação | conferir |
-| Valorização | Bônus de harmonia lançado | conferir |
+| Valorização | Bônus de harmonia lançado; o detalhe traz a justificativa e o que o painel oficial condiciona aos descontos da ficha | conferir |
 
 Cada pendência tem id estável `digest(escala, hash da ficha, tipo, referência)`. Ficha com integridade
 inválida, ou autenticada mas incompatível com o manifesto (mesmas conferências de `previa()` da fase 1),

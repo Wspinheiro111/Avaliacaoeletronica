@@ -18,10 +18,12 @@ async function pagina(base, caminho, login, pin) {
   const p = await ctx.newPage(); const erros = [];
   p.on('pageerror', e => erros.push(e.message));
   p.on('console', m => { if (m.type() === 'error' && !/status of 4\d\d/.test(m.text())) erros.push(m.text()); });
-  await p.goto(base + caminho);
+  await p.goto(base + caminho); await entrar(p, login, pin);
+  return { p, ctx, erros };
+}
+async function entrar(p, login, pin) {
   await p.fill('input[name=evento]', 'demo'); await p.fill('input[name=login]', login); await p.fill('input[name=pin]', pin);
   await p.click('#login button[type=submit]');
-  return { p, ctx, erros };
 }
 
 test('Telas 17 e 18: cadastro da entidade, inscrição pela tela, devolução, pagamento e aprovação', { timeout: 120000 }, async t => {
@@ -187,6 +189,148 @@ test('Tela 17: outra conta não abre a tela da entidade e a sessão revogada lim
   await ent.p.waitForSelector('#login');
   assert.equal(await ent.p.locator('[data-inscricao]').count(), 0, 'dados da inscrição saem da tela');
   await avaliador.ctx.close(); await ent.ctx.close();
+});
+
+// Auditoria da23173, achado 10: depois de um conflito com outra sessão, todo salvamento falhava até recarregar, e o texto se perdia.
+test('Achado 10 (tela 17): conflito com outra sessão não prende a tela; junta o que não bate, mostra as duas versões do que bate e nada digitado some', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const e = await novaEntidade('CTG Duas Telas fictício', 'duastelas');
+  const url = '/api/fase3/inscricoes/' + (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados.id;
+  const ler = async () => (await req('/api/fase3/portal', 'GET', undefined, e.token)).dados.inscricoes[0];
+  // A outra sessão (outro aparelho da mesma entidade) salva mudando só o que recebe aqui.
+  const outra = async mudar => { const i = await ler(), dados = structuredClone(i.dados); mudar(dados); const r = await req(url, 'PUT', { dados, versao: i.versao }, e.token); assert.equal(r.status, 200, JSON.stringify(r.dados)); };
+  await outra(d => Object.assign(d, dadosValidos(4, 900)));
+
+  const { p, ctx, erros } = await pagina(base, '/fase3/inscricao', 'duastelas', e.pin);
+  const abrirPasso = n => p.click(`[data-passo="${n}"]`);
+  const aviso = trecho => p.waitForFunction(x => document.querySelector('#mensagem')?.textContent.includes(x), trecho);
+  await p.waitForSelector('[data-inscricao]'); await abrirPasso(1);
+
+  // 1. Cada um mexeu numa parte: as duas ficam, sem pergunta. O segundo salvamento já vale.
+  await p.fill('#patrao', 'Patrão digitado aqui');
+  await outra(d => { d.instrutor.nome = 'Instrutor da outra sessão'; });
+  await p.route('**/api/fase3/portal', r => r.fulfill({ status: 503, body: '' }), { times: 1 }); // a recarga que falha não apaga a tela
+  await p.click('#salvar'); await aviso('Servidor indisponível'); assert.equal(await p.inputValue('#patrao'), 'Patrão digitado aqui');
+  await p.click('#salvar'); await aviso('Instrutor');
+  assert.deepEqual([await p.inputValue('#patrao'), await p.inputValue('#instrutor')], ['Patrão digitado aqui', 'Instrutor da outra sessão']);
+  assert.equal((await ler()).dados.patrao.nome, 'Patrão fictício', 'nada é gravado sem a pessoa salvar de novo');
+  await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+  assert.deepEqual([(await ler()).dados.patrao.nome, (await ler()).dados.instrutor.nome], ['Patrão digitado aqui', 'Instrutor da outra sessão']);
+
+  // 2. Os dois mexeram na mesma parte: as duas versões aparecem e a tela espera a escolha. Fica o que foi digitado.
+  await p.fill('#patrao', 'Patrão A (tela)');
+  await outra(d => { d.patrao.nome = 'Patrão B (outra)'; d.musicos.push({ nome: 'Segundo músico', instrumento: 'violão' }); });
+  await p.click('#salvar'); await p.waitForSelector('#conflito');
+  assert.match(await p.textContent('#conflito'), /Patrão B \(outra\)[\s\S]*Patrão A \(tela\)/);
+  assert.doesNotMatch(await p.textContent('#conflito table'), /Músicos/, 'só a parte em disputa'); assert.match(await p.textContent('#mensagem'), /Músicos/);
+  assert.equal(await p.isDisabled('#salvar'), true); assert.equal(await p.isDisabled('#patrao'), true);
+  await p.click('#ficar-digitado');
+  assert.equal(await p.locator('#conflito').count(), 0); assert.equal(await p.inputValue('#patrao'), 'Patrão A (tela)');
+  await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+  assert.equal((await ler()).dados.patrao.nome, 'Patrão A (tela)'); assert.equal((await ler()).dados.musicos.length, 2, 'a parte que só a outra sessão mexeu continua a dela');
+
+  // 3. Mesma parte de novo, agora na lista de dançarinos, e fica a versão salva.
+  await abrirPasso(3);
+  await p.fill('[aria-label="Nome 1"]', 'Dançarino digitado aqui');
+  await outra(d => { d.dancarinos[0].nome = 'Dançarino da outra sessão'; });
+  await p.click('#salvar'); await p.waitForSelector('#conflito');
+  const quadro = await p.textContent('#conflito table');
+  assert.match(quadro, /Dançarino da outra sessão[\s\S]*Dançarino digitado aqui/); assert.doesNotMatch(quadro, /DOC00901/, 'só as linhas que diferem');
+  await p.click('#usar-salvo');
+  assert.equal(await p.inputValue('[aria-label="Nome 1"]'), 'Dançarino da outra sessão');
+  await abrirPasso(1); await p.fill('#instrutor', 'Instrutor final'); await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+  assert.equal((await ler()).dados.instrutor.nome, 'Instrutor final');
+
+  // 4. A organização só mexeu no pagamento: não há o que escolher, é salvar de novo.
+  await p.fill('#patrao', 'Patrão com pagamento no meio');
+  let i = await ler(); assert.equal((await req(url + '/pagamento', 'POST', { situacao: 'isento', versao: i.versao }, coord)).status, 200);
+  await p.click('#salvar'); await aviso('salve de novo');
+  assert.equal(await p.locator('#conflito').count(), 0); assert.equal(await p.inputValue('#patrao'), 'Patrão com pagamento no meio');
+  await p.click('#salvar'); await p.waitForSelector('#mensagem.sucesso');
+
+  // 5. Sem nada digitado, outra ação em conflito traz a versão salva para a tela.
+  await outra(d => { d.patrao.nome = 'Patrão visto na outra tela'; });
+  await abrirPasso(6); await p.click('#enviar'); await aviso('versão atual');
+  await abrirPasso(1); assert.equal(await p.inputValue('#patrao'), 'Patrão visto na outra tela');
+  // O mesmo nome nas duas sessões também não pede escolha (espaço no fim não conta: o servidor tira).
+  await p.fill('#instrutor', 'Instrutor combinado ');
+  await outra(d => { d.instrutor.nome = 'Instrutor combinado'; });
+  await p.click('#salvar'); await p.waitForFunction(() => document.querySelector('#instrutor').value === 'Instrutor combinado');
+  assert.equal(await p.locator('#conflito').count(), 0);
+
+  // 6. A outra sessão enviou: aqui não dá mais para salvar, mas o que foi digitado aparece antes de sair.
+  await p.fill('#patrao', 'Patrão que não coube');
+  i = await ler(); assert.equal((await req(url + '/enviar', 'POST', { versao: i.versao }, e.token)).status, 200);
+  await p.click('#salvar'); await p.waitForSelector('#conflito');
+  assert.match(await p.textContent('#conflito'), /não foi salvo[\s\S]*Patrão que não coube/);
+  assert.equal(await p.locator('#salvar').count() + await p.locator('#ficar-digitado').count(), 0);
+  await p.click('#usar-salvo');
+  assert.equal(await p.inputValue('#patrao'), 'Patrão visto na outra tela'); assert.equal(await p.locator('#conflito').count(), 0);
+  assert.deepEqual(erros.filter(x => !/status of 503/.test(x)), []);
+  await ctx.close();
+});
+
+// Auditoria da23173, achado 11: qualquer ação que redesenhava a tela trocava a mensagem em escrita pela sugestão automática.
+test('Achado 11 (tela 18): a mensagem à entidade que está sendo escrita sobrevive ao pagamento, à troca de inscrição e ao erro', { timeout: 120000 }, async t => {
+  const { base, req, coord, abrir, novaEntidade } = await iniciar(t);
+  await abrir();
+  const enviada = async (nome, conta, doc) => {
+    const e = await novaEntidade(nome, conta);
+    let i = (await req('/api/fase3/inscricoes', 'POST', { modalidade: 'dancas_tradicionais', categoria: 'adulta' }, e.token)).dados;
+    i = (await req('/api/fase3/inscricoes/' + i.id, 'PUT', { dados: dadosValidos(4, doc), versao: i.versao }, e.token)).dados;
+    i = (await req('/api/fase3/inscricoes/' + i.id + '/enviar', 'POST', { versao: i.versao }, e.token)).dados;
+    return { ...e, nome, id: i.id, ler: async () => (await req('/api/fase3/inscricoes/' + i.id, 'GET', undefined, coord)).dados };
+  };
+  const a = await enviada('CTG Mensagem A fictício', 'mensa', 700), b = await enviada('CTG Mensagem B fictício', 'mensb', 750);
+  const { p, ctx, erros } = await pagina(base, '/fase3/inscricoes', 'coord', PIN_COORD);
+  const msg = () => p.inputValue('#mensagem-entidade');
+  // Toca na linha e espera a análise dela: até a resposta chegar, a tela ainda mostra a inscrição anterior.
+  const linha = async x => { await p.click(`tr[data-inscricao="${x.id}"]`); await p.waitForFunction(n => document.querySelector('#analise h2')?.textContent.startsWith(n), x.nome); };
+  await linha(a);
+  const sugerida = await msg(); assert.match(sugerida, /Pagamento/, 'começa com a sugestão da conferência');
+
+  // Texto escrito à mão: fica igual depois de confirmar o pagamento, e a tela avisa que a conferência mudou.
+  const escrita = 'Patrão, falta a foto do cartão do segundo peão. Reenvie até sexta.';
+  await p.fill('#mensagem-entidade', escrita);
+  await p.route('**/api/fase3/gestao', r => r.fulfill({ status: 503, body: '' }), { times: 1 }); // o pagamento vale, mas a recarga falha
+  await p.click('[data-pagamento=confirmado]'); await p.waitForSelector('#mensagem.erro');
+  assert.match(await p.textContent('#mensagem'), /^Pagamento: pago · R\$\s380,00\. A tela não foi atualizada: Servidor indisponível/); assert.equal(await msg(), escrita);
+  await linha(a); await p.waitForSelector('#sugestao-mudou');
+  assert.equal(await msg(), escrita);
+  // Outra inscrição tem a própria mensagem; ao voltar, o rascunho está lá.
+  await linha(b); assert.equal(await msg(), sugerida);
+  // Sem nada escrito, a caixa acompanha a conferência: o pagamento confirmado sai da sugestão.
+  await p.click('[data-pagamento=confirmado]'); await p.waitForSelector('#mensagem.sucesso'); assert.doesNotMatch(await msg(), /Pagamento/);
+  assert.equal(await p.locator('#sugestao-mudou').count(), 0);
+  await linha(a); assert.equal(await msg(), escrita);
+  // Recusa do servidor (texto curto demais) também não troca o que foi escrito.
+  await p.fill('#mensagem-entidade', 'oi'); await p.click('#devolver'); await p.waitForSelector('#mensagem.erro'); assert.equal(await msg(), 'oi');
+  // Devolvida: vai o texto escrito, e a próxima análise começa da sugestão, sem o rascunho antigo.
+  await p.fill('#mensagem-entidade', escrita); await p.click('#devolver'); await p.waitForSelector('#mensagem.sucesso');
+  let i = await a.ler(); assert.deepEqual([i.situacao, i.mensagem], ['pendencia', escrita]); assert.equal(await msg(), '');
+  assert.equal((await req('/api/fase3/inscricoes/' + a.id + '/enviar', 'POST', { versao: i.versao }, a.token)).status, 200);
+  await linha(b); await linha(a); assert.match(await p.textContent('#analise'), /em análise/); assert.notEqual(await msg(), escrita);
+
+  // Quem prefere recomeça da sugestão atual com um toque.
+  await p.fill('#mensagem-entidade', 'Rascunho antes de reabrir o pagamento.'); await p.click('[data-pagamento=pendente]'); await p.waitForSelector('#mensagem.sucesso');
+  await p.click('#usar-sugestao'); assert.match(await msg(), /Pagamento/); assert.equal(await p.locator('#sugestao-mudou').count(), 0);
+
+  // Outra pessoa da organização devolveu antes: a mensagem não segue, mas continua na tela para ser copiada.
+  await p.fill('#mensagem-entidade', 'Texto que chegou tarde demais.');
+  i = await a.ler(); assert.equal((await req('/api/fase3/inscricoes/' + a.id + '/devolver', 'POST', { mensagem: 'Devolvida pela outra pessoa.', versao: i.versao }, coord)).status, 200);
+  await p.click('#devolver'); await p.waitForSelector('#mensagem.erro');
+  assert.equal(await msg(), 'Texto que chegou tarde demais.'); assert.match(await p.textContent('#mensagem-nao-enviada'), /não foi enviado/);
+  // Reenviada, a análise nova começa da sugestão: o texto ficou com o envio anterior.
+  i = await a.ler(); assert.equal((await req('/api/fase3/inscricoes/' + a.id + '/enviar', 'POST', { versao: i.versao }, a.token)).status, 200);
+  await linha(b); await linha(a); assert.match(await p.textContent('#analise'), /em análise/); assert.notEqual(await msg(), 'Texto que chegou tarde demais.');
+
+  // O rascunho não passa para quem entrar depois nesta mesma página.
+  await p.fill('#mensagem-entidade', 'Rascunho de quem saiu.');
+  await p.click('#sair'); await p.waitForFunction(() => /revogada no servidor/.test(document.querySelector('#login-aviso')?.textContent ?? ''));
+  await entrar(p, 'coord', PIN_COORD); await linha(a); assert.notEqual(await msg(), 'Rascunho de quem saiu.');
+  assert.deepEqual(erros.filter(x => !/status of 503/.test(x)), []);
+  await ctx.close();
 });
 
 test('Tela 19: abrir a ordem, sortear, desfazer com motivo, publicar; a entidade vê a posição; ata e telão', { timeout: 120000 }, async t => {

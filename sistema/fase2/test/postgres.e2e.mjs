@@ -15,10 +15,13 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { openPostgres } = await import('../../fase1/src/postgres-db.js');
   const { prepararPostgres } = await import('../scripts/fixture-postgres-fase2.mjs');
   const { pg } = await import('../../fase1/scripts/postgres-fixture.mjs');
-  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, cronometroVisto } = await import('./apoio.js');
+  const { iniciar, novaApresentacao, enviarTodas, configRodeio, dados, dancou, cronometroVisto, pins, SEGREDO } = await import('./apoio.js');
+  const { createApp } = await import('../../fase1/src/server.js');
+  const { esquecerConta } = await import('../../fase1/src/limite-login.js');
   const { adaptarBanco, instalarFase2 } = await import('../src/esquema.js');
   const { transaction } = await import('../../fase1/src/fase1-db.js');
   const { verificarSchemaFase2 } = await import('../src/esquema-pg.js');
+  const { ate, sessaoPsql } = await import('./disputa-pg.js');
 
   const amb = prepararPostgres();
   after(() => amb.limpar());
@@ -284,6 +287,66 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     falha("UPDATE w9_fase2.f2_tpo_decisao SET decisao='afastar'", 'W9 fase 2'); falha('DELETE FROM w9_fase2.f2_tpo_decisao', 'W9 fase 2'); falha('TRUNCATE w9_fase2.f2_tpo_decisao', 'W9 fase 2');
     pg('-c', `INSERT INTO w9_fase2.f2_tablado(id,evento_id,apresentacao_id,ciclo,acao,justificativa,usuario_id,em) VALUES('canc','demo','${m.id}',2,'cancelar','m','${id('coord')}','x')`);
     falha(ins({}), 'exige o encerramento vigente');
+  });
+
+  test('Auditoria da23173 (06): outra gravação em curso → a fase 2 espera a vez e, persistindo, avisa com 503 sem gravar nada', { timeout: 60000 }, async t => {
+    pg('-c', 'DELETE FROM w9_avaliacao.tentativa_login');
+    const env = await iniciar(t, { banco: { db: abrir(), dir: mkdtempSync(join(tmpdir(), 'w9-f2pg-ocupado-')) } });
+    const m = await novaApresentacao(env, 'Grupo da disputa PostgreSQL');
+    const iniciarTablado = () => env.req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'iniciar' }, env.tokens.coord);
+    const gravados = () => pg('-c', `SELECT count(*) FROM w9_fase2.f2_tablado WHERE apresentacao_id='${m.id}'`);
+    // Outra conexão com a vez do escritor único: o mesmo bloqueio que o runtime pede antes de gravar.
+    const outra = sessaoPsql(); t.after(() => outra.matar());
+    await outra.executar('SELECT pg_advisory_lock(146337825, 8);');
+
+    const t0 = performance.now(), recusado = await iniciarTablado(), espera = performance.now() - t0;
+    assert.equal(recusado.status, 503, 'antes da correção: 500 "Erro interno" em 9 ms');
+    assert.equal(recusado.dados.codigo, 'W9_FASE2_BANCO_OCUPADO'); assert.match(recusado.dados.erro, /nada foi gravado, tente de novo/);
+    assert.equal(recusado.headers.get('retry-after'), '2'); assert.ok(espera >= 1400, 'aguardou ' + espera.toFixed(0) + ' ms');
+    assert.equal(gravados(), '0');
+
+    // A vez sai durante a espera: o pedido é atendido uma vez e o cronômetro começa na chegada do pedido, não na liberação do banco.
+    const marca = pg('-c', 'SELECT clock_timestamp()'), pedido = iniciarTablado();
+    await ate(() => pg('-c', `SELECT count(*) FROM pg_stat_activity WHERE usename='${amb.papel.user}' AND query='ROLLBACK' AND query_start>'${marca}'`) !== '0', 1300, 'pedido esperando a vez');
+    const liberou = Date.now(); await outra.fechar();
+    const aceito = await pedido;
+    assert.equal(aceito.status, 201, JSON.stringify(aceito.dados)); assert.equal(gravados(), '1');
+    assert.ok(Date.parse(aceito.dados.em) <= liberou, 'início ' + (Date.parse(aceito.dados.em) - liberou) + ' ms depois da liberação');
+    assert.equal((await env.req('/api/fase2/tablado/' + m.id, 'POST', { acao: 'cancelar', ciclo: 1, justificativa: 'Fim do ensaio' }, env.tokens.coord)).status, 201);
+
+    // Com o banco fora do ar o aviso é outro, na gravação e na leitura (antes também era 500 "Erro interno").
+    pg('-c', `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename='${amb.papel.user}'`);
+    await ate(() => pg('-c', `SELECT count(*) FROM pg_stat_activity WHERE usename='${amb.papel.user}'`) === '0', 5000, 'conexões do sistema encerradas');
+    for (const r of [await iniciarTablado(), await env.req('/api/fase2/coordenacao', 'GET', null, env.tokens.coord)])
+      assert.deepEqual([r.status, r.dados.codigo], [503, 'W9_FASE2_BANCO_INDISPONIVEL'], JSON.stringify(r.dados));
+  });
+
+  test('Auditoria da23173 (07) em PostgreSQL: PIN errado de um terceiro não trava a conta, a espera cresce e o PIN novo libera', async t => {
+    pg('-c', 'DELETE FROM w9_avaliacao.tentativa_login');
+    const db = abrir();
+    const app = createApp({ db, secret: SEGREDO, proxyConfiavel: true });
+    await new Promise(r => app.listen(0, '127.0.0.1', r));
+    t.after(async () => { await new Promise(r => app.close(r)); db.close(); pg('-c', 'DELETE FROM w9_avaliacao.tentativa_login'); });
+    const entrar = async (pin, de) => {
+      const r = await fetch('http://127.0.0.1:' + app.address().port + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': de }, body: JSON.stringify({ evento: 'demo', login: 'coord', pin }) });
+      await r.arrayBuffer();
+      return [r.status, Number(r.headers.get('retry-after'))];
+    };
+    const passar = ms => transaction(db, () => db.prepare('UPDATE tentativa_login SET desde=desde-?').run(ms));
+    const TERCEIRO = '203.0.113.7', DONO = '198.51.100.9';
+    for (let i = 0; i < 5; i++) assert.equal((await entrar('000000', TERCEIRO))[0], 401);
+    let [status, espera] = await entrar(pins[2], TERCEIRO);
+    assert.equal(status, 429); assert.ok(espera > 20 && espera <= 30, 'espera ' + espera);
+    assert.equal((await entrar(pins[2], DONO))[0], 200);
+    passar(30_000);
+    assert.equal((await entrar('000000', TERCEIRO))[0], 401);
+    [status, espera] = await entrar(pins[2], TERCEIRO);
+    assert.equal(status, 429); assert.ok(espera > 50 && espera <= 60, 'espera ' + espera);
+    for (let n = 0; n < 24; n++) assert.equal((await entrar('000000', '203.0.113.' + (100 + Math.floor(n / 5))))[0], 401); // com as 6 acima, 30
+    assert.equal((await entrar(pins[2], '192.0.2.50'))[0], 429, '30 falhas somadas: endereço novo espera');
+    assert.equal((await entrar(pins[2], DONO))[0], 200, 'onde a conta já entrou, não');
+    transaction(db, () => esquecerConta(db, 'demo', 'coord'));
+    assert.equal((await entrar(pins[2], TERCEIRO))[0], 200);
   });
 
   test('Auditoria da23173 (03): PostgreSQL cai e o servidor integrado sai com erro; o processo seguinte atende sem repetir gravação', { timeout: 120000 }, async t => {

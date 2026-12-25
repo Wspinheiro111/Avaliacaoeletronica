@@ -16,7 +16,7 @@ import { MODALIDADES } from '../../fase2/src/rodeio.js';
 import { fail, ensure } from './erros.js';
 import { coordenacao, configVigente } from './inscricao.js';
 import { instanteValido } from './conferencia.js';
-import { sha256, compromissoCurto, horarioPrevisto, validarRegras, proximaPosicao, lerOrdemImportada, REGRAS_PADRAO } from './sorteio.js';
+import { sha256, compromissoCurto, horarioPrevisto, validarRegras, proximaPosicao, refazerRegiao, lerOrdemImportada, REGRAS_PADRAO } from './sorteio.js';
 
 export const CODIGO_PARTICIPANTES = 'W9_FASE3_PARTICIPANTES_MUDARAM';
 const CODIGO_CONFLITO = 'W9_FASE3_CONFLITO';
@@ -257,7 +257,8 @@ export function desfazerUltimo(db, u, ordemId, b, segundo) {
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
 }
 
-// Troca duas posições já colocadas, por decisão da coordenação (o que não coube nas regras), com motivo na ata.
+// Troca duas posições já colocadas, por decisão da coordenação (o que não coube nas regras), com motivo na ata. O alerta de mesma
+// região é refeito para as duas e para quem vem logo depois delas (auditoria da23173, 09).
 export function trocarPosicoes(db, u, ordemId, b, segundo) {
   coordenacao(u);
   const o = linhaOrdem(db, u, ordemId); exigirVersao(o, b?.versao); exigirAberta(o);
@@ -266,10 +267,18 @@ export function trocarPosicoes(db, u, ordemId, b, segundo) {
   const lista = posicoes(db, o.id), pa = lista.find(p => p.posicao === b.a), pb = lista.find(p => p.posicao === b.b);
   ensure(pa && pb && b.a !== b.b, 400, 'Escolha duas posições já colocadas');
   const nota = (x, outra) => (x.regra === '—' ? '' : x.regra + '; ') + 'trocada com o nº ' + outra + ' pela coordenação';
-  db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=? AND posicao IN (?,?)').run(o.id, b.a, b.b);
-  const ins = db.prepare('INSERT INTO f3_ordem_posicao(ordem_id,posicao,inscricao_id,origem,sorteio_n,regra,alerta) VALUES(?,?,?,?,?,?,0)');
-  ins.run(o.id, b.a, pb.inscricao_id, pb.origem, pb.sorteio_n, nota(pb, b.b).slice(0, 500));
-  ins.run(o.id, b.b, pa.inscricao_id, pa.origem, pa.sorteio_n, nota(pa, b.a).slice(0, 500));
+  const trocadas = [{ ...pb, posicao: b.a, regra: nota(pb, b.b) }, { ...pa, posicao: b.b, regra: nota(pa, b.a) }];
+  let mudam = trocadas.map(p => ({ ...p, alerta: false }));
+  // A regra da mesma região é do sorteio; na ordem oficial do MTG o sistema não confere região.
+  if (o.modo === 'sorteio') {
+    const regiao = new Map(all(db, 'SELECT i.id, e.regiao FROM f3_inscricao i JOIN f3_entidade e ON e.id=i.entidade_id WHERE i.evento_id=?', o.evento_id).map(r => [r.id, r.regiao]));
+    const nova = [...lista.filter(p => p !== pa && p !== pb), ...trocadas].map(p => ({ ...p, regiao: regiao.get(p.inscricao_id) }));
+    mudam = refazerRegiao(nova, [b.a, b.b], JSON.parse(o.regras));
+  }
+  const del = db.prepare('DELETE FROM f3_ordem_posicao WHERE ordem_id=? AND posicao=?');
+  const ins = db.prepare('INSERT INTO f3_ordem_posicao(ordem_id,posicao,inscricao_id,origem,sorteio_n,regra,alerta) VALUES(?,?,?,?,?,?,?)');
+  for (const p of mudam) del.run(o.id, p.posicao);
+  for (const p of mudam) ins.run(o.id, p.posicao, p.inscricao_id, p.origem, p.sorteio_n, p.regra.slice(0, 500), p.alerta ? 1 : 0);
   avancar(db, o);
   registrar(db, u, o.id, 'trocar', { a: b.a, b: b.b, motivo: b.motivo.trim(), segundo: s2 });
   return apresentar(db, linhaOrdem(db, u, o.id), { comRegistro: true });
