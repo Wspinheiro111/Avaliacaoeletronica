@@ -223,11 +223,12 @@ export const CORRECAO_MAX_SEGUNDOS = 3 * 3600;
 // toques: último toque de cada pessoa em cada apresentação, só na memória do servidor (Map). Não encerra nada e não é registro: se o
 // servidor reiniciar entre o toque e a confirmação, o encerramento sai com ressalva.
 const chaveToque = (u, apresentacaoId) => [u.evento_id, u.id, apresentacaoId].join('\u0000');
-export function acaoTablado(db, u, apresentacaoId, b, toques = new Map()) {
+// agora: hora em que o pedido chegou ao servidor. Com o banco ocupado, a gravação pode sair até 1,5 s depois; vale a chegada.
+export function acaoTablado(db, u, apresentacaoId, b, toques = new Map(), agora = Date.now()) {
   exigirEsquema(db); coordenacao(u);
   const m = manifestoDoEvento(db, u.evento_id, apresentacaoId);
   ensure(b && ['iniciar', 'tocar', 'encerrar', 'cancelar', 'corrigir', 'retomar'].includes(b.acao), 400, 'Ação de tablado inválida');
-  const t = tabladoDoEvento(db, u.evento_id), atual = t.get(m.id), agora = Date.now();
+  const t = tabladoDoEvento(db, u.evento_id), atual = t.get(m.id);
   const emCurso = [...t.entries()].find(([, x]) => x.inicio && !x.fim && !x.cancelado);
   const encerrada = !!atual?.fim && !atual.cancelado;
   const gravar = (acao, ciclo, justificativa = null, emMs = agora, extra = {}) => {
