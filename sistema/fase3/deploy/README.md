@@ -59,29 +59,33 @@ o mesmo, e a versão antiga não avisa da diferença:
 |---|---|
 | Rascunho com desconto fora das opções, como 0,030 | O campo abre vazio, e **salvar ou enviar a ficha é recusado** ("Ocorrência de indumentária inválida"). O valor original continua no banco |
 | Rascunho com o desconto em branco | O campo abre com **0,050 já escolhido**. Salvar ou enviar grava esse desconto, que ninguém informou |
-| Ficha enviada, com desconto fora das opções | A nota e a conferência não mudam; só o campo aparece vazio. Se ela estiver reaberta, **reconfirmar é recusado** e o grupo fica sem total. Não a devolva nem reabra lá |
+| Ficha reaberta, com desconto fora das opções | **Reconfirmar é recusado**, e o grupo fica sem total até a versão nova voltar |
+| Ficha enviada, com desconto fora das opções | A nota e a conferência não mudam; só o campo aparece vazio. Não a devolva nem reabra lá |
 
-1. Com o sistema no ar, peça a quem avalia Indumentária que preencha os descontos em branco, salve os rascunhos e reconfirme as fichas
-   reabertas. O passo 2 não mostra estas fichas, nem o que não foi salvo, que fica só no navegador de cada um.
-2. Pare o app e rode o comando abaixo, que só lê o banco. Ele mostra os rascunhos dos dois primeiros casos, com o valor original. Guarde o
+1. Com o sistema ainda no ar, peça a quem avalia Indumentária que preencha os descontos em branco, salve os rascunhos e reconfirme as fichas
+   reabertas. O que não foi salvo fica só no navegador de cada um, e o passo 2 não mostra.
+2. Pare o app e rode o comando abaixo, que só lê o banco. Ele mostra o que sobrou dos três primeiros casos, com o valor original. Guarde o
    resultado; `(0 rows)` quer dizer que não há nada a conferir.
-3. Feita a volta, entregue a cada avaliador a parte dele, antes que ele abra a ficha. Quem decide é o avaliador: escolher uma das opções, ou
-   deixar o rascunho sem salvar até a versão nova voltar, quando o valor original aparece de novo. Ninguém escolhe outro valor só para a
-   tela aceitar.
+3. Feita a volta, entregue a cada avaliador a parte dele, antes que ele abra a ficha. No rascunho, quem decide é o avaliador: escolher uma
+   das opções, ou não salvar até a versão nova voltar, quando o valor original aparece de novo. Ninguém escolhe outro valor só para a tela
+   aceitar. A ficha reaberta só se reconfirma na versão nova: antes da volta, se ainda der para ligar o app, ou depois que ela voltar.
 
 ```
 docker compose run --rm --no-deps -T importar-fase3 sh -c 'PGPASSWORD="$(cat "$W9_DADOS/admin.pw")" exec psql -X -v ON_ERROR_STOP=1' <<'SQL'
-SELECT e.nome AS evento, u.nome AS avaliador, g.nome AS grupo, o->>'participante' AS participante, o->>'descritivo' AS motivo,
-       COALESCE(o->>'valor', 'em branco') AS desconto
+SELECT e.nome AS evento, u.nome AS avaliador, g.nome AS grupo, CASE WHEN a.id IS NULL THEN 'rascunho' ELSE 'reaberta' END AS ficha,
+       o->>'participante' AS participante, o->>'descritivo' AS motivo, COALESCE(o->>'valor', 'em branco') AS desconto
   FROM w9_avaliacao.planilha p
+  LEFT JOIN w9_fase2.f2_reabertura a ON a.escala_id = p.escala_id
+       AND NOT EXISTS (SELECT 1 FROM w9_fase2.f2_ficha_versao n WHERE n.reabertura_id = a.id)
+  LEFT JOIN w9_fase2.f2_ficha_versao v ON v.escala_id = p.escala_id AND v.versao = a.versao_anterior
   JOIN w9_avaliacao.escala s ON s.id = p.escala_id AND s.quesito = 'indumentaria'
   JOIN w9_avaliacao.evento e ON e.id = s.evento_id
   JOIN w9_avaliacao.regulamento r ON r.id = e.regulamento_id
   JOIN w9_avaliacao.usuario u ON u.id = s.usuario_id
   JOIN w9_avaliacao.grupo g ON g.id = s.grupo_id
-  CROSS JOIN LATERAL jsonb_array_elements(p.dados::jsonb->'fiscalizacao') AS o
- WHERE p.status = 'rascunho' AND NOT (r.config::jsonb->'indumentaria'->'pesosFiscalizacao') @> (o->'valor')
- ORDER BY 1, 2, 3, 4;
+  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.payload::jsonb->'dados', p.dados::jsonb)->'fiscalizacao') AS o
+ WHERE (p.status = 'rascunho' OR a.id IS NOT NULL) AND NOT (r.config::jsonb->'indumentaria'->'pesosFiscalizacao') @> (o->'valor')
+ ORDER BY 1, 2, 3, 4, 5;
 SQL
 ```
 

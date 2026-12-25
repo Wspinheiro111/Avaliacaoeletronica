@@ -210,14 +210,14 @@ O rascunho com o desconto **em branco** abre com 0,050 já escolhido, e salvar o
 enviada com desconto fora da lista, se estiver reaberta, não pode ser reconfirmada lá: o grupo fica sem total.
 
 O procedimento de volta (`fase3/deploy/README.md`, "Voltar atrás") agora começa por aí. Antes da volta, quem avalia preenche os descontos em
-branco e reconfirma as fichas reabertas, e um comando que só lê o banco lista os rascunhos que sobraram dos dois casos, com o valor original,
-para o avaliador conferir. Ele também passou a dizer que, para voltar a uma versão que usa o mesmo banco, bastam um backup e publicar a
-anterior, sem reverter nem restaurar nada.
+branco e reconfirma as fichas reabertas. Um comando que só lê o banco lista o que sobrou dos três casos, com o valor original, para o
+avaliador conferir; na ficha reaberta, o valor é o da última versão assinada. O procedimento também passou a dizer que, para voltar a uma
+versão que usa o mesmo banco, bastam um backup e publicar a anterior, sem reverter nem restaurar nada.
 
-**Provas.** Os testes novos perceberam os 16 defeitos colocados de propósito numa cópia, um de cada vez. A volta inteira foi ensaiada com
+**Provas.** Os testes novos perceberam os 19 defeitos colocados de propósito numa cópia, um de cada vez. A volta inteira foi ensaiada com
 Docker, as imagens oficiais e o `compose.vps.yml`, com os comandos como estão no procedimento: `da23173`, `8f9b0bd`, `c07deb0`, de volta à
-`8f9b0bd` e de novo à `c07deb0`. O valor original dos rascunhos continuou no banco e reapareceu no fim, a ficha enviada conferiu nas duas
-versões, e a decisão de TPO não se perdeu.
+`8f9b0bd` e de novo à `c07deb0`. O valor original dos rascunhos continuou no banco e reapareceu no fim. A ficha reaberta foi recusada na
+versão anterior e reconfirmada quando a nova voltou. A ficha enviada conferiu nas duas versões, e a decisão de TPO não se perdeu.
 
 **Testes.** `fase2/test/postgres.e2e.mjs`, `fase3/test/postgres.e2e.mjs` (roda o comando do procedimento como está escrito) e
 `fase3/test/volta.test.js`.

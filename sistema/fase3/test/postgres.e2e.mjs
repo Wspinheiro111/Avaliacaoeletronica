@@ -128,13 +128,16 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     await ensaiarQueda(t, { entrada: fileURLToPath(new URL('../src/servidor.js', import.meta.url)), dsn: amb.dsn, segredo: amb.segredo, papel: amb.papel.user, pg });
   });
 
-  // Ressalva P3-DA23-07: a versão anterior à c07deb0 não mostra como foi gravado o desconto de pilcha fora das opções dela, ou em branco. O README
-  // manda guardar esses rascunhos antes da volta. Aqui roda o comando COMO ESTÁ NO README, com um `docker` de mentira que executa o psql nesta
-  // máquina, sobre fichas gravadas pela API de agora.
-  test('P3-DA23-07: antes da volta, o comando do README mostra, com o valor original, só os rascunhos de pilcha que a versão anterior não mostra', async t => {
+  // Ressalva P3-DA23-07: a versão anterior à c07deb0 não mostra como foi gravado o desconto de pilcha fora das opções dela, ou em branco, e recusa a
+  // ficha que o tem. O README manda guardar esses valores antes da volta. Aqui roda o comando COMO ESTÁ NO README, com um `docker` de mentira que
+  // executa o psql nesta máquina, sobre fichas gravadas pela API de agora.
+  test('P3-DA23-07: antes da volta, o comando do README mostra, com o valor original, só os rascunhos e as fichas reabertas que a versão anterior recusa ou muda', async t => {
     const amb = prepararPostgres(); t.after(() => amb.limpar());
-    const dir = mkdtempSync(join(tmpdir(), 'w9-f3pilcha-')), env = await iniciar(t, { banco: { db: openPostgres(amb.dsn), dir } }), { req, tokens } = env;
-    assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, tokens.coord)).status, 200);
+    // Quem devolve a ficha a reabrir: um revisor de Indumentária, que o apoio dos testes não cria.
+    pg('-c', "INSERT INTO w9_avaliacao.usuario(id,evento_id,nome,login,hash,perfil,quesito) SELECT 'rev-ind',evento_id,'Revisor indumentaria','rev-ind',hash,perfil,'indumentaria' FROM w9_avaliacao.usuario WHERE id='rev-harmonia'");
+    const dir = mkdtempSync(join(tmpdir(), 'w9-f3pilcha-')), env = await iniciar(t, { banco: { db: openPostgres(amb.dsn), dir } }), { req, tokens } = env, revisor = await env.login('rev-ind');
+    const config = configRodeio(); config.quesitos.indumentaria.revisor = true;
+    assert.equal((await req('/api/fase2/configuracao', 'PUT', { versao: 0, config }, tokens.coord)).status, 200);
     const gravar = async (grupo, pecas, { enviada = false, quesito = 'indumentaria' } = {}) => {
       const m = await novaApresentacao(env, grupo), s = m.esperado.find(x => x.quesito === quesito);
       const ficha = { ...dados(quesito), ...(quesito === 'indumentaria' ? { estadoFiscalizacao: pecas.length ? 'desconto' : 'zero', fiscalizacao: pecas.map(([participante, descritivo, valor]) => ({ participante, descritivo, valor })) } : {}) };
@@ -142,12 +145,26 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
         const r = await req('/api/planilhas/' + s.id + (enviada ? '/enviar' : ''), enviada ? 'POST' : 'PUT', { versao, dados: corpo, manifesto_hash: m.hash, ...(enviada ? { requisicao: randomBytes(16).toString('hex') } : {}) }, tokens[s.usuario_id]);
         assert.equal(r.status, 200, JSON.stringify(r.dados));
       };
-      await salvar(0); return { ficha, salvar };
+      await salvar(0); return { m, s, ficha, salvar };
+    };
+    // Devolvida pelo revisor e reaberta pela coordenação; quem avaliou assina de novo com as mesmas peças ou, pela API, com outras.
+    const reabrir = async ({ m, s, ficha }) => {
+      const { versao } = (await req('/api/fase2/revisao/' + m.id, 'GET', null, revisor)).dados;
+      const d = await req(`/api/fase2/revisao/${m.id}/acoes`, 'POST', { versao, acao: 'devolver', escala_id: s.id, texto: 'Rever a pilcha' }, revisor); assert.equal(d.status, 201, JSON.stringify(d.dados));
+      const r = await req(`/api/fase2/apresentacoes/${m.id}/reabrir`, 'POST', { escala_id: s.id, fundamento: 'erro_formal_preenchimento', motivo: 'Conferir a pilcha' }, tokens.coord); assert.equal(r.status, 201, JSON.stringify(r.dados));
+      return async (fiscalizacao = ficha.fiscalizacao) => {
+        const n = await req(`/api/fase2/reaberturas/${r.dados.id}/enviar`, 'POST', { versao: r.dados.versao_anterior, dados: { ...ficha, fiscalizacao }, manifesto_hash: m.hash, requisicao: randomBytes(16).toString('hex') }, tokens[s.usuario_id]);
+        assert.equal(n.status, 200, JSON.stringify(n.dados));
+      };
     };
     const misto = await gravar('Grupo misto', [['07', 'Lenço; nó errado', .03], ['14', 'Bota', .05], ['21', 'Guaiaca', null]]);
     await gravar('Grupo só com opções antigas', [['01', 'a', .05], ['02', 'b', .1], ['03', 'c', .2], ['04', 'd', .5]]);
     await gravar('Grupo com o máximo', [['05', 'Sem pilcha', 2]]); await gravar('Grupo sem desconto', []); await gravar('Grupo de outro quesito', [], { quesito: 'musica' });
     await gravar('Grupo já enviado', [['33', 'Bombacha', .03]], { enviada: true });
+    const assinarReaberta = await reabrir(await gravar('Grupo reaberto', [['41', 'Chapéu', .07], ['42', 'Colete', .1]], { enviada: true }));
+    // Assinada com 0,050, corrigida para 0,080 e reaberta de novo: o que está em vigor é o 0,080.
+    const corrigida = await gravar('Grupo corrigido', [['51', 'Faixa', .05]], { enviada: true }), corrigir = await reabrir(corrigida), peca = [{ ...corrigida.ficha.fiscalizacao[0], valor: .08 }];
+    await corrigir(peca); const assinarCorrigida = await reabrir(corrigida);
 
     const README = readFileSync(new URL('../deploy/README.md', import.meta.url), 'utf8');
     const [comando, ...outros] = [...README.matchAll(/```\n([\s\S]*?)```/g)].map(b => b[1]).filter(b => b.includes('pesosFiscalizacao')); assert.equal(outros.length, 0);
@@ -160,13 +177,15 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
       return r.stdout.trim().split('\n').map(l => l.split('|').map(c => c.trim()));
     };
     const [titulos, , ...linhas] = listar();
-    assert.deepEqual(titulos, ['evento', 'avaliador', 'grupo', 'participante', 'motivo', 'desconto']);
-    const quem = [pg('-c', "SELECT nome FROM w9_avaliacao.evento WHERE id='demo'"), pg('-c', "SELECT nome FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='indumentaria'"), 'Grupo misto'];
-    assert.deepEqual(linhas, [[...quem, '07', 'Lenço; nó errado', '0.03'], [...quem, '21', 'Guaiaca', 'em branco'], ['(2 rows)']]);
+    assert.deepEqual(titulos, ['evento', 'avaliador', 'grupo', 'ficha', 'participante', 'motivo', 'desconto']);
+    const quem = [pg('-c', "SELECT nome FROM w9_avaliacao.evento WHERE id='demo'"), pg('-c', "SELECT nome FROM w9_avaliacao.usuario WHERE evento_id='demo' AND login='indumentaria'")];
+    const rascunhos = [['07', 'Lenço; nó errado', '0.03'], ['21', 'Guaiaca', 'em branco']].map(o => [...quem, 'Grupo misto', 'rascunho', ...o]);
+    assert.deepEqual(linhas, [[...quem, 'Grupo corrigido', 'reaberta', '51', 'Faixa', '0.08'], ...rascunhos, [...quem, 'Grupo reaberto', 'reaberta', '41', 'Chapéu', '0.07'], ['(4 rows)']]);
     // As opções fixas que o texto cita são as que o evento guarda no regulamento, e que a versão anterior mostra.
     const opcoes = JSON.parse(pg('-c', "SELECT config::jsonb->'indumentaria'->'pesosFiscalizacao' FROM w9_avaliacao.regulamento r JOIN w9_avaliacao.evento e ON e.regulamento_id=r.id WHERE e.id='demo'")).map(v => v.toFixed(3).replace('.', ','));
     assert.ok(README.includes(opcoes.slice(0, -1).join(', ') + ' ou ' + opcoes.at(-1)), opcoes.join(' '));
-    // Resolvidos os dois pelo avaliador, não sobra nada a conferir.
+    // Assinadas de novo as reabertas e resolvido o rascunho por quem avalia, não sobra nada a conferir.
+    await assinarReaberta(); await assinarCorrigida(peca); assert.deepEqual(listar().slice(2), [...rascunhos, ['(2 rows)']]);
     await misto.salvar(1, { ...misto.ficha, fiscalizacao: misto.ficha.fiscalizacao.map((o, i) => ({ ...o, valor: [.05, .05, .2][i] })) });
     assert.deepEqual(listar().slice(2), [['(0 rows)']]);
   });
