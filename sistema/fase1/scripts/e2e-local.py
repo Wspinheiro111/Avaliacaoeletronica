@@ -54,6 +54,20 @@ with tempfile.TemporaryDirectory(prefix='w9-e2e-') as td:
                     for n in range(11):cards.nth(n).locator('.estado').select_option('zero')
                     card=cards.nth(1);card.get_by_role('button',name='Adicionar ocorrência').click();card.locator('.peso').select_option('0.01');card.locator('.instrumento').fill('Violão');card.locator('.parte').fill('2');card.locator('.compasso').fill('12');card.locator('.descritivo').fill('Acorde trocado');page.locator('#parecer').fill('Parecer musical');page.locator('#salvar').click();expect(page.locator('#msg')).to_contain_text('Rascunho salvo');page.locator('#lista button').first.click();expect(page.locator('#parecer')).to_have_value('Parecer musical');send();expect(page.locator('#nota')).to_contain_text('0,990')
                 else:expect(page.locator('#enviar')).to_be_hidden();expect(page.locator('#nota')).to_contain_text('0,990')
+                # Mesa: a nota de quem avalia começa coberta, só aparece quando a pessoa toca e volta a ficar coberta ao abrir uma ficha.
+                nota=page.locator('#nota');cor=lambda:page.locator('#nota .valor-nota').evaluate('e=>getComputedStyle(e).color')
+                expect(nota).to_have_class('coberta');assert cor()=='rgba(0, 0, 0, 0)',cor()
+                page.get_by_role('button',name='Mostrar nota').click();expect(nota).not_to_have_class('coberta');assert cor()!='rgba(0, 0, 0, 0)'
+                page.locator('#lista button').first.click();expect(page.get_by_role('button',name='Mostrar nota')).to_be_visible();expect(nota).to_have_class('coberta')
+                # Letra maior: guardada no aparelho só depois do toque, continua depois de recarregar e volta ao normal.
+                tamanho=lambda:page.evaluate('getComputedStyle(document.documentElement).fontSize')
+                assert tamanho()=='16px' and page.evaluate("localStorage.getItem('w9-letra')") is None
+                page.get_by_role('button',name='Aumentar a letra').click();assert tamanho()=='18px'
+                page.get_by_role('button',name='Aumentar a letra').click();assert tamanho()=='20px';expect(page.locator('#letraMaior')).to_be_disabled()
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                logout();page.reload();assert tamanho()=='20px';login('musica',pins[5])
+                for _ in range(2):page.get_by_role('button',name='Diminuir a letra').click()
+                assert tamanho()=='16px';expect(page.locator('#letraMenor')).to_be_disabled();page.evaluate("localStorage.removeItem('w9-letra')")
                 logout()
                 for j,q in [(6,'entrada'),(7,'saida'),(8,'indumentaria')]:
                     login(q,pins[j]);open_first(1)
@@ -68,6 +82,8 @@ with tempfile.TemporaryDirectory(prefix='w9-e2e-') as td:
                     expect(page.locator('#nota')).to_contain_text('9,500' if q=='indumentaria' else '8,797')
                     if q=='indumentaria':expect(page.locator('#nota')).to_contain_text('IND: −0,100')
                     logout()
+                login('coord',pins[2]);page.locator('#lista button').filter(has_text='enviada').first.click()
+                expect(page.locator('#nota')).to_contain_text('Nota enviada');expect(page.locator('#nota')).not_to_have_class('coberta');expect(page.locator('#verNota')).to_be_hidden();logout()
                 assert not errors, errors
                 page.close();print(f'E2E Chromium {width}x{height}: OK')
             browser.close()

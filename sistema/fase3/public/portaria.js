@@ -92,13 +92,13 @@ function conferencia() {
   const naoConfere = () => { manual = { nome: idt.cracha.nome, detalhe: 'Pessoa ou documento não confere com o crachá ' + idt.cracha.codigo + (idt.cracha.origem === 'digitado' ? ' (número digitado)' : '') }; identificando = null; desenhar(); $('#div-detalhe')?.focus(); };
   return h('div', { class: 'card', id: 'conferencia' },
     h('div', { class: 'linha' }, h('h2', {}, g.inscricao.entidade + ' · ' + (MODALIDADE[g.inscricao.modalidade] ?? g.inscricao.modalidade) + ' · ' + (ROTULO_CATEGORIA[g.inscricao.categoria] ?? g.inscricao.categoria)),
-      h('span', { class: 'grow' }), perfil !== 'coordenador' ? null : h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, '🪪 Imprimir crachás')),
+      h('span', { class: 'grow' }), perfil !== 'coordenador' ? null : h('a', { class: 'pill', href: '/fase3/crachas?inscricao=' + encodeURIComponent(g.inscricao.id) }, '🪪 Imprimir crachás')),
     // Reauditoria do PR #20, P3-020-01: emitir crachás é só da organização; a portaria vê o aviso para pedir a emissão.
     g.total ? null : perfil === 'coordenador'
       ? h('div', { class: 'aviso', id: 'grupo-sem-crachas' }, 'Grupo sem crachás. ', h('button', { type: 'button', class: 'sec', id: 'emitir-grupo', disabled: ocupado, onclick: () => acao(() => api('fase3/portaria/crachas', 'POST', { inscricao_id: g.inscricao.id }), r => r.emitidos + ' crachá(s) emitido(s).') }, 'Emitir crachás deste grupo'))
       : h('div', { class: 'aviso', id: 'grupo-sem-crachas' }, 'Grupo sem crachás. Peça à organização do evento que emita os crachás deste grupo antes de conferir.'),
     liberado ? null : h('form', { class: 'linha', id: 'form-ler', onsubmit: ler, style: 'margin:8px 0' }, campo, h('button', { type: 'submit', id: 'ler', disabled: ocupado }, 'Ler')),
-    idt && !liberado ? h('div', { class: idt.cracha.origem === 'digitado' ? 'aviso' : 'card', id: 'identificar', style: 'border:2px solid #1f4d3a' },
+    idt && !liberado ? h('div', { class: idt.cracha.origem === 'digitado' ? 'aviso' : 'card', id: 'identificar', style: 'border:2px solid #006931' },
       h('div', {}, h('b', { style: 'font-size:1.2em' }, idt.cracha.nome), ' · ' + idt.cracha.funcaoNome + ' · crachá ' + idt.cracha.codigo),
       h('div', { class: 'muted', 'data-origem': idt.cracha.origem }, idt.cracha.origem === 'qr' ? 'QR autenticado. Olhe a pessoa e o documento antes de confirmar.' : 'Número DIGITADO (sem QR autenticado): confira o documento com atenção; fica registrado como digitado.'),
       h('div', { class: 'acoes', style: 'margin-top:8px' },
@@ -130,12 +130,12 @@ function lateral() {
       g.origem_nao_identificada ? h('div', {}, h('span', {}, 'Origem da leitura não registrada (anterior ao QR autenticado)'), h('b', { id: 'origem-nao-identificada' }, String(g.origem_nao_identificada))) : null,
       h('div', {}, h('span', {}, 'Divergências abertas'), h('b', {}, String(abertas.length))),
       h('div', {}, h('span', {}, 'Substituições aprovadas'), h('b', {}, String(g.substituicoes)))),
-    ...g.divergencias.map(d => h('div', { class: 'card', 'data-divergencia': d.id, style: d.situacao === 'aberta' ? 'border:2px solid #c8562b' : '' },
+    ...g.divergencias.map(d => h('div', { class: 'card', 'data-divergencia': d.id, style: d.situacao === 'aberta' ? 'border:2px solid #c8201e' : '' },
       h('h2', {}, (d.situacao === 'aberta' ? '⚠ ' : '') + 'Divergência · ' + d.nome),
       h('div', { class: 'muted' }, (d.codigo ? d.codigo + ' · ' : '') + d.detalhe + ' · ' + dataHora(d.criado_em)),
       d.situacao === 'aberta' ? h('div', { style: 'display:grid;gap:8px;margin-top:8px' },
         h('div', { class: 'acoes' },
-          g.substituicoes && perfil === 'coordenador' ? h('a', { class: 'pill', href: '/fase3/substituicoes?inscricao=' + encodeURIComponent(g.inscricao.id), style: 'color:#1f4d3a;background:#e6efe9' }, 'Ver substituição') : null,
+          g.substituicoes && perfil === 'coordenador' ? h('a', { class: 'pill', href: '/fase3/substituicoes?inscricao=' + encodeURIComponent(g.inscricao.id) }, 'Ver substituição') : null,
           h('button', { type: 'button', class: 'sec', 'data-impedir': d.id, disabled: ocupado, onclick: () => decidir(d, 'impedir') }, 'Impedir entrada')),
         just(d),
         h('button', { type: 'button', 'data-liberar': d.id, disabled: ocupado, onclick: () => decidir(d, 'liberar') }, 'Liberar com justificativa'))
