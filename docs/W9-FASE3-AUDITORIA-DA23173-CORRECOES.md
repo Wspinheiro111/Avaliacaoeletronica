@@ -2,7 +2,7 @@
 
 Auditoria própria do sistema inteiro no commit `da23173468edd8868f20630548f9755d20f23f14`: 1 achado grave (P1), 4 moderados
 (P2) e 8 leves (P3). O Will autorizou em 22/12/2026 corrigir o grave e os quatro moderados em um PR rascunho, sem merge nem
-deploy. Os oito P3 continuam abertos.
+deploy. Os oito P3 ficaram para depois e estão em [achados leves](W9-FASE3-AUDITORIA-DA23173-ACHADOS-LEVES.md).
 
 O GPT auditou o commit `03a9957` no mesmo dia: 8,3, reprovado para merge, com o 05 aberto, um achado novo (P2-DA23-01) e ressalvas
 no 02, 03, 04 e na migração. O que mudou por causa disso está na [segunda rodada](#segunda-rodada-reauditoria-do-gpt). Em 24/12 ele
@@ -80,7 +80,7 @@ própria máquina, então o limite de 30 era do evento inteiro.
   ao endereço quando o login dá certo. Um login certo não apaga as falhas anteriores do endereço.
 - Insistir numa conta já travada não confere PIN e também não gasta o limite do endereço.
 - Limite por endereço: 100 falhas em 10 minutos, porque a rede do evento costuma sair por um endereço só. O limite por conta
-  continua em 5 falhas (o achado 07, P3, continua aberto).
+  mudou depois, no achado 07 (ver [achados leves](W9-FASE3-AUDITORIA-DA23173-ACHADOS-LEVES.md)).
 - Com `W9_PROXY_CONFIAVEL=1` o endereço é a última entrada de `X-Forwarded-For`, a que o proxy escreve. O cabeçalho só vale em
   conexão vinda da própria máquina, e a opção é recusada se o servidor escutar fora de loopback. Os dois `compose.vps.yml` ligam
   a opção; sem ela nada muda. IPv6 conta pelo prefixo /64.
