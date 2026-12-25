@@ -21,11 +21,14 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
   const { adaptarBanco, instalarFase2 } = await import('../src/esquema.js');
   const { transaction } = await import('../../fase1/src/fase1-db.js');
   const { verificarSchemaFase2 } = await import('../src/esquema-pg.js');
-  const { ate, sessaoPsql } = await import('./disputa-pg.js');
+  const { ate, noMaximo, servidorSeparado, sessaoPsql } = await import('./disputa-pg.js');
 
   const amb = prepararPostgres();
   after(() => amb.limpar());
   const abrir = () => openPostgres(amb.dsn);
+  // Com o banco ocupado, o servidor espera a vez por 1,5 s e então responde 503. Medido: de 1,51 a 1,71 s, e até 2,87 s na máquina mais lenta em
+  // que rodamos, sobrecarregada de propósito. O resto é folga para o CI. Quem passa de 4 s perdeu o prazo, ou atende a fila um de cada vez.
+  const ESPERA_MAXIMA = 4000;
 
   test('Schema w9_fase2 confere com o manifesto e a fase 1 continua íntegra (manifesto v9 intacto)', t => {
     const db = abrir(); // a fase 1 mede w9_avaliacao ao abrir: falharia se w9_fase2 alterasse o schema dela
@@ -299,10 +302,13 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     const outra = sessaoPsql(); t.after(() => outra.matar());
     await outra.executar('SELECT pg_advisory_lock(146337825, 8);');
 
-    const t0 = performance.now(), recusado = await iniciarTablado(), espera = performance.now() - t0;
-    assert.equal(recusado.status, 503, 'antes da correção: 500 "Erro interno" em 9 ms');
-    assert.equal(recusado.dados.codigo, 'W9_FASE2_BANCO_OCUPADO'); assert.match(recusado.dados.erro, /nada foi gravado, tente de novo/);
-    assert.equal(recusado.headers.get('retry-after'), '2'); assert.ok(espera >= 1400, 'aguardou ' + espera.toFixed(0) + ' ms');
+    // Um pedido sozinho e depois 12 juntos (ressalva P3-DA23-05): cada um espera a vez, mas só até o limite, e as esperas não se somam.
+    for (const pedidos of [1, 12]) await Promise.all(Array.from({ length: pedidos }, async () => {
+      const t0 = performance.now(), recusado = await noMaximo(iniciarTablado(), ESPERA_MAXIMA, 'aviso de banco ocupado'), espera = performance.now() - t0;
+      assert.equal(recusado.status, 503, 'antes da correção: 500 "Erro interno" em 9 ms');
+      assert.equal(recusado.dados.codigo, 'W9_FASE2_BANCO_OCUPADO'); assert.match(recusado.dados.erro, /nada foi gravado, tente de novo/);
+      assert.equal(recusado.headers.get('retry-after'), '2'); assert.ok(espera >= 1400, 'aguardou ' + espera.toFixed(0) + ' ms');
+    }));
     assert.equal(gravados(), '0');
 
     // A vez sai durante a espera: o pedido é atendido uma vez e o cronômetro começa na chegada do pedido, não na liberação do banco.
@@ -347,6 +353,50 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     assert.equal((await entrar(pins[2], DONO))[0], 200, 'onde a conta já entrou, não');
     transaction(db, () => esquecerConta(db, 'demo', 'coord'));
     assert.equal((await entrar(pins[2], TERCEIRO))[0], 200);
+  });
+
+  // Ressalva P3-DA23-06. Num processo só, os logins não se encontram: o runtime do PostgreSQL atende um inteiro antes do seguinte. Com dois
+  // servidores de verdade no mesmo banco, um conta a tentativa enquanto o outro ainda confere o PIN.
+  test('Auditoria da23173 (07) em PostgreSQL: logins simultâneos em dois servidores param exatamente nos três limites, e quem acerta entra', { timeout: 120000 }, async t => {
+    const limpar = () => pg('-c', 'DELETE FROM w9_avaliacao.tentativa_login'); limpar(); t.after(limpar);
+    const servidor = { entrada: fileURLToPath(new URL('../src/servidor-integrado.js', import.meta.url)), dsn: amb.dsn, segredo: amb.segredo, env: { W9_PROXY_CONFIAVEL: '1' } };
+    const bases = await Promise.all([servidorSeparado(t, servidor), servidorSeparado(t, servidor)]);
+    // Todos saem juntos, um para cada servidor alternadamente. Devolve quantas respostas houve de cada código.
+    const juntos = async pedidos => {
+      const total = {};
+      await Promise.all(pedidos.map(async ([login, pin, de], i) => {
+        const r = await fetch(bases[i % 2] + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': de }, body: JSON.stringify({ evento: 'demo', login, pin }) });
+        await r.arrayBuffer(); total[r.status] = (total[r.status] ?? 0) + 1;
+      }));
+      return total;
+    };
+    // Numa máquina muito lenta a vez do banco pode não chegar em 1,5 s, e alguém recebe 503. Essa rodada não mede os limites: zera tudo e repete.
+    const rodada = async (pedidos, preparar = () => {}) => {
+      for (let vez = 1; ; vez++) { limpar(); await preparar(); const total = await juntos(pedidos); if (!total[503] || vez === 5) return total; }
+    };
+    const contados = () => JSON.parse(pg('-c', "SELECT coalesce(jsonb_object_agg(tipo, n), '{}') FROM (SELECT split_part(chave, ':', 1) tipo, sum(quantidade) n FROM w9_avaliacao.tentativa_login GROUP BY 1) x"));
+    const TERCEIRO = '203.0.113.7', errado = ['coord', '000000', TERCEIRO];
+
+    // Outra conexão com a vez: os dois servidores esperam, avisam dentro do limite e não contam o que não conferiram.
+    const outra = sessaoPsql(); t.after(() => outra.matar());
+    await outra.executar('SELECT pg_advisory_lock(146337825, 8);');
+    const t0 = performance.now(); assert.deepEqual(await noMaximo(juntos([errado, errado]), ESPERA_MAXIMA, 'login com o banco ocupado'), { 503: 2 });
+    const espera = performance.now() - t0; assert.ok(espera >= 1400, 'aguardou ' + espera.toFixed(0) + ' ms');
+    assert.deepEqual(contados(), {}); await outra.fechar();
+
+    // Conta naquele endereço: 12 PINs errados, só 5 conferidos. No meio deles entram o dono da conta, de outro endereço, e quem divide a rede com o terceiro.
+    const certos = [['coord', pins[2], '198.51.100.9'], ['a1', pins[0], TERCEIRO], ['a2', pins[1], '198.51.100.10'], ['h1', pins[3], TERCEIRO]];
+    assert.deepEqual(await rodada([...certos.flatMap(certo => [errado, errado, certo]), errado, errado, errado, errado]), { 200: 4, 401: 5, 429: 7 });
+    assert.deepEqual(contados(), { 'conta-ip': 5, conta: 5, ip: 5, entrou: 4 });
+
+    // Conta inteira (30) e endereço (100), os dois a 3 falhas do limite, com 8 pedidos juntos: de 8 endereços novos, e em 8 contas que não existem.
+    for (const [tipo, antes, limite, pedido] of [['conta', 27, 30, i => ['coord', '000000', '203.0.113.' + (100 + i)]], ['ip', 97, 100, i => ['ninguem' + i, '000000', TERCEIRO]]]) {
+      const total = await rodada(Array.from({ length: 8 }, (_, i) => pedido(i + 1)), async () => {
+        assert.deepEqual(await juntos([pedido(0)]), { 401: 1 });
+        pg('-c', `UPDATE w9_avaliacao.tentativa_login SET quantidade=${antes} WHERE chave LIKE '${tipo}:%'`);
+      });
+      assert.deepEqual(total, { 401: 3, 429: 5 }, tipo); assert.equal(contados()[tipo], limite);
+    }
   });
 
   test('Auditoria da23173 (03): PostgreSQL cai e o servidor integrado sai com erro; o processo seguinte atende sem repetir gravação', { timeout: 120000 }, async t => {

@@ -1,7 +1,8 @@
 # Achados leves da auditoria do `main` `da23173`
 
 Os oito achados leves (P3, 06 a 13) da auditoria do commit `da23173468edd8868f20630548f9755d20f23f14` e a ressalva que o GPT deixou na
-quarta rodada (P3-DA23-04). O Will autorizou em 24/12/2026 corrigir todos. O achado grave e os quatro moderados estão em
+quarta rodada (P3-DA23-04). O Will autorizou em 24/12/2026 corrigir todos. As três ressalvas do parecer deste trabalho (P3-DA23-05 a 07)
+e a do parecer seguinte (08) vieram depois e têm uma seção própria. O achado grave e os quatro moderados estão em
 [W9-FASE3-AUDITORIA-DA23173-CORRECOES.md](W9-FASE3-AUDITORIA-DA23173-CORRECOES.md) e já fazem parte do `main` `8f9b0bd`, que é a base
 deste trabalho.
 
@@ -35,7 +36,8 @@ aqui: nenhuma destas correções desconta ou troca um valor sozinha.
   confirma o encerramento.
 - O painel ao vivo calculado durante a espera é descartado, para não mostrar por mais dois segundos a situação de antes da gravação.
 
-**Testes.** `fase2/test/escritor-ocupado.test.js` e `postgres.e2e.mjs` (bloqueio real no PostgreSQL).
+**Testes.** `fase2/test/escritor-ocupado.test.js` e `postgres.e2e.mjs` (bloqueio real no PostgreSQL, com o tempo mínimo e o máximo da
+espera).
 
 ## 07: qualquer pessoa podia travar a conta de outra
 
@@ -59,8 +61,8 @@ aqui: nenhuma destas correções desconta ou troca um valor sozinha.
 a partir de vários endereços, o primeiro login dela em um endereço novo pode esperar até uma hora; reemitir o PIN resolve na hora. O limite
 do segundo responsável do sorteio é outro contador (5 falhas em 10 minutos) e não mudou.
 
-**Testes.** `fase1/test/limite-login.test.js` e `fase2/test/postgres.e2e.mjs`. O relógio dos testes anda recuando a hora das falhas
-guardadas, sem espera real.
+**Testes.** `fase1/test/limite-login.test.js` e `fase2/test/postgres.e2e.mjs`, que inclui logins simultâneos em dois servidores. O relógio dos
+testes anda recuando a hora das falhas guardadas, sem espera real.
 
 ## 08: nome de entidade que começa com número
 
@@ -186,6 +188,47 @@ respostas do servidor atrasadas ao acaso em até 0,9 s, cada um dos quatro teste
 fases 2 e 3 também rodaram inteiras com atraso de até 0,3 s. A única falha foi um teste antigo da tela 08, que cobrava a sessão revogada logo
 que o login aparecia, antes de o servidor responder. Ele agora espera o aviso "revogada no servidor".
 
+## P3-DA23-05 a 08: as ressalvas dos pareceres dos PRs 25 e 26
+
+O parecer que aprovou o PR 25 (nota 9,7) deixou três ressalvas leves, e o Will pediu em 25/12/2026 para corrigir. O parecer que aprovou
+essas correções, no PR 26 (nota 9,9), deixou mais uma, a 08. O programa não muda: são testes e o procedimento de volta.
+
+**05, tempo máximo da espera (achado 06).** O teste só conferia que o pedido espera pelo menos 1,4 s. Agora confere também que a resposta
+chega em até 4 s, com um pedido sozinho e com 12 juntos, porque as esperas não podem se somar. O prazo no programa é de 1,5 s. A resposta
+chegou entre 1,51 e 1,71 s; com a máquina sobrecarregada de propósito, em até 1,78 s; numa caixa lenta e também sobrecarregada, em até
+2,87 s. O resto é folga para o CI não falhar sem haver defeito.
+
+**06, logins simultâneos no PostgreSQL (achado 07).** Num processo só, os logins não se encontram: o acesso ao PostgreSQL atende um inteiro
+antes do seguinte. O teste novo sobe dois servidores de verdade no mesmo banco e manda os pedidos juntos, metade para cada um. Os três
+limites param no número exato (5, 30 e 100), e quem acerta o PIN no meio da disputa entra. Com o banco ocupado, os dois servidores esperam,
+avisam dentro do tempo e não contam a tentativa que não conferiram. Numa caixa lenta e sobrecarregada, às vezes alguém não tem a vez em
+1,5 s e recebe o 503 previsto. Essa rodada não mede os limites: o teste zera tudo e a repete, até cinco vezes.
+
+**07, voltar com descontos de pilcha gravados (achado 13).** Na versão anterior, o rascunho com desconto fora da lista antiga abre com o
+campo vazio, e salvar ou enviar é recusado. Ao abrir na tela dela o que esta versão gravou, apareceram dois casos que o parecer não citava.
+O rascunho com o desconto **em branco** abre com 0,050 já escolhido, e salvar ou enviar grava esse desconto, que ninguém informou. E a ficha
+enviada com desconto fora da lista, se estiver reaberta, não pode ser reconfirmada lá: o grupo fica sem total.
+
+O procedimento de volta (`fase3/deploy/README.md`, "Voltar atrás") agora começa por aí. Antes da volta, quem avalia preenche os descontos em
+branco e reconfirma as fichas reabertas. Um comando que só lê o banco lista o que sobrou dos três casos, com o valor original, para o
+avaliador conferir; na ficha reaberta, o valor é o da última versão assinada. O procedimento também passou a dizer que, para voltar a uma
+versão que usa o mesmo banco, bastam um backup e publicar a anterior, sem reverter nem restaurar nada.
+
+**08, quando a lista não sai (parecer do PR 26).** O procedimento mandava guardar a lista, mas não dizia o que fazer se o comando falhasse.
+Com o PostgreSQL parado ou um erro na consulta, dava para seguir sem saber quais descontos conferir. Agora o passo manda parar, avisa que
+tela vazia não é o mesmo que `(0 rows)` e diz como religar o sistema. O próprio comando escreve `PARE AQUI` e termina com erro.
+
+**Provas.** Os testes novos perceberam os 19 defeitos colocados de propósito numa cópia, um de cada vez. A volta inteira foi ensaiada com
+Docker, as imagens oficiais e o `compose.vps.yml`, com os comandos como estão no procedimento: `da23173`, `8f9b0bd`, `c07deb0`, de volta à
+`8f9b0bd` e de novo à `c07deb0`. O valor original dos rascunhos continuou no banco e reapareceu no fim. A ficha reaberta foi recusada na
+versão anterior e reconfirmada quando a nova voltou. A ficha enviada conferiu nas duas versões, e a decisão de TPO não se perdeu.
+
+Na 08, os testes perceberam os 7 defeitos colocados de propósito. Com Docker, o comando rodou com o PostgreSQL parado, com erro na consulta
+e fora da pasta do projeto, e parou com o aviso nas três vezes. `docker compose start app` religou o sistema, mesmo com o PostgreSQL parado.
+
+**Testes.** `fase2/test/postgres.e2e.mjs`, `fase3/test/postgres.e2e.mjs` (roda o comando do procedimento como está escrito) e
+`fase3/test/volta.test.js`.
+
 ## Os testes vigiam as correções
 
 Cada trecho corrigido foi estragado de propósito numa cópia, um de cada vez, em 68 variações, e em todas o teste do achado reprovou. Antes
@@ -197,8 +240,8 @@ antigo (11), a "má formação" e a cópia que abre sem internet (12).
 
 Não há migração: o banco continua no mesmo schema e `importar.sh` não tem nada a fazer. Voltar é publicar de novo a versão `8f9b0bd`, sem
 restaurar backup. Conferido nos dois sentidos sobre o mesmo arquivo de banco (SQLite, dados sintéticos): cada versão confere a assinatura e
-calcula o mesmo total das fichas assinadas pela outra. Um cuidado na volta: rascunho com desconto de pilcha fora da lista antiga precisa ter o
-valor escolhido de novo, porque a versão anterior não o salva.
+calcula o mesmo total das fichas assinadas pela outra. Um cuidado na volta: as fichas de Indumentária com desconto de pilcha fora da lista
+antiga, ou em branco. O que fazer com elas está em `fase3/deploy/README.md`, "Voltar atrás" (ver P3-DA23-07 acima).
 
 Os arquivos da ficha ganharam versão nova de cache (`sw.js` r12). Uma aba que ficou aberta desde antes continua funcionando com a tela antiga
 até ser recarregada.
