@@ -26,11 +26,23 @@ Cores: verde `#006931`, verde escuro `#00502a`, vermelho `#c8201e`, amarelo `#fc
 Situações: verde cheio está pronto, branco com borda verde espera a liberação ou está em curso, amarelo está em andamento, vermelho
 pede ação e cinza claro ainda não começou. O texto da situação continua na tela: a cor nunca é a única informação.
 
+## Ajustes para a mesa dos avaliadores
+
+Quem avalia costuma sentar lado a lado. Por isso, na tela `/`:
+
+- **Nota coberta.** Para o avaliador, a nota da ficha começa coberta por uma tarja e só aparece quando a pessoa toca em "Mostrar nota".
+  Volta a ficar coberta ao abrir uma ficha. A coordenação continua vendo a nota direto. É só aparência: o cálculo, a prévia e o envio são
+  os mesmos, e os itens, descontos e pareceres da ficha continuam à vista. O comprovante e a confirmação da assinatura individual
+  também mostram a nota, como antes.
+- **Quesito bem grande no topo**, com o grupo e a dança logo abaixo, à vista enquanto a planilha rola.
+- **Letra maior.** Botões A− e A+ no alto, em três passos (16, 18 e 20 px). A escolha fica só no aparelho, não entra na ficha e não muda
+  a impressão.
+
 ## O que não muda
 
 - Motor, fórmulas, regulamentos, notas, descontos, assinatura, banco de dados e rotas de dados.
-- Textos, botões e ordem de uso das telas. Mudou só o lugar de alguns blocos na tela `/`: comprovante logo abaixo da ficha, ferramentas
-  de falta de rede depois dela e atalhos da coordenação no alto.
+- Textos, botões e ordem de uso das telas. Entraram só os botões "Mostrar nota", A− e A+. Mudou o lugar de alguns blocos na tela `/`:
+  comprovante logo abaixo da ficha, ferramentas de falta de rede depois dela e atalhos da coordenação no alto.
 - **A impressão.** Comprovante, relatório geral, ata e crachás usam a folha de estilo anterior, guardada em `media="print"` na tela
   `/` e em `@media print` no fim de `fase2.css` e `fase3.css`.
 

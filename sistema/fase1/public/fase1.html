@@ -6,7 +6,10 @@
 :root{--verde:#006931;--verde-escuro:#00502a;--vermelho:#c8201e;--amarelo:#fce418;--amarelo-claro:#fff7c2;--tinta:#14211a;--cinza:#4a574f;--linha:#c9d2cb;--fundo:#eef2ec;--zebra:#f7f9f6;--titulo:"Roboto Slab",Rockwell,Georgia,serif}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{font-size:16px;scroll-padding:4.4rem 0 5.5rem}
+html{font-size:16px;scroll-padding:4.9rem 0 5.5rem}
+/* Letra maior, à escolha de quem avalia (botões A− e A+). Só na tela. */
+html[data-letra="1"]{font-size:18px}
+html[data-letra="2"]{font-size:20px}
 body{margin:0;font:1rem/1.4 Roboto,"Segoe UI",Arial,sans-serif;background:#fff;color:var(--tinta)}
 h1,h2,h3,h4{font-family:var(--titulo);line-height:1.2;margin:0 0 .75rem}
 h2{font-size:1.35rem}h3{font-size:1.1rem}
@@ -34,9 +37,13 @@ header{background:var(--verde);color:#fff}
 .titulos{flex:1;min-width:0;padding:.55rem 1.1rem;display:flex;flex-direction:column;justify-content:center}
 .titulos h1,.titulos h2{font-size:1.45rem;font-weight:800;margin:0}
 .titulos small,.titulos p{font-size:.95rem;margin:0}
-#fichaTopo h2{font-size:1.7rem}
+#fichaTopo h2{font-size:min(2.1rem,4vw);line-height:1.1}
 #sessaoTopo{display:flex;align-items:stretch}
-#usuario{font:700 .95rem/1.3 Roboto,"Segoe UI",Arial,sans-serif;margin:0;padding:0 1.1rem;display:flex;align-items:center;text-align:right;max-width:22rem}
+#usuario{font:700 .95rem/1.3 Roboto,"Segoe UI",Arial,sans-serif;margin:0;padding:0 1.1rem;display:flex;align-items:center;text-align:right;max-width:11rem}
+.letra{display:flex}
+.letra button{margin:0;border:0;border-left:1px solid #338761;background:transparent;min-width:3.2rem;padding:0 .75rem;font:800 1.05rem/1 var(--titulo)}
+.letra button+button{font-size:1.4rem}
+.letra button:not(:disabled):hover{background:var(--verde-escuro)}
 #sair{margin:0;border:0;background:var(--verde-escuro);padding:0 1.5rem}
 #sair:hover{background:var(--tinta)}
 header>[role=status]{margin:0;padding:.5rem 1.1rem;color:var(--tinta);font-weight:700}
@@ -81,9 +88,9 @@ main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
 #campos{border:0;padding:0;counter-reset:item}
 #campos>*{margin:0;padding:.75rem 1.1rem}
 #campos>.titulos-planilha,#campos>article{display:grid;grid-template-columns:var(--colunas);padding:0}
-#campos{--colunas:3.5rem minmax(10rem,1.5fr) 11rem minmax(17rem,1.7fr) minmax(12rem,1.5fr)}
-#campos[data-modelo=nota]{--colunas:3.5rem minmax(10rem,1.4fr) 14rem minmax(14rem,2.4fr)}
-#campos[data-modelo=musica]{--colunas:3.5rem minmax(10rem,1.2fr) 11rem minmax(20rem,3fr)}
+#campos{--colunas:3rem minmax(0,1.5fr) 11rem minmax(16rem,1.7fr) minmax(0,1.5fr)}
+#campos[data-modelo=nota]{--colunas:3rem minmax(0,1.4fr) 13rem minmax(0,2.4fr)}
+#campos[data-modelo=musica]{--colunas:3rem minmax(0,1.2fr) 11rem minmax(20rem,3fr)}
 .titulos-planilha{background:var(--tinta);color:#fff;font-size:.9rem;font-weight:700}
 .titulos-planilha>*{padding:.45rem .75rem}
 .titulos-planilha>:first-child{text-align:center;padding-inline:0}
@@ -135,6 +142,13 @@ main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
 .barra{display:flex;align-items:stretch;background:var(--tinta);color:#fff;min-height:5rem}
 @media(min-width:900px) and (min-height:600px){.barra{position:sticky;bottom:0;z-index:2}}
 #nota{background:var(--amarelo);color:var(--tinta);display:grid;align-content:center;padding:.5rem 1.25rem;font-size:.95rem;font-weight:700;min-width:12rem;max-width:20rem}
+/* Nota coberta: quem está ao lado não lê a tela. Só muda o que aparece; o cálculo e o envio são os mesmos. */
+.bloco-nota{display:flex;background:var(--amarelo)}
+#verNota{margin:0;border:0;border-left:1px solid var(--tinta);background:transparent;color:var(--tinta);max-width:6.5rem;padding:.5rem .9rem}
+#verNota:hover{background:#fff}
+#nota.coberta{user-select:none}
+#nota.coberta .valor-nota{color:transparent;background:linear-gradient(var(--tinta),var(--tinta)) left center/6.5rem .55rem no-repeat}
+#nota.coberta .sufixo-nota{display:none}
 #nota .valor-nota{grid-row:1;font:900 2.6rem/1 var(--titulo);font-variant-numeric:tabular-nums}
 .situacao-ficha{flex:1;min-width:0;padding:.6rem 1.25rem;align-self:center}
 .situacao-ficha p{margin:0;font-size:.95rem}
@@ -147,6 +161,17 @@ main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
 .copias{padding:.9rem 1.1rem 0}
 .copias button{margin-bottom:0}
 #ficha>footer{padding:.6rem 1.1rem 1rem;font-size:.875rem;color:var(--cinza)}
+/* Pouca largura para a letra escolhida: a situação sobe para uma linha própria. */
+@media(min-width:900px){
+ #ficha{container-type:inline-size}
+ @container (max-width:70rem){
+  .barra{flex-wrap:wrap}
+  .situacao-ficha{flex:1 1 100%;order:-1;padding-block:.35rem;border-bottom:1px solid #55625a}
+  .situacao-ficha p{display:inline;margin-right:.75rem}
+  .acoes{flex:1}
+  .acoes button{flex:1 1 auto}
+ }
+}
 /* Coordenação */
 main>#atalhosCoordenacao{background:var(--tinta);color:#fff;border:0;padding-block:.5rem}
 #atalhosCoordenacao p{margin:0}
@@ -185,7 +210,8 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
  #campos>article>strong{grid-column:2!important;grid-row:1!important;border-top:0}
  #campos>article>textarea{border-top:1px solid var(--linha)}
  .barra{flex-wrap:wrap}
- #nota{flex:1 1 12rem;max-width:none}
+ .bloco-nota{flex:1 1 14rem}
+ #nota{flex:1;max-width:none}
  .situacao-ficha{flex:1 1 14rem}
  .acoes{flex:1 1 100%;flex-wrap:wrap;border-top:1px solid #55625a}
  .acoes button{flex:1 1 10rem;max-width:none;min-height:3.5rem}
@@ -194,8 +220,11 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
  .marca{width:1.1rem}
  .titulos h1,.titulos h2,#fichaTopo h2{font-size:1.2rem}
  .titulos{padding:.5rem .75rem}
- #usuario{font-size:.85rem;padding:0 .6rem;max-width:7.5rem}
- #sair{padding:0 .9rem}
+ .faixa{flex-wrap:wrap}
+ .marca{align-self:stretch}
+ .titulos{flex-basis:calc(100% - 1.1rem)}
+ #sessaoTopo{flex:1 1 100%;border-top:1px solid #338761}
+ #usuario{flex:1;justify-content:start;text-align:left;font-size:.9rem;padding:0 .75rem;max-width:none}
  #login{display:block;padding:1.25rem 1rem;min-height:0}
  #login::before{display:block;height:.75rem;margin:-1.25rem -1rem 1.25rem}
  #login>h2{margin-top:0}
@@ -240,7 +269,7 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
 <div class="faixa"><span class="marca" aria-hidden="true"></span>
 <div class="titulos" id="tituloSistema"><h1>W9 Avaliação Eletrônica</h1><small>Danças tradicionais • ambiente de demonstração local</small></div>
 <div class="titulos" id="fichaTopo" hidden><h2 id="tituloFicha">Planilha do avaliador</h2><p id="grupoFicha"></p></div>
-<div id="sessaoTopo" hidden><h2 id="usuario"></h2><button id="sair">Sair</button></div></div>
+<div id="sessaoTopo" hidden><h2 id="usuario"></h2><div class="letra" role="group" aria-label="Tamanho da letra"><button id="letraMenor" type="button" aria-label="Diminuir a letra">A−</button><button id="letraMaior" type="button" aria-label="Aumentar a letra">A+</button></div><button id="sair">Sair</button></div></div>
 <p id="estadoOffline" role="status"></p><p role="status" id="msg"></p>
 </header>
 <main>
@@ -252,7 +281,7 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
 <div class="copias"><button id="salvarLocal" class="sec" type="button">Guardar cópia neste aparelho</button><button id="descartarLocal" class="sec" type="button" hidden>Excluir cópia deste aparelho</button></div>
 <footer>Registro autenticado de demonstração; não é assinatura digital certificada, resultado homologado nem impressão oficial.</footer>
 <div class="barra">
-<div id="nota"></div>
+<div class="bloco-nota"><div id="nota"></div><button id="verNota" type="button" hidden>Mostrar nota</button></div>
 <div class="situacao-ficha"><p id="andamento"></p><p id="estadoLocal" role="status"></p></div>
 <div class="acoes"><button id="calcular">Calcular prévia</button><button id="salvar">Salvar rascunho no servidor</button><button id="enviar">Confirmar e enviar</button><button id="abrirComprovante" hidden>Comprovante de envio</button></div>
 </div>
