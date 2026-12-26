@@ -34,6 +34,14 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   t.after(() => ctx.close());
   page.on('pageerror', e => erros.push(e.message));
   page.on('dialog', d => { dialogos.push(d.message()); d.accept(); });
+  // Ditado de mentira: como o do navegador, entrega o fim da fala quando é mandado parar.
+  await page.addInitScript(() => {
+    window.SpeechRecognition = class {
+      start() { window.__ditado = this; }
+      fala(t) { this.onresult({ resultIndex: 0, results: [[{ transcript: t }]] }); }
+      stop() { setTimeout(() => { this.fala('no final da dança'); this.onend(); }, 50); }
+    };
+  });
   await page.goto(env.base + '/');
   for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await page.fill(`#login input[name=${n}]`, v);
   await page.click('#login form button');
@@ -68,6 +76,15 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   assert.equal(await page.locator('#nota').getAttribute('class'), 'coberta');
   await page.screenshot({ path: join(EVID, 'ficha-rapida.png') });
 
+  // Enviar no meio do ditado: nada vai; o resto da fala entra no texto e a pessoa confere antes.
+  const parecer = page.locator('#parecer');
+  await page.locator('#parecer + .frases .falar').click();
+  await page.click('#enviar');
+  assert.match(await page.locator('#msg').textContent(), /ditado/);
+  assert.deepEqual(dialogos, []);
+  await page.waitForFunction(() => /no final da dança/.test(document.querySelector('#parecer').value));
+  const ditado = await parecer.inputValue();
+
   // Sem internet: a pessoa confirma uma vez; o envio espera e sai sozinho quando a rede volta.
   await ctx.setOffline(true);
   await page.click('#enviar');
@@ -78,6 +95,9 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   await page.route('**/api/planilhas/*/enviar', async r => { await preso; await r.continue(); });
   await ctx.setOffline(false);
   await page.waitForFunction(() => document.querySelector('#campos').disabled, null, { timeout: 10000 });
+  // Fala que chega com a ficha travada não muda o texto que está indo.
+  await page.evaluate(() => window.__ditado.fala('atrasada'));
+  assert.equal(await parecer.inputValue(), ditado);
   soltar();
   await page.waitForFunction(() => /enviada/.test(document.querySelector('#msg').textContent) || /Nota enviada|conferida/.test(document.body.textContent), null, { timeout: 30000 });
   await page.waitForFunction(() => document.querySelector('#enviar').hidden, null, { timeout: 30000 });

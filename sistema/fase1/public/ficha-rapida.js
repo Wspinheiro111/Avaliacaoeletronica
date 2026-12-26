@@ -94,7 +94,7 @@ export function criarDitado(janela=globalThis){
  const Reconhecedor=janela.SpeechRecognition??janela.webkitSpeechRecognition;
  if(!Reconhecedor)return null;
  let ativo=null;
- return {parar(){ativo?.stop();},ouvir(receber,{aoFim=()=>{},aoErro=()=>{}}={}){
+ return {parar(){ativo?.stop();},ouvindo:()=>!!ativo,ouvir(receber,{aoFim=()=>{},aoErro=()=>{}}={}){
   if(ativo){ativo.stop();return false;}
   const r=new Reconhecedor();ativo=r;r.lang='pt-BR';r.interimResults=false;r.maxAlternatives=1;
   r.onresult=e=>{const t=[...e.results].slice(e.resultIndex).map(x=>x[0].transcript).join(' ').trim();if(t)receber(t);};

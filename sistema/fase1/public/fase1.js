@@ -65,7 +65,7 @@ function botoesDePeso(pesos,lancar){
 const ditado=criarDitado();
 function ajudaDeTexto(campo,trechos){
  const d=el('div');d.className='frases';
- const escrever=v=>{campo.value=v;campo.dispatchEvent(new Event('input',{bubbles:true}));};
+ const escrever=v=>{if(campo.matches(':disabled'))return;campo.value=v;campo.dispatchEvent(new Event('input',{bubbles:true}));};
  for(const t of trechos){const b=el('button',t);b.type='button';b.onclick=()=>escrever(alternarTrecho(campo.value,t));d.append(b);}
  if(ditado){const b=el('button','Falar');b.type='button';b.className='falar';b.title='O navegador transforma a fala em texto e precisa de internet.';
   b.onclick=()=>{const ouvindo=ditado.ouvir(t=>escrever((campo.value.trim()+' '+t).trim()),{aoFim:()=>{b.textContent='Falar';b.removeAttribute('aria-pressed');},
@@ -380,6 +380,8 @@ function agendarNota(){
 async function acao(tipo){
  if(modoPacote){msg('Saia e entre online para confirmar.');return;}
  if(busy||loading||!atual)return;
+ // Ditado em curso: para, o resto da fala entra no texto e a pessoa confere antes de mandar.
+ if(tipo!=='calcular'&&ditado?.ouvindo()){ditado.parar();msg(`Encerrei o ditado. Confira o texto e toque em ${tipo==='enviar'?'enviar':'salvar'} de novo.`);return;}
  // O que falta é mostrado no lugar, antes de qualquer envio. O servidor continua conferindo tudo.
  if(tipo==='enviar'&&!localBlocked&&!local?.incerto&&!semEdicao()){const faltas=pendencias(quesito,dados());if(faltas.length){msg(mostrarFaltas(faltas));return;}limparFaltas();}
  clearTimeout(relogioNota);pedidoNota++;
