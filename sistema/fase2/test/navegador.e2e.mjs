@@ -740,7 +740,7 @@ test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorizaç
   await novaApresentacao(env, 'CTG Alfa (fictício)');
   const { page, erros } = await abrirFicha(t, env, 'h1', pins[3], 'CTG Alfa');
   const aviso = page.locator('#campos .aviso'), estado = i => page.locator('#campos article').nth(i).locator('.estado');
-  const descontar = async i => { await page.locator('#campos article').nth(i).getByRole('button', { name: 'Adicionar ocorrência' }).click(); await page.locator('#campos article').nth(i).locator('textarea').fill('Descrição do desconto'); };
+  const descontar = async i => { await page.locator('#campos article').nth(i).locator('.pesos button').first().click(); await page.locator('#campos article').nth(i).locator('textarea').fill('Descrição do desconto'); };
   assert.equal(await aviso.textContent(), '');
   await page.fill('.valorizacao', '0.03');
   await page.fill('.justBonus', 'Evolução clara das figuras');
@@ -758,7 +758,7 @@ test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorizaç
   // O servidor recusa com o motivo, e a cópia do aparelho continua guardada.
   await page.click('#enviar');
   await page.waitForFunction(() => /até 0,015/.test(document.querySelector('#msg').textContent));
-  assert.match(await page.locator('#msg').textContent(), /Reduza a valorização ou reveja o desconto\. Cópia cifrada preservada\./);
+  assert.match(await page.locator('#msg').textContent(), /Reduza a valorização ou reveja o desconto\. A ficha continua guardada neste aparelho\./);
   assert.equal(env.db.prepare('SELECT count(*) AS n FROM registro_enviado').get().n, 0);
   await fotoVisivel(page, page.locator('#msg'), '12-harmonia-recusa');
 
@@ -771,7 +771,7 @@ test('Tela da fase 1 (auditoria da23173, 12): na Harmonia o limite da valorizaç
   await reabrirFicha(page, 'CTG Alfa', '#nota', 'Prévia do rascunho');
   assert.match(await aviso.textContent(), /até 0,015/);
   await page.click('#enviar');
-  await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Registro enviado e bloqueado.');
+  await page.waitForFunction(() => document.querySelector('#msg').textContent === 'Ficha enviada.');
   assert.match(await page.locator('#nota').textContent(), /^Nota enviada: 1,995$/);
   assert.deepEqual(erros, []);
 });
@@ -808,11 +808,12 @@ test('Tela da fase 1 (auditoria da23173, 13): na Indumentária o desconto da pil
 
   await valor.fill('0.002');
   await fotoVisivel(page, valor, '13-pilcha-milesimos');
-  await tocar('#enviar', 'Registro enviado e bloqueado.');
+  await tocar('#enviar', 'Ficha enviada.');
   assert.equal(await nota.textContent(), 'Nota enviada: 10,000 · IND: −0,002');
   assert.deepEqual(JSON.parse(env.db.prepare('SELECT payload FROM registro_enviado').get().payload).dados.fiscalizacao, [{ valor: 0.002, participante: '14', descritivo: 'Lenço fora do padrão' }]);
   // Reaberta só para leitura, a ficha mostra o valor lançado.
-  await reabrirFicha(page, 'CTG Alfa', '#msg', 'Integridade do registro confirmada');
+  // A ficha enviada saiu do começo da lista: está em "Enviadas".
+  await reabrirFicha(page, 'enviada', '#msg', 'Ficha enviada e conferida pelo servidor');
   assert.equal(await valor.inputValue(), '0.002'); assert.equal(await valor.isDisabled(), true);
   assert.deepEqual(erros, []);
 });

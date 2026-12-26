@@ -47,6 +47,20 @@ export function situacaoTablado(t, limiteMin, agoraMs) {
   };
 }
 
+// Para a tela do avaliador: em que ordem estão as fichas DELE em relação ao tablado. Só ids das próprias fichas e a situação;
+// nada de nota, ficha de colega ou dado de outro quesito. Não grava nada e não muda o painel da coordenação.
+export function agoraDoAvaliador(db, u) {
+  if (u.perfil !== 'avaliador') fail(403, 'Somente avaliador');
+  const tablado = tabladoDoEvento(db, u.evento_id), peso = { dancando: 0, encerrada: 1, aguardando: 2 };
+  const apresentacoes = manifestosDoEvento(db, u.evento_id).filter(m => m.integro).map(m => {
+    const t = tablado.get(m.id), dancas = m.dancas.map(d => d?.id ?? d);
+    const situacao = !t?.inicio || t.cancelado ? 'aguardando' : t.fim ? 'encerrada' : 'dancando';
+    const fichas = m.esperado.filter(e => e.usuario_id === u.id).sort((a, b) => dancas.indexOf(a.danca_id) - dancas.indexOf(b.danca_id)).map(e => e.id);
+    return { situacao, fichas };
+  }).filter(a => a.fichas.length);
+  return { apresentacoes: apresentacoes.sort((a, b) => peso[a.situacao] - peso[b.situacao]) };
+}
+
 // Última decisão da coordenação por encerramento do cronômetro. Uma correção do tempo gera outro encerramento:
 // a decisão tomada sobre o tempo antigo deixa de valer sozinha, sem apagar o registro.
 function decisoesTpo(db, eventoId) {
@@ -96,7 +110,7 @@ export function etapasDaApresentacao(quesitos, config, divergencias, tab, impedi
   const etapa = (ok, motivo) => ({ ok, motivo: ok ? null : motivo });
   const fichas = etapa(estados.every(e => !['avaliando', 'integridade'].includes(e)), estados.includes('integridade') ? 'há ficha com integridade não confirmada' : 'há fichas não enviadas');
   const revisao = etapa(estados.every(e => OK.has(e)), 'há quesito sem liberação do revisor');
-  const configuracao = etapa(!!config && !divergencias.length && !impedimento, impedimento ? 'evento impedido: sem configuração' : !config ? 'evento sem configuração' : 'escala do manifesto difere da configuração');
+  const configuracao = etapa(!!config && !divergencias.length && !impedimento, impedimento ? 'evento impedido: sem configuração' : !config ? 'evento sem configuração' : 'escala fechada difere da configuração');
   const decidido = TPO_DECIDIDO.has((tab.tpo ?? situacaoTpo(tab)).estado);
   const tpo = etapa(decidido, tab.estado !== 'encerrado' ? 'cronômetro não encerrado' : tab.tpoSugerido == null ? 'tempo por grupo não configurado' : 'TPO sugerido aguarda decisão da coordenação');
   const reg = etapa(false, 'REG sem registro na fase 1 (dependência)');
@@ -120,11 +134,11 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
     ? { codigo: CODIGO_SEM_CONFIGURACAO, texto: 'Evento sem configuração e com apresentações já fechadas: a configuração não pode mais ser cadastrada e nenhuma apresentação pode ser indicada como pronta. Requer decisão da organização; não há edição retroativa.' }
     : null;
   if (impedimento) alertas.push(alerta('impedimento', 'urgente', impedimento.texto, { codigo: impedimento.codigo }));
-  else if (!config) alertas.push(alerta('configuracao', 'urgente', 'Evento sem configuração (tela 16): revisor exigido em todos os quesitos e TPO indisponível'));
+  else if (!config) alertas.push(alerta('configuracao', 'urgente', 'Falta configurar o evento (menu Evento): o revisor é exigido em todos os quesitos e o desconto de tempo não é calculado'));
 
   const mapa = [], porQuesito = Object.fromEntries(QUESITOS.map(q => [q, { abertas: 0, aguardandoLiberacao: 0 }]));
   for (const m of ms) {
-    if (!m.integro) { alertas.push(alerta('manifesto', 'urgente', 'Manifesto com integridade inválida', { apresentacao_id: m.id })); continue; }
+    if (!m.integro) { alertas.push(alerta('manifesto', 'urgente', 'Escala com registro inválido', { apresentacao_id: m.id })); continue; }
     const quesitos = {};
     for (const q of QUESITOS) {
       const e = estadoQuesito(db, m, q, verificar, config, nomes);
@@ -136,7 +150,7 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
       if (e.estado === 'pronto' && e.ultimoEnvio) alertas.push(alerta('aguarda_revisor', 'em_curso', `${NOME_QUESITO[q]} · ${m.grupo}: aguarda liberação do revisor`, { apresentacao_id: m.id, quesito: q, desde: e.ultimoEnvio, minutos: Math.max(0, Math.floor((agoraMs - Date.parse(e.ultimoEnvio)) / 60000)) }));
     }
     const div = divergenciasManifesto(config, m);
-    if (div.length) alertas.push(alerta('divergencia_configuracao', 'urgente', `${m.grupo}: escala do manifesto difere da configuração do evento; prontidão bloqueada`, { apresentacao_id: m.id, divergencias: div }));
+    if (div.length) alertas.push(alerta('divergencia_configuracao', 'urgente', `${m.grupo}: a escala fechada difere da configuração do evento; o grupo não fica pronto`, { apresentacao_id: m.id, divergencias: div }));
     const limite = limiteDaApresentacao(config, m.dancas);
     const tab = { ...situacaoTablado(tablado.get(m.id), limite.minutos, agoraMs), dancasEspeciais: limite.dancasEspeciais };
     tab.tpo = situacaoTpo(tab, decisoes.get(tab.encerramento), nomes);
@@ -167,7 +181,7 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
     let ranking = [];
     try { ranking = resultados.length ? ordenar(resultados) : []; }
     catch (e) { alertas.push(alerta('classificacao', 'urgente', `${etapa} · ${categoria}: ${e.message}`)); }
-    classificacao.push({ etapa, categoria, ranking, aguardando, carater: 'demonstrativo', aviso: 'Classificação demonstrativa, não oficial: prévia da fase 1; REG não registrado (0); o TPO do cronômetro é só sugestão e só desconta depois que a coordenação confirma; homologação indisponível.' });
+    classificacao.push({ etapa, categoria, ranking, aguardando, carater: 'demonstrativo', aviso: 'Classificação demonstrativa, não oficial: REG não registrado (0); o TPO do cronômetro é só sugestão e só desconta depois que a coordenação confirma; homologação indisponível.' });
   }
 
   const emCurso = mapa.find(x => x.tablado.estado === 'em_curso');
@@ -193,9 +207,9 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
   const corpo = {
     evento_id: u.evento_id, impedimento, configuracao: cfgReg ? { versao: cfgReg.versao, hash: cfgReg.hash, tipo: config.tipo, tempoMinutos: config.regras.tempoMinutos, tempoEspecialMinutos: tempoEspecialMinutos(config.regras) } : null,
     numeros, mapa, classificacao, tablado: emCurso ? { apresentacao_id: emCurso.apresentacao_id, grupo: emCurso.grupo, ...emCurso.tablado } : null,
-    proximo: { disponivel: false, motivo: 'Ordem de apresentação é da fase 3 (telas 11 e 19)' },
+    proximo: { disponivel: false, motivo: 'A ordem de apresentação ainda não aparece neste painel' },
     alertas, revisores,
-    homologacao: { disponivel: false, revisadas: numeros.revisaoConcluida, prontas: numeros.prontasParaHomologar, total: numeros.apresentacoes, motivo: 'Homologação oficial depende do fluxo autorizado da fase 1 (D5). Prontidão exige revisão concluída, TPO decidido pela coordenação, REG registrado e configuração conferida; REG ainda não tem registro na fase 1.' },
+    homologacao: { disponivel: false, revisadas: numeros.revisaoConcluida, prontas: numeros.prontasParaHomologar, total: numeros.apresentacoes, motivo: 'Homologação oficial depende de uma autorização ainda não definida. Prontidão exige revisão concluída, TPO decidido pela coordenação, REG registrado e configuração conferida; REG ainda não tem registro na fase 1.' },
   };
   // Versão para o fluxo ao vivo: muda quando o conteúdo muda (com grupo no tablado, a cada segundo do cronômetro).
   return { ...corpo, versao: digest(JSON.stringify(corpo)), servidorEm: new Date(agoraMs).toISOString() };

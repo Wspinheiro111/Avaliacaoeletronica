@@ -5,15 +5,24 @@ const params = new URLSearchParams(location.search);
 // painel: o que está renderizado (sempre com apresentacao_id e versao do servidor).
 // ap: a apresentação selecionada. Enquanto painel.apresentacao_id !== ap, nenhuma ação é permitida.
 const estado = { ap: params.get('ap'), unidade: 0, ficha: null, painel: null, lista: null, perfil: null, geracao: 0, emAcao: false, rascunhos: new Map(), abertos: new Set(), req: null };
-const qs = () => estado.perfil === 'coordenador' ? '?quesito=' + encodeURIComponent(params.get('quesito') ?? '') : '';
+// Pelo menu, a coordenação chega sem quesito: começa no primeiro e escolhe os outros nesta mesma tela.
+const QUESITOS = [['correcao', 'Correção'], ['interpretacao', 'Interpretação'], ['harmonia', 'Harmonia'], ['musica', 'Música'], ['indumentaria', 'Indumentária'], ['entrada', 'Entrada'], ['saida', 'Saída']];
+const quesitoEscolhido = () => params.get('quesito') || 'correcao';
+function escolherQuesito() {
+  const nav = h('nav', { id: 'quesitos', class: 'card linha nao-imprimir', 'aria-label': 'Quesito em revisão' },
+    ...QUESITOS.map(([q, nome]) => h('a', { href: '?quesito=' + q, 'aria-current': q === quesitoEscolhido() ? 'true' : null }, nome)));
+  $('#conteudo').before(nav);
+}
+const qs = () => estado.perfil === 'coordenador' ? '?quesito=' + encodeURIComponent(quesitoEscolhido()) : '';
 $('#sair').addEventListener('click', sair);
 
 exigirLogin(['revisor', 'coordenador'], s => {
   estado.perfil = s.perfil;
   $('#usuario').textContent = s.nome + (s.perfil === 'coordenador' ? ' · somente leitura' : '');
+  if (s.perfil === 'coordenador') escolherQuesito();
   atualizar(); repetir(atualizar, 5000);
 });
-document.addEventListener('w9-sessao-perdida', () => { estado.painel = null; estado.lista = null; estado.rascunhos.clear(); estado.geracao++; });
+document.addEventListener('w9-sessao-perdida', () => { $('#quesitos')?.remove(); estado.painel = null; estado.lista = null; estado.rascunhos.clear(); estado.geracao++; });
 
 // Cada atualização tem uma geração; respostas antigas (de outra seleção ou ultrapassadas) são descartadas (P2-F2-09).
 async function atualizar() {
@@ -54,7 +63,7 @@ function desenhar() {
       lista.apresentacoes.map(a => a.integro
         ? h('tr', { class: a.apresentacao_id === estado.ap ? 'sel celula' : 'celula', onclick: () => selecionar(a.apresentacao_id) },
             h('td', {}, a.grupo), h('td', {}, a.etapa + ' · ' + a.categoria), h('td', { class: 'num' }, `${a.recebidas}/${a.esperadas}`), h('td', {}, tag(a.estado), a.abertas ? ` ${a.abertas} aberta(s)` : ''))
-        : h('tr', {}, h('td', { colspan: 4 }, tag('integridade'), ' manifesto inválido')))));
+        : h('tr', {}, h('td', { colspan: 4 }, tag('integridade'), ' escala inválida')))));
   if (!p) return limpar(main, apresentacoes, h('div', { class: 'aviso' }, estado.ap ? 'Carregando a apresentação selecionada…' : 'Nenhuma apresentação fechada ainda.'));
   const u = p.unidades[Math.min(estado.unidade, p.unidades.length - 1)];
   const interp = p.quesito === 'interpretacao';
@@ -79,7 +88,7 @@ function desenhar() {
   const lado = h('div', { class: 'card' }, h('h2', {}, `Fila de revisão · ${p.abertas} aberta(s)`),
     p.devolvidas.map(d => h('div', { class: 'pend urgente' }, h('div', { class: 'linha' }, h('b', {}, `${d.avaliador} · devolvido`), h('div', { class: 'grow' }), tag('aberto')), h('div', { class: 'muted' }, d.texto + ' · ' + hora(d.em)),
       podeAgir(p) ? [acaoComTexto(p, 'retirar|' + d.escala_id, 'Retirar devolução (decisão do revisor)', 'sec', texto => agir(p, { acao: 'retirar_devolucao', escala_id: d.escala_id, texto })),
-        h('div', { class: 'muted' }, 'Fica registrado como decisão do revisor. Confirmação do avaliador exige reabertura e nova assinatura (fase 1, D3).')] : null)),
+        h('div', { class: 'muted' }, 'Fica registrado como decisão do revisor. Confirmação do avaliador exige reabertura e nova assinatura.')] : null)),
     p.pendencias.map(x => h('div', { class: 'pend ' + (x.resolvida ? 'resolvida' : x.gravidade) },
       h('div', { class: 'linha' }, h('b', {}, `${x.avaliador} · ${x.titulo}`), h('div', { class: 'grow' }), tag(x.resolvida ? 'ok' : x.gravidade)),
       h('div', { class: 'muted' }, `${x.unidade} · ${x.detalhe ?? ''}`),
@@ -110,7 +119,7 @@ function desenharFicha(p, f) {
   if (podeAgir(p)) card.append(
     acaoComTexto(p, 'comentar|' + f.escala_id, 'Comentar', 'sec', texto => agir(p, { acao: 'comentar', escala_id: f.escala_id, texto })),
     !devolvida && f.estado === 'verificado' ? acaoComTexto(p, 'devolver|' + f.escala_id, 'Devolver ao avaliador ↩', 'alerta', texto => agir(p, { acao: 'devolver', escala_id: f.escala_id, texto })) : null,
-    h('div', { class: 'muted' }, 'Devolver registra o pedido e bloqueia a liberação. A ficha assinada não é reaberta: nova versão depende do protocolo da fase 1.'));
+    h('div', { class: 'muted' }, 'Devolver registra o pedido e bloqueia a liberação. A ficha assinada não é reaberta: a nova versão só nasce com a reabertura.'));
   return card;
 }
 

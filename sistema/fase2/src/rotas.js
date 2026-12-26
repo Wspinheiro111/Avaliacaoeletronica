@@ -16,7 +16,7 @@ import { chaveRegistro, equalHex } from '../../fase1/src/seguranca-registros.js'
 import { criarVerificadorEfetivo, reabrirFicha, reassinarFicha, fichaParaReconfirmar, listarReaberturas, CODIGO_FICHA_REABERTA } from './reabertura.js';
 import { lerConfiguracao, salvarConfiguracao, duplicarConfiguracao, eventosDaOrganizacao } from './rodeio.js';
 import { listarParaRevisao, painelRevisao, registrarAcao, liberarQuesito } from './revisao.js';
-import { painelCoordenacao, acaoTablado, decidirTpo } from './coordenacao.js';
+import { painelCoordenacao, acaoTablado, decidirTpo, agoraDoAvaliador } from './coordenacao.js';
 
 const ESTATICOS = {
   '/fase2/revisor': ['revisor.html', 'text/html; charset=utf-8'],
@@ -35,6 +35,7 @@ const ESTATICOS = {
   '/fase2/dialogo.js': ['dialogo.js', 'text/javascript; charset=utf-8'],
   '/fase2/ligacao.js': ['ligacao.js', 'text/javascript; charset=utf-8'],
   '/fase2/fase2.css': ['fase2.css', 'text/css; charset=utf-8'],
+  '/fase2/menu.js': ['menu.js', 'text/javascript; charset=utf-8'],
 };
 const ESPERA_ESCRITOR_MS = 1500;
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -195,6 +196,7 @@ export function criarManipuladorFase2({ db: bancoOriginal, secret, tls = false, 
       if (m === 'GET' && rv && !rv[2]) return enviar(res, 200, leitura(() => painelRevisao(db, u, verificar, rv[1], q))), true;
       if (m === 'POST' && rv?.[2] === '/acoes') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => registrarAcao(db, x, verificar, rv[1], b))), true; }
       if (m === 'POST' && rv?.[2] === '/liberar') { const b = await corpo(req); return enviar(res, 201, await escrever(req, u, x => liberarQuesito(db, x, verificar, rv[1], b))), true; }
+      if (m === 'GET' && path === '/api/fase2/agora') return enviar(res, 200, leitura(() => agoraDoAvaliador(db, u))), true;
       if (m === 'GET' && path === '/api/fase2/coordenacao') return enviar(res, 200, leitura(() => painelCoordenacao(db, u, verificar))), true;
       if (m === 'GET' && path === '/api/fase2/coordenacao/ao-vivo') { aoVivo(req, res, u); return true; }
       if (m === 'GET' && path === '/api/fase2/reaberturas') return enviar(res, 200, leitura(() => listarReaberturas(db, u, verificar, url.searchParams.get('apresentacao')))), true;

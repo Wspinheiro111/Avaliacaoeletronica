@@ -1,0 +1,43 @@
+# Demonstração que convence e avaliador rápido
+
+Escolha do Will em 25/12/2026, depois do parecer de qualidade. Entra sobre o desenho "Bandeira". Nada muda no banco (sem migração) e nada muda no cálculo das notas. Continua tudo demonstração, sem validade oficial.
+
+## Ficha do avaliador
+
+- Peso vira botão: um toque lança o desconto. A fiscalização da indumentária continua digitada.
+- "Zero erro em todos os itens" marca só o que ainda falta avaliar.
+- Trechos prontos e "Falar" (ditado) no descritivo e no parecer. O sistema continua sem descontar sozinho.
+- O que falta aparece no próprio item antes de enviar.
+- A nota se calcula sozinha, coberta, e há o botão "Próxima ficha".
+- A lista começa por quem está dançando (`GET /api/fase2/agora`, só para avaliador, só as próprias fichas).
+- Sem internet, o envio espera e sai sozinho quando a rede volta, com a mesma requisição (não duplica).
+
+Ficha sem erro, em toques: cerca de 16 na Correção e 27 na Harmonia antes; 4 agora (zero erro, um trecho de parecer, enviar, confirmar).
+
+Limites conhecidos:
+
+- Os trechos prontos precisam do aval da comissão antes de uso oficial.
+- "Falar" usa o serviço de voz do navegador: precisa de internet e o áudio passa pelo fornecedor do navegador.
+- O envio em espera se perde se a página for fechada (o rascunho continua no aparelho). Não vale para assinatura individual.
+- "Próxima ficha" segue o tablado; a ordem sorteada ainda não alimenta essa lista.
+
+## Coordenação
+
+- Menu único em todas as telas: Antes do evento, No dia, Depois.
+- Um login só: a sessão da coordenação fica na aba (`sessionStorage`), como as telas da fase 2 já faziam. Sair encerra para todas.
+- Escala e Resultado abrem como telas próprias, já carregadas, com o nome do grupo no lugar do código.
+- Revisão aberta pelo menu começa na Correção e deixa escolher o quesito.
+- Textos sem "fase 2", "tela 16" ou "manifesto".
+
+## Rodeio de exemplo
+
+```
+cd sistema/fase3
+node scripts/rodeio-exemplo.mjs 8093 --catalogo /caminho/catalogo-saneado.json
+```
+
+Banco temporário, seis entidades inventadas, ordem sorteada, dois grupos prontos, um no tablado e dois esperando. Sem `--catalogo`, as planilhas são sintéticas. O catálogo real passa antes por `fase1/scripts/sanear-catalogo.py` e não entra no repositório.
+
+## Voltar atrás
+
+Basta publicar de novo o commit anterior: não há migração. O cache do app do avaliador mudou de nome (`w9-static-ficha-r14`) e se renova na primeira abertura com internet.

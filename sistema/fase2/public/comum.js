@@ -49,6 +49,7 @@ export function perderSessao(motivo = 'Sessão encerrada', { neutro = false } = 
   sessaoPerdida = true; epoca++;
   sessionStorage.removeItem(CHAVE);
   pararTudo();
+  document.querySelector('#menu')?.remove();
   for (const sel of ['#conteudo', 'main']) { const el = document.querySelector(sel); if (el) el.replaceChildren(); }
   for (const sel of ['#usuario', '#titulo', '#subtitulo']) { const el = document.querySelector(sel); if (el) el.textContent = ''; }
   const con = document.querySelector('#conexao'); if (con) con.textContent = '● ' + motivo;
@@ -123,8 +124,15 @@ export function vigiarSessao(ms = 15000) { return repetir(() => { api('fase2/con
 export function exigirLogin(perfis, iniciar) {
   perfisDaTela = perfis;
   const s = sessao();
-  if (s && perfis.includes(s.perfil)) return iniciar(s);
+  if (s && perfis.includes(s.perfil)) { if (s.perfil === 'coordenador') montarMenu(); return iniciar(s); }
   mostrarLogin(perfis);
+}
+
+// Menu único da coordenação no topo da tela. O telão fica sem menu: é o que o público vê.
+function montarMenu() {
+  if (globalThis.location?.pathname.includes('telao')) return;
+  const minha = epoca;
+  import('./menu.js').then(m => m.criarMenu()).then(nav => { if (minha === epoca && !sessaoPerdida) document.querySelector('header')?.after(nav); }).catch(() => {});
 }
 
 function mostrarLogin(perfis, aviso) {

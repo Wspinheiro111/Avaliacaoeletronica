@@ -32,6 +32,7 @@ export function createApp({db,secret,tls=null,proxyConfiavel=false}){
  const workerJs=readFileSync(new URL('../public/sw.js',import.meta.url));
  const proofJs=readFileSync(new URL('../public/comprovante-layout.js',import.meta.url));
  const bonusJs=readFileSync(new URL('../public/valorizacao-harmonia.js',import.meta.url));
+ const fichaRapidaJs=readFileSync(new URL('../public/ficha-rapida.js',import.meta.url));
  const fontes=Object.fromEntries(['roboto','roboto-slab'].map(n=>[`/fontes/${n}.woff2`,readFileSync(new URL(`../public/fontes/${n}.woff2`,import.meta.url))]));
  const get=(sql,...a)=>db.prepare(sql).get(...a);
  const all=(sql,...a)=>db.prepare(sql).all(...a);
@@ -70,6 +71,7 @@ export function createApp({db,secret,tls=null,proxyConfiavel=false}){
   if(m==='GET'&&path==='/rascunho-local.js')return send(res,200,localJs,'text/javascript; charset=utf-8');
   if(m==='GET'&&path==='/assinatura-local.js')return send(res,200,signingJs,'text/javascript; charset=utf-8');
   if(m==='GET'&&path==='/comprovante-layout.js')return send(res,200,proofJs,'text/javascript; charset=utf-8');
+  if(m==='GET'&&path==='/ficha-rapida.js')return send(res,200,fichaRapidaJs,'text/javascript; charset=utf-8');
   if(m==='GET'&&path==='/valorizacao-harmonia.js')return send(res,200,bonusJs,'text/javascript; charset=utf-8');
   if(m==='GET'&&Object.hasOwn(fontes,path))return send(res,200,fontes[path],'font/woff2');
   if(m==='POST'&&path==='/api/login'){
