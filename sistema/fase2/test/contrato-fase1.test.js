@@ -105,6 +105,7 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/src/avaliacao.js', // 12: recusa a valorização acima desse limite; a conta da nota não muda
   'sistema/fase1/test/valorizacao-harmonia.test.js', // 12
   'sistema/fase1/src/quesitos-complementares.js', // 13: desconto da pilcha em milésimos, até o teto do regulamento; a conta não muda
+  'sistema/fase1/scripts/e2e-impressao.py', // abre "Mais opções" antes de verificar o comprovante
   'sistema/fase1/scripts/e2e-local.py', // 13: o ensaio digita o desconto em vez de escolher na lista
   // Design Bandeira (docs/W9-FASE3-DESIGN-BANDEIRA.md), escolhido pelo Will em 25/12/2026: só a aparência das telas.
   'sistema/fase1/public/fontes/LICENCAS.txt', // origem e licenças das duas letras
