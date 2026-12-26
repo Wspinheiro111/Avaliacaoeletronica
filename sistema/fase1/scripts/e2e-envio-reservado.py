@@ -121,7 +121,7 @@ async def executar(url, pin, env):
         }""", [await address(a, 2), copia_v1])
         await a.locator('.estado').select_option('zero')
         await a.locator('#parecer').fill(DADOS['parecer'])
-        await expect(a.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        await expect(a.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
 
         preparado = asyncio.Event()
         continuar = asyncio.Event()
@@ -164,7 +164,7 @@ async def executar(url, pin, env):
         b = await context.new_page()
         await login(b)
         await abrir(b, 0)
-        await expect(b.locator('#estadoLocal')).to_contain_text('Dados confirmados pelo servidor')
+        await expect(b.locator('#estadoLocal')).to_contain_text('Recebido pelo servidor')
         assert await b.evaluate("""async addr=>(await (await import('/rascunho-local.js')).lerRegistro(addr)).raw===null""", chave)
         proof = await (await context.request.get(url+'/api/planilhas/'+ids[0]+'/comprovante',
                                                  headers=headers)).json()
@@ -178,7 +178,7 @@ async def executar(url, pin, env):
         await abrir(retry_page, 1)
         await retry_page.locator('.estado').select_option('zero')
         await retry_page.locator('#parecer').fill(DADOS['parecer'])
-        await expect(retry_page.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        await expect(retry_page.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
         tentativas = []
 
         async def perder_post(route):
@@ -194,7 +194,7 @@ async def executar(url, pin, env):
         retry_page.on('dialog', aceitar)
         await retry_page.route('**/api/planilhas/*/enviar', perder_post)
         await retry_page.locator('#enviar').click()
-        await expect(retry_page.locator('#msg')).to_contain_text('Cópia cifrada preservada')
+        await expect(retry_page.locator('#msg')).to_contain_text('A ficha continua guardada neste aparelho')
         assert (await confirmado(1))['planilha'] is None
         await retry_page.close(run_before_unload=False)
         retry_page = await context.new_page()
@@ -283,7 +283,7 @@ async def executar(url, pin, env):
         await expect(page.locator('#estadoLocal')).to_contain_text('Cópia local excluída')
         await page.locator('.estado').select_option('zero')
         await page.locator('#parecer').fill('Nova tentativa após descarte autorizado')
-        await expect(page.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        await expect(page.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
         definitivos = []
         async def perder_nova_resposta(route):
             body = route.request.post_data_json
@@ -296,7 +296,7 @@ async def executar(url, pin, env):
                 await route.abort()
         await page.route('**/api/planilhas/*/enviar', perder_nova_resposta)
         await page.locator('#enviar').click()
-        await expect(page.locator('#msg')).to_contain_text('Cópia cifrada preservada')
+        await expect(page.locator('#msg')).to_contain_text('A ficha continua guardada neste aparelho')
         chave = await address(page, indice)
         async def registro_atual():
             return await page.evaluate("""async addr=>
@@ -312,7 +312,7 @@ async def executar(url, pin, env):
         page = await context.new_page()
         await login(page)
         await abrir(page, indice)
-        await expect(page.locator('#estadoLocal')).to_contain_text('Dados confirmados pelo servidor')
+        await expect(page.locator('#estadoLocal')).to_contain_text('Recebido pelo servidor')
         assert (await registro_atual())['raw'] is None
         proof = await (await context.request.get(url+'/api/planilhas/'+ids[indice]+'/comprovante',
                                                  headers=headers)).json()

@@ -70,7 +70,7 @@ function abrirForm(item) {
       h('label', {}, 'Tempo de cada grupo (min)', tempoMin), h('label', {}, 'Troca de grupo (min)', troca),
       h('label', { class: 'cats' }, regiao, 'Grupos da mesma região podem ficar em sequência')),
     h('div', { class: 'muted', id: 'horario-estimativa' }, 'Os horários da ordem são uma previsão em minutos (início + tempo e troca de cada grupo), não um compromisso de hora exata.'),
-    h('div', { class: 'muted' }, 'No sorteio, o sistema gera uma semente secreta agora e mostra só o compromisso (resumo SHA-256). A semente é revelada na ata, ao publicar, para qualquer pessoa refazer o sorteio.'),
+    h('div', { class: 'muted' }, 'No sorteio, o sistema gera uma semente secreta agora e mostra só o compromisso (um código de conferência). A semente é revelada na ata, ao publicar, para qualquer pessoa refazer o sorteio.'),
     h('div', { class: 'acoes' }, h('button', { type: 'button', id: 'abrir', disabled: ocupado, onclick: () => {
       if (!inicio.value) { mensagem = { tipo: 'erro', texto: 'Informe o início' }; return desenhar(); }
       acao(() => api('fase3/ordens', 'POST', { modalidade: item.modalidade, categoria: item.categoria, modo: modo.value, inicio: inicio.value + fuso.value.trim(),

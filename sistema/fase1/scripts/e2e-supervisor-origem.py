@@ -37,7 +37,7 @@ with sync_playwright() as p:
             page.locator("#lista button").first.click()
             page.locator(".estado").select_option("zero")
             page.locator("#parecer").fill(parecer)
-            expect(page.locator("#estadoLocal")).to_contain_text("Cópia cifrada")
+            expect(page.locator("#estadoLocal")).to_contain_text("Salvo neste aparelho")
             (perfil / "w9-evidence.json").write_text(json.dumps({
                 "url": url, "id": ficha_id, "scope": scope, "fingerprint": par["fingerprint"]
             }), encoding="utf-8")

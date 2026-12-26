@@ -76,11 +76,16 @@ main>section,main>nav{padding:1.25rem 1.5rem;border-bottom:1px solid var(--linha
 #lista .situacao[data-status=rascunho]{background:var(--amarelo)}
 #lista button[aria-current=true] .situacao[data-status=rascunho]{background:#fff}
 #lista .integridade{grid-column:1/-1;font-weight:700;color:var(--vermelho)}
+#lista h3{grid-column:1/-1;margin:0;padding:.4rem .85rem;font-size:1rem;background:var(--tinta);color:#fff;border-right:1px solid var(--linha)}
+#lista h3[data-secao=dancando]{background:var(--verde)}
+#lista h3[data-secao=atrasada]{background:var(--vermelho)}
 @media(min-width:700px){#lista{max-height:70vh;overflow:auto}}
 main:has(>#ficha:not([hidden])) #lista{max-height:13.2rem;overflow:auto}
 #painel{padding:0}
-#ferramentas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr));gap:1rem 2.5rem;align-items:start;background:var(--fundo)}
-#ferramentas>h2{grid-column:1/-1;margin:0}
+#ferramentas{background:var(--fundo)}
+#maisOpcoes>summary{font-weight:700;cursor:pointer;min-height:2.5rem;padding:.4rem 0}
+#maisOpcoes[open]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr));gap:1rem 2.5rem;align-items:start}
+#maisOpcoes[open]>summary{grid-column:1/-1}
 #ferramentas input{width:100%}
 /* Ficha em planilha */
 main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
@@ -101,11 +106,38 @@ main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
 #campos>article>*{border-left:1px solid var(--linha);margin:0}
 #campos>article>strong{grid-column:2;grid-row:1/3;padding:.7rem .9rem;display:flex;align-items:center;font-weight:500}
 #campos>article>.estado{grid-column:3;grid-row:1/3}
-#campos>article>.ocorrencias{grid-column:4;grid-row:1}
+#campos>article>.pesos{grid-column:4;grid-row:1}
+#campos>article>.ocorrencias{grid-column:4;grid-row:2}
 #campos>article>button{grid-column:4;grid-row:2;background:transparent;color:var(--cinza);border-width:0 0 0 1px;border-color:var(--linha);min-height:3.2rem;font-weight:500;text-align:left}
 #campos>article>button:not(:disabled):hover{background:var(--fundo);color:var(--tinta)}
-#campos>article>textarea{grid-column:5;grid-row:1/3;border-width:0 0 0 1px;border-color:var(--linha);background:transparent;min-height:3.2rem;height:100%;field-sizing:content}
-#campos>article>p{grid-column:4;color:var(--vermelho);padding:0 .75rem .5rem}
+#campos>article>textarea{grid-column:5;grid-row:1;border-width:0 0 0 1px;border-color:var(--linha);background:transparent;min-height:3.2rem;height:100%;field-sizing:content}
+#campos>article>p{grid-column:4;grid-row:1;color:var(--vermelho);padding:.5rem .75rem;font-size:.9rem}
+#campos>article>.frases{grid-column:5;grid-row:2}
+#campos>.frases{margin:0 .5rem .5rem}
+#campos[data-modelo=nota]>article>.frases{grid-column:4;grid-row:3}
+/* Os trechos prontos só ocupam espaço no item que tem desconto ou está sendo escrito. */
+#campos[data-modelo=planilha]>article[data-aberto=false]:not(:focus-within)>.frases{display:none}
+/* Botões de peso: um toque lança o desconto. O número no canto diz quantas vezes aquele peso foi lançado no item. */
+.pesos{display:flex;flex-wrap:wrap;gap:.35rem;padding:.45rem .6rem!important;align-content:center}
+.pesos button{position:relative;margin:0;min-width:3.4rem;min-height:2.9rem;padding:.35rem .5rem;background:#fff;color:var(--vermelho);border-color:var(--vermelho);font-variant-numeric:tabular-nums}
+.pesos button:not(:disabled):not([aria-pressed=true]):hover{background:#fbe9e8}
+.pesos button[aria-pressed=true]{background:var(--vermelho);color:#fff}
+.pesos button[data-vezes]::after{content:"×" attr(data-vezes);position:absolute;top:-.45rem;right:-.3rem;background:var(--tinta);color:#fff;font-size:.75rem;line-height:1;padding:.15rem .3rem}
+.frases{display:flex;flex-wrap:wrap;gap:.3rem;padding:.4rem .6rem!important;align-content:start}
+.frases button{margin:0;min-height:2.6rem;padding:.3rem .7rem;background:#fff;color:var(--tinta);border-color:var(--linha);font-weight:500;font-size:.875rem;text-align:left}
+.frases button:not(:disabled):hover{background:var(--fundo)}
+.frases .falar{border-color:var(--verde);color:var(--verde);font-weight:700}
+.frases .falar[aria-pressed=true]{background:var(--vermelho);border-color:var(--vermelho);color:#fff}
+.ocorrencias .frases{flex-basis:100%;border-top:1px solid var(--linha)}
+#campos>article>.falta{grid-column:2/-1;grid-row:auto}
+.falta{color:#fff!important;background:var(--vermelho);font-weight:700;padding:.45rem .9rem!important;margin:0;border:0!important}
+#campos [aria-invalid=true]{outline:3px solid var(--vermelho);outline-offset:-3px}
+.zerar,.seguinte{margin:0;padding:.6rem 1.1rem;border-bottom:1px solid var(--linha)}
+.zerar button,.seguinte button{margin:0}
+.zerar button{background:#fff;color:var(--verde);border-width:2px}
+.zerar button:hover{background:var(--fundo)}
+.seguinte:has(>[hidden]){display:none}
+.seguinte button{width:100%;font:800 1.25rem/1.2 var(--titulo);min-height:4rem}
 #campos>article>label{grid-row:1/3;padding:.5rem .75rem;font-size:.875rem;color:var(--cinza)}
 #campos>article>label>*{display:block;width:100%;margin-top:.2rem;font-size:1rem;color:var(--tinta)}
 #campos>article>label input{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
@@ -173,9 +205,16 @@ main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
  }
 }
 /* Coordenação */
-main>#atalhosCoordenacao{background:var(--tinta);color:#fff;border:0;padding-block:.5rem}
-#atalhosCoordenacao p{margin:0}
-#atalhosCoordenacao a{color:var(--tinta);background:var(--amarelo);display:inline-block;padding:.7rem 1rem;margin:.25rem .4rem .25rem 0;text-decoration:none}
+#menu{display:flex;flex-wrap:wrap;align-items:stretch;gap:0 .6rem;background:var(--tinta);color:#fff;padding:0 12px}
+#menu a{color:#fff;display:flex;align-items:center;min-height:44px;padding:0 .45rem;text-decoration:none;font-weight:700}
+#menu div{display:flex;flex-wrap:wrap;align-items:center}
+#menu span{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--amarelo);margin-right:.25rem}
+#menu a[aria-current]{background:var(--amarelo);color:var(--tinta)}
+#menu b{margin-left:auto;align-self:center;font-size:.8rem;border:1px solid var(--amarelo);color:var(--amarelo);padding:2px 8px}
+#inicioCoordenacao h2{margin:.4rem 0}
+#inicioCoordenacao .cartoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:8px}
+#inicioCoordenacao .cartoes a{border:1px solid var(--linha);background:#fff;color:var(--tinta);text-decoration:none;padding:.8rem 1rem;display:grid;gap:.2rem;align-content:start;font-weight:400}
+#inicioCoordenacao .cartoes b{font-size:1.15rem;color:var(--verde)}
 #preparacao,#apuracao,#comprovante,#relatorioRanking{max-width:80rem}
 main :is(#preparacao,#apuracao) form>label{max-width:36rem}
 main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100%}
@@ -237,6 +276,7 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
 @page w9Ficha { size: A4 portrait; margin: 12mm; }
 @page w9Ranking { size: A3 landscape; margin: 10mm; }
 @media print {
+ #menu, #inicioCoordenacao { display: none !important; }
  #comprovante { page: w9Ficha; }
  #relatorioRanking { page: w9Ranking; }
  body[data-print] main { max-width: none; width: auto; margin: 0; padding: 0; }
@@ -267,29 +307,31 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
 }
 </style><header>
 <div class="faixa"><span class="marca" aria-hidden="true"></span>
-<div class="titulos" id="tituloSistema"><h1>W9 Avaliação Eletrônica</h1><small>Danças tradicionais • ambiente de demonstração local</small></div>
+<div class="titulos" id="tituloSistema"><h1>W9 Avaliação Eletrônica</h1><small>Danças tradicionais • demonstração, sem validade oficial</small></div>
 <div class="titulos" id="fichaTopo" hidden><h2 id="tituloFicha">Planilha do avaliador</h2><p id="grupoFicha"></p></div>
 <div id="sessaoTopo" hidden><h2 id="usuario"></h2><div class="letra" role="group" aria-label="Tamanho da letra"><button id="letraMenor" type="button" aria-label="Diminuir a letra">A−</button><button id="letraMaior" type="button" aria-label="Aumentar a letra">A+</button></div><button id="sair">Sair</button></div></div>
 <p id="estadoOffline" role="status"></p><p role="status" id="msg"></p>
 </header>
 <main>
-<section id="login"><h2>Entrar no evento</h2><form id="form"><label>Evento <input name="evento" value="demo" required></label><label>Identificação <input name="login" required autocomplete="username"></label><label>Código pessoal <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" required autocomplete="current-password"></label><button>Entrar</button></form><hr><form id="formOffline"><h3>Retomar trabalho sem rede</h3><label>Frase secreta do pacote <input name="frase" type="password" minlength="16" maxlength="256" required autocomplete="off"></label><button>Desbloquear pacote local</button></form><button id="apagarPacote" type="button">Excluir pacote local deste aparelho</button><p>Somente rascunhos; envio definitivo exige novo login online.</p></section><nav id="atalhosCoordenacao" hidden aria-label="Telas da coordenação"><h2>Telas da coordenação</h2><p>Antes de fechar a primeira escala, crie a configuração do evento.</p><a href="/fase2/rodeio">Configurar evento (tela 16)</a> <a href="/fase2/coordenacao">Coordenação ao vivo</a> <a href="/fase2/revisor">Revisor por quesito</a> <a href="/fase2/reabertura">Reabertura de ficha devolvida</a><p><small>Cada tela abre em página própria e pede o mesmo login.</small></p></nav>
+<section id="login"><h2>Entrar no evento</h2><form id="form"><label>Evento <input name="evento" value="demo" required></label><label>Identificação <input name="login" required autocomplete="username"></label><label>Código pessoal <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" required autocomplete="current-password"></label><button>Entrar</button></form><hr><form id="formOffline"><h3>Retomar trabalho sem rede</h3><label>Frase secreta do pacote <input name="frase" type="password" minlength="16" maxlength="256" required autocomplete="off"></label><button>Desbloquear pacote local</button></form><button id="apagarPacote" type="button">Excluir pacote local deste aparelho</button><p>Somente rascunhos; envio definitivo exige novo login online.</p></section>
+<section id="inicioCoordenacao" hidden></section>
 <section id="painel" hidden><div id="lista"></div></section>
 <section id="ficha" hidden>
 <div id="cab"></div>
+<p class="zerar" hidden><button id="zerarFaltantes" type="button">Zero erro em todos os itens</button></p>
 <fieldset id="campos"></fieldset>
-<div class="copias"><button id="salvarLocal" class="sec" type="button">Guardar cópia neste aparelho</button><button id="descartarLocal" class="sec" type="button" hidden>Excluir cópia deste aparelho</button></div>
-<footer>Registro autenticado de demonstração; não é assinatura digital certificada, resultado homologado nem impressão oficial.</footer>
+<p class="seguinte"><button id="proxima" type="button" hidden></button></p>
+<div class="copias"><button id="salvarLocal" class="sec" type="button">Guardar neste aparelho</button><button id="descartarLocal" class="sec" type="button" hidden>Apagar o que está neste aparelho</button></div>
 <div class="barra">
 <div class="bloco-nota"><div id="nota"></div><button id="verNota" type="button" hidden>Mostrar nota</button></div>
 <div class="situacao-ficha"><p id="andamento"></p><p id="estadoLocal" role="status"></p></div>
-<div class="acoes"><button id="calcular">Calcular prévia</button><button id="salvar">Salvar rascunho no servidor</button><button id="enviar">Confirmar e enviar</button><button id="abrirComprovante" hidden>Comprovante de envio</button></div>
+<div class="acoes"><button id="calcular">Calcular prévia</button><button id="salvar">Salvar rascunho</button><button id="enviar">Enviar ficha</button><button id="abrirComprovante" hidden>Comprovante de envio</button></div>
 </div>
 </section>
 <section id="comprovante" hidden><h2>Comprovante interno de avaliação</h2><div id="conteudoComprovante"></div><button id="exportarProvaIndividual" type="button" hidden>Exportar prova individual (JSON)</button><button id="imprimirComprovante" type="button">Imprimir comprovante</button><button id="fecharComprovante" type="button">Fechar</button></section>
-<section id="ferramentas" hidden><h2>Comprovantes e falta de rede</h2>
+<section id="ferramentas" hidden><details id="maisOpcoes"><summary>Mais opções: comprovantes e falta de internet</summary>
 <div id="chaveIndividualPainel" hidden><p id="estadoChaveIndividual" role="status"></p><button id="gerarChaveIndividual" class="sec" type="button">Preparar chave individual deste aparelho</button><textarea id="chavePublicaIndividual" readonly hidden aria-label="Chave pública e fingerprint para vinculação presencial"></textarea></div>
 <div><button id="prepararOffline" class="sec" type="button" hidden>Preparar fichas para falha de rede</button><form id="formPacote" hidden><label>Frase secreta exclusiva (mínimo 16 caracteres; preferir palavras aleatórias) <input name="frase" type="password" minlength="16" maxlength="256" required autocomplete="new-password"></label><button>Guardar pacote cifrado por até 8 horas</button></form></div>
-<form id="formVerificar"><label>Código QR do comprovante (texto lido) <input id="codigoComprovante" required maxlength="200"></label><button>Verificar registro</button></form></section>
-<section id="preparacao" hidden><h2>Preparação da competição — demonstração</h2><p>Cadastre o grupo de origem e prepare uma apresentação com três danças e a escala completa. Depois de fechada, a escala não pode ser alterada.</p><button id="carregarPreparacao" type="button">Carregar cadastro e escala</button><form id="formGrupo" hidden><h3>Novo grupo de origem</h3><label>Nome <input name="nome" maxlength="120" required></label><label>Cidade <input name="cidade" maxlength="120" required></label><label>Região <input name="regiao" maxlength="120" required></label><label>Estado (UF) <input name="estado" pattern="[A-Z]{2}" maxlength="2" required></label><label>Categoria <select name="categoria" required><option value="">Selecione</option><option>mirim</option><option>juvenil</option><option>adulta</option><option>chiru</option><option>veterana</option><option>vaqueano</option></select></label><button>Cadastrar grupo</button></form><form id="formPreparar" hidden><h3>Nova apresentação</h3><label>Grupo de origem <select name="grupo_origem_id" required></select></label><label>Etapa <input name="etapa" maxlength="120" required></label><div id="dancasPreparacao"></div><div id="avaliadoresPreparacao"></div><button>Fechar escala e manifesto</button></form><p id="estadoPreparacao" role="status"></p></section><section id="apuracao" hidden><h2>Apuração demonstrativa</h2><p>Prévia da coordenação, sem homologação ou publicação.</p><button id="carregarApuracao" type="button">Carregar apresentações fechadas</button><form id="formApuracao"><label>Apresentação <select id="apresentacoes" required></select></label><label>TPO <input type="number" name="tpo" min="0" max="100" step="0.001" required></label><label>REG <input type="number" name="reg" min="0" max="100" step="0.001" required></label><label>Justificativa da simulação <textarea name="justificativa" maxlength="1000" required></textarea></label><button id="calcularApuracao">Calcular prévia</button></form><div id="resultado" role="status"></div><hr><h2>Classificação demonstrativa</h2><p>Todos os manifestos fechados da etapa e categoria selecionadas serão conferidos. Não representa a lista oficial de inscritos.</p><label>Etapa e categoria <select id="universoClassificacao"></select></label><button id="prepararClassificacao" type="button">Preparar classificação</button><form id="formClassificacao" hidden><div id="descontosClassificacao"></div><button id="gerarClassificacao">Gerar e registrar prévia</button></form><form id="formHistorico"><label>ID de uma classificação registrada <input name="id" required maxlength="120"></label><button>Consultar histórico</button></form><div id="ranking" role="status"></div></section>
+<form id="formVerificar"><label>Código QR do comprovante (texto lido) <input id="codigoComprovante" required maxlength="200"></label><button>Verificar registro</button></form></details></section>
+<section id="preparacao" hidden><h2>Preparação da competição — demonstração</h2><p>Cadastre o grupo de origem e prepare uma apresentação com três danças e a escala completa. Depois de fechada, a escala não pode ser alterada.</p><button id="carregarPreparacao" type="button">Carregar cadastro e escala</button><form id="formGrupo" hidden><h3>Novo grupo de origem</h3><label>Nome <input name="nome" maxlength="120" required></label><label>Cidade <input name="cidade" maxlength="120" required></label><label>Região <input name="regiao" maxlength="120" required></label><label>Estado (UF) <input name="estado" pattern="[A-Z]{2}" maxlength="2" required></label><label>Categoria <select name="categoria" required><option value="">Selecione</option><option>mirim</option><option>juvenil</option><option>adulta</option><option>chiru</option><option>veterana</option><option>vaqueano</option></select></label><button>Cadastrar grupo</button></form><form id="formPreparar" hidden><h3>Nova apresentação</h3><label>Grupo de origem <select name="grupo_origem_id" required></select></label><label>Etapa <input name="etapa" maxlength="120" required></label><div id="dancasPreparacao"></div><div id="avaliadoresPreparacao"></div><button>Fechar escala</button></form><p id="estadoPreparacao" role="status"></p></section><section id="apuracao" hidden><h2>Apuração demonstrativa</h2><p>Prévia da coordenação, sem homologação ou publicação.</p><button id="carregarApuracao" type="button">Carregar apresentações</button><form id="formApuracao"><label>Apresentação <select id="apresentacoes" required></select></label><label>Desconto de tempo (TPO) <input type="number" name="tpo" min="0" max="100" step="0.001" required></label><label>Desconto de regulamento (REG) <input type="number" name="reg" min="0" max="100" step="0.001" required></label><label>Justificativa da simulação <textarea name="justificativa" maxlength="1000" required></textarea></label><button id="calcularApuracao">Calcular prévia</button></form><div id="resultado" role="status"></div><hr><h2>Classificação demonstrativa</h2><p>Todos os manifestos fechados da etapa e categoria selecionadas serão conferidos. Não representa a lista oficial de inscritos.</p><label>Etapa e categoria <select id="universoClassificacao"></select></label><button id="prepararClassificacao" type="button">Preparar classificação</button><form id="formClassificacao" hidden><div id="descontosClassificacao"></div><button id="gerarClassificacao">Gerar e registrar prévia</button></form><form id="formHistorico"><label>ID de uma classificação registrada <input name="id" required maxlength="120"></label><button>Consultar histórico</button></form><div id="ranking" role="status"></div></section>
 <section id="relatorioRanking" hidden><h2>Resultado geral — demonstração</h2><div id="metadadosRelatorio"></div><div id="rolagemRelatorio"><table id="tabelaRelatorio"></table></div><p>* Nota riscada: descartada. Relatório não homologado.</p><button id="imprimirRanking" type="button">Imprimir relatório geral</button></section></main><script src="/fase1.js" type="module"></script></html>

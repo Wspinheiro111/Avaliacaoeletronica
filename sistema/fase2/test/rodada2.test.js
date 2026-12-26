@@ -66,7 +66,7 @@ test('P2-F2-01/02: etapasDaApresentacao bloqueia por cada etapa isoladamente', (
   assert.equal(etapasDaApresentacao({ ...ok, correcao: { estado: 'avaliando' } }, cfg, [], tab, null).fichas.ok, false);
   assert.equal(etapasDaApresentacao({ ...ok, correcao: { estado: 'integridade' } }, cfg, [], tab, null).fichas.motivo, 'há ficha com integridade não confirmada');
   assert.equal(etapasDaApresentacao(ok, null, [], tab, null).configuracao.motivo, 'evento sem configuração');
-  assert.equal(etapasDaApresentacao(ok, cfg, [{ quesito: 'interpretacao' }], tab, null).configuracao.motivo, 'escala do manifesto difere da configuração');
+  assert.equal(etapasDaApresentacao(ok, cfg, [{ quesito: 'interpretacao' }], tab, null).configuracao.motivo, 'escala fechada difere da configuração');
   assert.equal(etapasDaApresentacao(ok, cfg, [], { estado: 'em_curso' }, null).tpo.motivo, 'cronômetro não encerrado');
   assert.equal(etapasDaApresentacao(ok, cfg, [], { estado: 'encerrado', tpoSugerido: null }, null).tpo.motivo, 'tempo por grupo não configurado');
   assert.equal(etapasDaApresentacao(ok, cfg, [], { estado: 'encerrado', tpoSugerido: 2 }, null).tpo.motivo, 'TPO sugerido aguarda decisão da coordenação');
@@ -86,9 +86,9 @@ test('P2-F2-02: manifesto com 3 avaliadores de Interpretação numa configuraç�
   assert.equal(linha.revisaoConcluida, true, 'as três fichas foram verificadas e liberadas');
   assert.deepEqual(linha.divergencias, [{ quesito: 'interpretacao', configurado: 5, manifesto: 3 }]);
   assert.equal(linha.etapas.configuracao.ok, false);
-  assert.ok(linha.bloqueios.includes('escala do manifesto difere da configuração'));
+  assert.ok(linha.bloqueios.includes('escala fechada difere da configuração'));
   assert.equal(linha.prontaParaHomologar, false);
-  assert.ok(p.alertas.some(a => a.tipo === 'divergencia_configuracao' && /prontidão bloqueada/.test(a.texto)));
+  assert.ok(p.alertas.some(a => a.tipo === 'divergencia_configuracao' && /o grupo não fica pronto/.test(a.texto)));
 });
 
 test('P2-F2-03: evento sem configuração e com manifesto fechado fica explicitamente impedido, sem edição retroativa', async t => {

@@ -22,6 +22,16 @@ header button,header button.sec{background:var(--verde-escuro);color:#fff;border
 header button:hover,header button.sec:hover{background:var(--tinta)}
 header button.pill{padding:9px 16px}
 @media (min-width:1200px){header{flex-wrap:nowrap}header>div{min-width:0}header :is(.pill,button){white-space:nowrap}}
+/* Menu único da coordenação */
+#menu{display:flex;flex-wrap:wrap;align-items:stretch;gap:0 10px;background:var(--tinta);color:#fff;padding:0 12px}
+#menu a{color:#fff;display:flex;align-items:center;min-height:44px;padding:0 7px;text-decoration:none;font-weight:700}
+#menu div{display:flex;flex-wrap:wrap;align-items:center}
+#menu span{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--amarelo);margin-right:4px}
+#menu a[aria-current]{background:var(--amarelo);color:var(--tinta)}
+#menu b{margin-left:auto;align-self:center;font-size:12px;border:1px solid var(--amarelo);color:var(--amarelo);padding:2px 8px}
+#quesitos{gap:4px 16px;padding:8px 20px;border-bottom:1px solid var(--linha)}
+#quesitos a{padding:8px 4px}
+#quesitos a[aria-current]{color:var(--tinta);border-bottom:4px solid var(--amarelo)}
 /* Blocos: folha única dividida por linhas */
 main{display:grid;gap:0}
 main>*{padding:16px 20px;border-bottom:1px solid var(--linha);min-width:0}
@@ -132,6 +142,7 @@ dialog h2{font-size:20px}
 }
 /* Impressão: a mesma folha de antes do design Bandeira. */
 @media print{
+#menu{display:none!important}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;background:#f3efe6;color:#1f2a24;min-height:100vh}
 header{background:#1f4d3a;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}

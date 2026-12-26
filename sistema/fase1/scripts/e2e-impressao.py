@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix='w9-print-ci-') as td, sync_playwright()
     assert page_count(info)>1,info
     for i in range(100): assert f'MARCADOR{i:03d}' in text,i
     assert text.count('Entidade')>=2
+    page.locator('#maisOpcoes>summary').click()
     page.locator('#codigoComprovante').fill(cfg['codigo'])
     page.locator('#formVerificar button').click()
     expect(page.locator('#comprovante')).to_be_visible()

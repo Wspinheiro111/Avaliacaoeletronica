@@ -105,11 +105,19 @@ export const INTEGRACAO_FASE1 = [
   'sistema/fase1/src/avaliacao.js', // 12: recusa a valorização acima desse limite; a conta da nota não muda
   'sistema/fase1/test/valorizacao-harmonia.test.js', // 12
   'sistema/fase1/src/quesitos-complementares.js', // 13: desconto da pilcha em milésimos, até o teto do regulamento; a conta não muda
+  'sistema/fase1/scripts/e2e-impressao.py', // abre "Mais opções" antes de verificar o comprovante
   'sistema/fase1/scripts/e2e-local.py', // 13: o ensaio digita o desconto em vez de escolher na lista
   // Design Bandeira (docs/W9-FASE3-DESIGN-BANDEIRA.md), escolhido pelo Will em 25/12/2026: só a aparência das telas.
   'sistema/fase1/public/fontes/LICENCAS.txt', // origem e licenças das duas letras
   'sistema/fase1/public/fontes/roboto-slab.woff2', // letra dos títulos, servida pelo próprio sistema (funciona sem internet)
   'sistema/fase1/public/fontes/roboto.woff2', // letra dos textos, idem
+  // Ficha rápida (docs/W9-FASE3-DEMONSTRACAO-E-FICHA-RAPIDA.md), escolhida pelo Will em 25/12/2026: menos toques e textos simples.
+  // Os dados enviados, o cálculo e a assinatura não mudam; os ensaios passam a procurar os textos novos.
+  'sistema/fase1/public/ficha-rapida.js', // o que a tela oferece: trechos prontos, fala, o que falta, ordem da lista
+  'sistema/fase1/scripts/e2e-envio-reservado.py', // textos novos
+  'sistema/fase1/scripts/e2e-pacote.py', // textos novos e "Mais opções"
+  'sistema/fase1/scripts/e2e-rascunhos.py', // textos novos
+  'sistema/fase1/scripts/e2e-supervisor-origem.py', // texto novo
 ];
 test('Nenhum arquivo fora da fase 2 alterado em relação à base da fase 1, exceto a lista fechada da integração (D2, D4, D6)', () => {
   // Em CI é preciso histórico completo (fetch-depth: 0); ver docs/W9-FASE2-PROPOSTA-CI.md.
