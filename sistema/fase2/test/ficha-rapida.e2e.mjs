@@ -73,7 +73,12 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   await page.click('#enviar');
   await page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent));
   assert.equal(await page.locator('#proxima').isVisible(), true);
+  // Enquanto o reenvio está em curso, a ficha aberta não aceita alteração: o que vai é o que foi confirmado.
+  let soltar; const preso = new Promise(r => { soltar = r; });
+  await page.route('**/api/planilhas/*/enviar', async r => { await preso; await r.continue(); });
   await ctx.setOffline(false);
+  await page.waitForFunction(() => document.querySelector('#campos').disabled, null, { timeout: 10000 });
+  soltar();
   await page.waitForFunction(() => /enviada/.test(document.querySelector('#msg').textContent) || /Nota enviada|conferida/.test(document.body.textContent), null, { timeout: 30000 });
   await page.waitForFunction(() => document.querySelector('#enviar').hidden, null, { timeout: 30000 });
   assert.equal(dialogos.length, 1, dialogos.join(' | '));
@@ -85,6 +90,7 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   await page.click('#proxima');
   await page.waitForFunction(t => document.querySelector('#grupoFicha').textContent !== t, titulo);
   assert.match(await page.locator('#grupoFicha').textContent(), /CTG Segundo/);
+  assert.equal(await page.locator('#zerarFaltantes').isVisible(), true, 'zero erro continua à mão na ficha seguinte');
   assert.deepEqual(erros, []);
 });
 
