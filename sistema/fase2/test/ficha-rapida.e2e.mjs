@@ -114,6 +114,172 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   assert.deepEqual(erros, []);
 });
 
+// Um avaliador com a ficha de Correção de uma apresentação aberta, pronta para preencher.
+async function abrirCorrecao(t, { ditado = false } = {}) {
+  const env = await iniciar(t, { banco: criarBanco(t, { fecharAoFinal: false, dancas }) });
+  assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);
+  await novaApresentacao(env, 'CTG Primeiro (fictício)');
+  const ctx = await navegador.newContext({ viewport: { width: 800, height: 1100 }, serviceWorkers: 'block' }), page = await ctx.newPage(), erros = [], dialogos = [];
+  t.after(() => ctx.close());
+  page.on('pageerror', e => erros.push(e.message));
+  page.on('dialog', d => { dialogos.push(d.message()); d.accept(); });
+  if (ditado) await page.addInitScript(() => { window.SpeechRecognition = class { start() {} stop() {} }; });
+  const entrar = async () => {
+    for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await page.fill(`#login input[name=${n}]`, v);
+    await page.click('#login form button');
+    await page.locator('#lista button').first().waitFor();
+  };
+  const abrir = async () => { await page.locator('#lista button').first().click(); await page.locator('#ficha:not([hidden])').waitFor(); };
+  await page.goto(env.base + '/');
+  await entrar();
+  await abrir();
+  const enviadas = () => env.db.prepare('SELECT count(*) n FROM registro_enviado').get().n;
+  return { env, ctx, page, erros, dialogos, entrar, abrir, enviadas, itens: page.locator('#campos article') };
+}
+const preencherSemErro = async page => { await page.click('#zerarFaltantes'); await page.fill('#parecer', 'Sem ressalvas.'); };
+const derrubarEnvio = page => page.route('**/api/planilhas/*/enviar', r => r.abort());
+
+test('TA-01: o envio que esperava a internet segue depois de fechar a página', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent));
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  assert.equal(enviadas(), 0);
+  await entrar();
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-01: ficha alterada depois de entrar na fila não é enviada sozinha', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent));
+  await page.fill('#parecer', 'Mudei de ideia.');
+  await page.waitForFunction(() => /Salvo neste aparelho/.test(document.querySelector('#estadoLocal').textContent));
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await entrar();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-01: a rede que cai no envio final também não perde o envio ao fechar a página', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : r.abort());
+  await page.click('#enviar');
+  await page.waitForFunction(() => /ele segue quando você entrar de novo/.test(document.querySelector('#msg').textContent));
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await entrar();
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+const esperarFila = page => page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent), null, { timeout: 45000 });
+
+test('TA-05: salvar rascunho sem rede não tira da fila o envio confirmado', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.route('**/api/planilhas/*', r => r.request().method() === 'PUT' ? r.abort() : r.continue());
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.click('#salvar');
+  assert.match(await page.locator('#msg').textContent(), /já está esperando a internet/);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-06: o zero em bloco não passa por cima de item com texto escrito', async t => {
+  const { page, erros, itens } = await abrirCorrecao(t);
+  await itens.nth(0).locator('textarea').fill('Prenda perdeu o passo no final');
+  await page.click('#zerarFaltantes');
+  assert.deepEqual(await page.locator('#campos .estado').evaluateAll(x => x.map(s => s.value)), ['pendente', 'zero', 'zero']);
+  assert.match(await page.locator('#msg').textContent(), /O item 1 tem texto escrito/);
+  assert.equal(await page.locator('#zerarFaltantes').isVisible(), false);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-07: rede que não responde não trava a tela nem as outras fichas', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  const soltos = [];
+  await page.route('**/api/**', r => { soltos.push(r); });
+  await page.click('#enviar');
+  const antes = Date.now();
+  await esperarFila(page);
+  assert.ok(Date.now() - antes < 25000, 'a resposta chega no prazo do envio');
+  // O reenvio fica preso: a ficha que está indo espera, as outras abrem.
+  await page.unroute('**/api/**');
+  await page.route('**/api/planilhas/*/enviar', r => { soltos.push(r); });
+  const tentativas = soltos.length;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForFunction(() => document.querySelector('#campos').disabled);
+  assert.ok(soltos.length > tentativas);
+  const outra = page.locator('#lista button').nth(1), titulo = await page.locator('#grupoFicha').textContent(), cab = await page.locator('#tituloFicha').textContent();
+  const idOutra = await outra.getAttribute('data-ficha');
+  await outra.click();
+  await page.waitForFunction(id => document.querySelector(`#lista button[data-ficha="${id}"]`)?.getAttribute('aria-current') && !document.querySelector('#campos').disabled, idOutra, { timeout: 5000 });
+  assert.equal(enviadas(), 0, titulo + cab);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-09: trocar de ficha com o ditado ligado não joga a fala fora', async t => {
+  const { page } = await abrirCorrecao(t, { ditado: true });
+  await page.evaluate(() => { window.SpeechRecognition.prototype.stop = function () { this.onresult({ resultIndex: 0, results: [[{ transcript: 'fala guardada' }]] }); this.onend(); }; });
+  const aberta = await page.locator('#lista button[aria-current=true]').getAttribute('data-ficha');
+  await page.locator('#parecer + .frases .falar').click();
+  await page.locator('#lista button').nth(1).click();
+  assert.match(await page.locator('#msg').textContent(), /ditado/);
+  assert.equal(await page.locator('#lista button[aria-current=true]').getAttribute('data-ficha'), aberta);
+  assert.equal(await page.locator('#parecer').inputValue(), 'fala guardada');
+});
+
+test('TA-02: o aviso de que o ditado precisa de internet aparece na tela', async t => {
+  const { page } = await abrirCorrecao(t, { ditado: true });
+  assert.equal(await page.getByText(/Falar.*precisa de internet/).isVisible(), true);
+});
+
+test('TA-03 e TA-04: dá para desfazer o toque a mais e os descontos apagados', async t => {
+  const { page, erros, itens } = await abrirCorrecao(t);
+  const item = itens.nth(0), linhas = item.locator('.ocorrencias > div'), estado = item.locator('.estado');
+  const toque = item.getByRole('button', { name: 'Descontar 0,1' });
+  await toque.click();
+  await toque.click();
+  await item.getByRole('button', { name: /^Desfazer/ }).click();
+  assert.equal(await linhas.count(), 1);
+  assert.equal(await estado.inputValue(), 'desconto');
+  await toque.click();
+  await estado.selectOption('zero');
+  assert.equal(await linhas.count(), 0);
+  await item.getByRole('button', { name: /^Desfazer/ }).click();
+  assert.equal(await linhas.count(), 2);
+  assert.equal(await estado.inputValue(), 'desconto');
+  assert.equal(await item.getByRole('button', { name: /^Desfazer/ }).count(), 0);
+  await page.screenshot({ path: join(EVID, 'desfazer.png') });
+  await toque.click();
+  await page.screenshot({ path: join(EVID, 'desfazer-botao.png') });
+  // Um único toque desfeito volta ao item por avaliar.
+  const outro = itens.nth(1);
+  await outro.getByRole('button', { name: 'Descontar 0,1' }).click();
+  await outro.getByRole('button', { name: /^Desfazer/ }).click();
+  assert.equal(await outro.locator('.estado').inputValue(), 'pendente');
+  assert.deepEqual(erros, []);
+});
+
 test('Menu da coordenação: um login só, e cada etapa na sua tela', async t => {
   const env = await iniciar(t, { banco: criarBanco(t, { fecharAoFinal: false, dancas }) });
   assert.equal((await env.req('/api/fase2/configuracao', 'PUT', { versao: 0, config: configRodeio() }, env.tokens.coord)).status, 200);

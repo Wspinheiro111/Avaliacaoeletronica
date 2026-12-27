@@ -81,7 +81,7 @@ function desenhar() {
         interp ? [h('td', { class: 'num' }, n3(f.detalhe?.A)), h('td', { class: 'num' }, n3(f.detalhe?.B)), h('td', { class: 'num' }, f.detalhe ? (f.detalhe.C ? '−' + n3(f.detalhe.C) : n3(0)) : '—')] : null,
         h('td', { class: 'num nota' }, n3(f.nota)), h('td', { class: 'num' }, sinal3(f.desvio)),
         h('td', {}, f.detalhe ? `${f.detalhe.descritivos.preenchidos}/${f.detalhe.descritivos.total}` : '—'),
-        h('td', { class: 'muted' }, 'fase 4')))),
+        h('td', { class: 'muted' }, 'ainda não disponível')))),
     h('div', { class: 'muted' }, `Média da unidade ${n3(u.media)}` + (u.descarte?.length ? ` · descarte previsto: ${u.fichas.filter(f => f.descartePrevisto).map(f => `Av.${f.ordem} ${n3(f.nota)}`).join(' e ')}` : '')));
   const ficha = u.fichas.find(f => f.escala_id === estado.ficha);
   const detalhe = ficha ? desenharFicha(p, ficha) : null;

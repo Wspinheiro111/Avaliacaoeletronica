@@ -128,3 +128,4 @@ header a.pill{color:#fff;text-decoration:none}
 .cracha-codigo{font-size:11px;font-family:monospace;color:#6b6b60}
 canvas.qr{width:132px;height:132px;image-rendering:pixelated}
 }
+#semente{overflow-wrap:anywhere;min-width:0}

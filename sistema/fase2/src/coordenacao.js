@@ -209,7 +209,7 @@ export function painelCoordenacao(db, u, verificarBase, { agoraMs = Date.now() }
     numeros, mapa, classificacao, tablado: emCurso ? { apresentacao_id: emCurso.apresentacao_id, grupo: emCurso.grupo, ...emCurso.tablado } : null,
     proximo: { disponivel: false, motivo: 'A ordem de apresentação ainda não aparece neste painel' },
     alertas, revisores,
-    homologacao: { disponivel: false, revisadas: numeros.revisaoConcluida, prontas: numeros.prontasParaHomologar, total: numeros.apresentacoes, motivo: 'Homologação oficial depende de uma autorização ainda não definida. Prontidão exige revisão concluída, TPO decidido pela coordenação, REG registrado e configuração conferida; REG ainda não tem registro na fase 1.' },
+    homologacao: { disponivel: false, revisadas: numeros.revisaoConcluida, prontas: numeros.prontasParaHomologar, total: numeros.apresentacoes, motivo: 'Homologação oficial depende de uma autorização ainda não definida. Prontidão exige revisão concluída, TPO decidido pela coordenação, REG registrado e configuração conferida; o sistema ainda não registra o REG (desconto de regulamento).' },
   };
   // Versão para o fluxo ao vivo: muda quando o conteúdo muda (com grupo no tablado, a cada segundo do cronômetro).
   return { ...corpo, versao: digest(JSON.stringify(corpo)), servidorEm: new Date(agoraMs).toISOString() };

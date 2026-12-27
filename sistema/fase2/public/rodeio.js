@@ -42,7 +42,7 @@ function desenhar() {
       const atual = c.modalidades.find(x => x.id === id);
       // Modalidade sem planilha no motor aparece, mas não pode ser marcada (P3-F2-14).
       const liga = h('input', { type: 'checkbox', checked: !!atual, ...dis, ...(m.suportadaPeloMotor ? {} : { disabled: true, title: 'Ainda sem planilha no sistema' }), onchange: e => { if (e.target.checked) c.modalidades.push({ id, categorias: ['adulta'], gruposPrevistos: 0 }); else c.modalidades = c.modalidades.filter(x => x.id !== id); desenharComo(c); } });
-      return h('tr', {}, h('td', {}, h('label', { class: 'linha' }, liga, m.nome, m.suportadaPeloMotor ? '' : h('span', { class: 'muted' }, ' (sem planilha no motor)'))),
+      return h('tr', {}, h('td', {}, h('label', { class: 'linha' }, liga, m.nome, m.suportadaPeloMotor ? '' : h('span', { class: 'muted' }, ' (ainda sem planilha de avaliação)'))),
         h('td', {}, atual ? dados.categorias.map(cat => h('label', { class: 'linha', style: 'display:inline-flex;margin-right:8px' }, h('input', { type: 'checkbox', checked: atual.categorias.includes(cat), ...dis, onchange: e => { atual.categorias = e.target.checked ? [...atual.categorias, cat] : atual.categorias.filter(x => x !== cat); } }), cat)) : '—'),
         h('td', {}, atual ? h('input', { type: 'number', min: 0, max: 500, value: atual.gruposPrevistos, ...dis, style: 'width:90px', onchange: e => { atual.gruposPrevistos = Number(e.target.value); } }) : '—'));
     }));
@@ -61,8 +61,8 @@ function desenhar() {
       h('span', { class: 'muted' }, `Vale quando a apresentação tem ${dados.dancasTempoEspecial.join(', ')}. Vazio: 25 min (ou o tempo por grupo, se for maior).`)),
     h('label', {}, 'Desconto de tempo', h('input', { value: 'sugere −1,00 por min ou fração', disabled: true }), h('span', { class: 'muted' }, 'Só desconta se a coordenação confirmar no painel Ao vivo.')),
     h('label', {}, 'Notas cegas', h('input', { value: 'ligado', disabled: true })),
-    h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.telao, ...dis, onchange: e => { r.telao = e.target.checked; } }), 'Telão (fase 4)'),
-    h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.recurso, ...dis, onchange: e => { r.recurso = e.target.checked; } }), 'Recurso da entidade (fase 4)'));
+    h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.telao, ...dis, onchange: e => { r.telao = e.target.checked; } }), 'Telão (ainda não disponível)'),
+    h('label', { class: 'linha' }, h('input', { type: 'checkbox', checked: r.recurso, ...dis, onchange: e => { r.recurso = e.target.checked; } }), 'Recurso da entidade (ainda não disponível)'));
   const salvar = h('button', { type: 'button', id: 'salvar', disabled: travado || form.conflito != null || undefined, onclick: async () => {
     if (ocupado) return;
     const f = form, enviado = structuredClone(f.config), marca = JSON.stringify(enviado); // snapshot imutável do que foi enviado
