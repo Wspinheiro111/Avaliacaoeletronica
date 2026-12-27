@@ -1,12 +1,12 @@
 /* Design Bandeira (escolha do Will em 25/12/2026): cores do ENART, cantos retos, linhas no lugar de caixas.
    Vale na tela. A impressão (ata, crachás) segue a folha "@media print" do fim, igual à anterior. */
-@font-face{font-family:"Roboto Slab";src:url(/fontes/roboto-slab.woff2) format("woff2");font-weight:100 900;font-display:swap}
-@font-face{font-family:Roboto;src:url(/fontes/roboto.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"W9 Roboto Slab";src:url(/fontes/roboto-slab.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"W9 Roboto";src:url(/fontes/roboto.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @media screen{
-:root{--verde:#006931;--verde-escuro:#00502a;--vermelho:#c8201e;--amarelo:#fce418;--amarelo-claro:#fff7c2;--tinta:#14211a;--cinza:#4a574f;--linha:#c9d2cb;--fundo:#eef2ec;--zebra:#f7f9f6;--titulo:"Roboto Slab",Rockwell,Georgia,serif}
+:root{--verde:#006931;--verde-escuro:#00502a;--vermelho:#c8201e;--amarelo:#fce418;--amarelo-claro:#fff7c2;--tinta:#14211a;--cinza:#4a574f;--linha:#c9d2cb;--fundo:#eef2ec;--zebra:#f7f9f6;--titulo:"W9 Roboto Slab","Roboto Slab",Rockwell,Georgia,serif}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
-body{font:15px/1.4 Roboto,"Segoe UI",Arial,sans-serif;background:#fff;color:var(--tinta);min-height:100vh}
+body{font:15px/1.4 "W9 Roboto",Roboto,"Segoe UI",Arial,sans-serif;background:#fff;color:var(--tinta);min-height:100vh}
 h1,h2,h3{font-family:var(--titulo);line-height:1.2}
 :focus-visible{outline:3px solid var(--tinta);outline-offset:-3px;box-shadow:inset 0 0 0 5px var(--amarelo)}
 /* Topo */
@@ -103,7 +103,7 @@ main>:is(.erro,.aviso){padding:12px 20px 12px 14px}
 .relogio.excedido{color:var(--vermelho)}
 .relogio.desatualizado{color:var(--cinza);font-style:italic}
 .card.tablado{background:var(--tinta);color:#fff;display:grid;gap:8px}
-.tablado h2{color:var(--amarelo);font:700 15px/1.3 Roboto,"Segoe UI",Arial,sans-serif;margin:0}
+.tablado h2{color:var(--amarelo);font:700 15px/1.3 "W9 Roboto",Roboto,"Segoe UI",Arial,sans-serif;margin:0}
 .tablado>div>b{font:700 20px/1.2 var(--titulo)}
 .tablado .muted{color:#d5ddd7}
 .tablado .relogio.excedido,.tablado .erro-texto{color:var(--amarelo)}

@@ -50,7 +50,7 @@ Quem avalia costuma sentar lado a lado. Por isso, na tela `/`:
 
 - `sistema/fase1/public/fase1.html` e `fase1.js`: estilo novo e classes para pintar a planilha. As funções novas ficam sob o comentário
   "Aparência da tela" e não entram nos dados da ficha, no cálculo nem no envio.
-- `sistema/fase1/public/fontes/`: as duas letras e as licenças (`LICENCAS.txt`). O próprio sistema as serve, então funcionam sem internet.
+- `sistema/fase1/public/fontes/`: as duas letras e as licenças (`LICENCAS.txt`). O próprio sistema as serve, então funcionam sem internet. Nas folhas de coordenação elas têm nome próprio (`W9 Roboto`, `W9 Roboto Slab`), para a impressão continuar com a letra do aparelho.
 - `sistema/fase1/src/server.js`: entrega as duas letras. `sistema/fase1/public/sw.js`: guarda as letras no aparelho; o nome do cache mudou
   para o tablet trocar de versão.
 - `sistema/fase2/public/fase2.css` e `sistema/fase3/public/fase3.css`: estilo das outras telas, com as mesmas classes de antes.

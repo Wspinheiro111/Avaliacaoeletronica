@@ -488,6 +488,10 @@ const RESPOSTAS = {
   '500': { rota: json(500, { erro: 'Erro interno' }), espera: true },
   '503': { rota: json(503, { erro: 'Banco local indisponível.' }), espera: true },
   'página que não é do servidor': { rota: r => r.fulfill({ status: 403, contentType: 'text/html', body: '<h1>rede do ginásio</h1>' }), espera: true },
+  'sucesso vazio': { rota: json(200, {}), espera: true },
+  'sucesso nulo': { rota: json(200, null), espera: true },
+  'sucesso pela metade': { rota: json(200, { status: 'enviada' }), espera: true },
+  '503 sem conteúdo': { rota: json(503, null), espera: true },
   'resposta perdida depois de gravar': { rota: async r => { await r.fetch(); await r.abort(); }, espera: true, grava: true },
 };
 const ETAPAS = { 'na preparação': r => !!r.postDataJSON().preparar_assinatura, 'no envio final': r => !r.postDataJSON().preparar_assinatura };
@@ -576,5 +580,145 @@ test('Envio: recusa sem conseguir conferir a ficha mantém a trava até reabrir 
   await page.click('#enviar');
   await page.waitForFunction(() => /^Ficha enviada/.test(document.querySelector('#msg').textContent));
   assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+// O banco do aparelho passa a recusar gravações (tudo, ou só a de número "so" a partir de agora). Recarregar desfaz.
+const falharGravacao = (page, so = 0) => page.evaluate(so => {
+  const original = window.__put ??= IDBObjectStore.prototype.put; let n = 0;
+  IDBObjectStore.prototype.put = function (...a) { if (!so || ++n === so) throw new DOMException('sem espaço', 'QuotaExceededError'); return original.apply(this, a); };
+}, so);
+const voltarAGravar = page => page.evaluate(() => { IDBObjectStore.prototype.put = window.__put; if (window.__set) Storage.prototype.setItem = window.__set; });
+const semAnotacaoAParte = page => page.evaluate(() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('cheio', 'QuotaExceededError'); }; });
+const esperarMsg = (page, re) => page.waitForFunction(f => new RegExp(f, 'i').test(document.querySelector('#msg').textContent) && !document.querySelector('#salvar').disabled, re.source, { timeout: 15000 });
+const recusar = json(409, { erro: 'recusado no teste' });
+
+test('TA-21: o que uma aba cancelou a outra não manda', async t => {
+  const { env, ctx, page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  const outra = await ctx.newPage(); let pedidos = 0;
+  outra.on('pageerror', e => erros.push(e.message));
+  outra.on('dialog', d => d.accept());
+  await derrubarEnvio(outra);
+  await outra.goto(env.base + '/');
+  for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await outra.fill(`#login input[name=${n}]`, v);
+  await outra.click('#login form button');
+  await outra.locator('#lista button .situacao', { hasText: 'aguardando internet' }).waitFor();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.route('**/api/planilhas/*/enviar', recusar);
+  await tentarAgora(page);
+  await page.waitForFunction(() => /recusado e não será repetido/.test(document.querySelector('#msg').textContent));
+  await outra.unroute('**/api/planilhas/*/enviar');
+  outra.on('request', r => { if (r.url().endsWith('/enviar')) pedidos++; });
+  await tentarAgora(outra);
+  await outra.waitForTimeout(1500);
+  assert.equal(pedidos, 0);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-22: recusa com o aparelho sem gravar continua cancelada depois de fechar a página', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', async r => { if (r.request().postDataJSON().preparar_assinatura) return r.continue(); await falharGravacao(page); return recusar(r); });
+  await page.click('#enviar');
+  await esperarMsg(page, /recusado e não será repetido/);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.reload(); await entrar(); await tentarAgora(page); await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-22: sem conseguir anotar em lugar nenhum, a tela não dá o cancelamento como certo e anota quando puder', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', async r => { if (r.request().postDataJSON().preparar_assinatura) return r.continue(); await falharGravacao(page); await semAnotacaoAParte(page); return recusar(r); });
+  await page.click('#enviar');
+  await esperarMsg(page, /não conseguiu anotar o cancelamento/);
+  assert.doesNotMatch(await page.locator('#msg').textContent(), /não será repetido/);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await tentarAgora(page); await page.waitForTimeout(800);
+  assert.equal(enviadas(), 0, 'não manda nem antes de conseguir anotar');
+  await voltarAGravar(page);
+  await tentarAgora(page); await page.waitForTimeout(1500);
+  await page.reload(); await entrar(); await tentarAgora(page); await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-22: fechar a página enquanto a recusa ainda é conferida não devolve o envio à fila', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  let conferindo = false;
+  await page.route('**/api/planilhas/*/enviar', recusar);
+  await page.route('**/api/planilhas/*', r => r.request().method() === 'GET' ? (conferindo = true) : r.continue());
+  await page.click('#enviar');
+  for (const fim = Date.now() + 10000; !conferindo && Date.now() < fim;) await page.waitForTimeout(50);
+  assert.equal(conferindo, true);
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar'); await page.unroute('**/api/planilhas/*');
+  await entrar(); await tentarAgora(page); await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+// As gravações de um envio que dá certo: a confirmação, a marca de envio em dúvida e a retirada da cópia.
+for (const [n, etapa, depois] of [[1, 'na confirmação', 0], [2, 'antes do envio final', 1], [3, 'depois do recebimento', 1]]) {
+  test(`Envio: o aparelho não grava ${etapa}`, async t => {
+    const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+    await preencherSemErro(page);
+    // Sai do campo antes: a gravação da última alteração não entra na conta.
+    await page.locator('#parecer').blur();
+    await page.waitForTimeout(1500);
+    await falharGravacao(page, n);
+    await page.click('#enviar');
+    await esperarMsg(page, n === 3 ? /ficha enviada/ : /sem espaço/);
+    assert.equal(enviadas(), n === 3 ? 1 : 0);
+    await page.reload(); await entrar(); await page.waitForTimeout(2000);
+    assert.equal(enviadas(), depois, 'só o que ficou autorizado vai');
+    assert.deepEqual(erros, []);
+  });
+}
+
+test('Envio: alteração que não pôde ser gravada tira a autorização do conteúdo antigo', async t => {
+  const { page, erros, entrar, abrir, enviadas, itens } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', r => r.abort());
+  await page.click('#enviar');
+  await esperarFila(page);
+  // Sem rede na preparação não há dúvida sobre o que chegou: a ficha aceita alteração.
+  await falharGravacao(page);
+  await page.fill('#parecer', 'Mudei de ideia.');
+  await page.waitForFunction(() => /não gravadas/.test(document.querySelector('#estadoLocal').textContent));
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.reload(); await entrar(); await tentarAgora(page); await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-23: conferência vazia depois da recusa não destrava a ficha', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : recusar(r));
+  await page.route('**/api/planilhas/*', r => r.request().method() === 'GET' ? json(200, {})(r) : r.continue());
+  await page.click('#enviar');
+  await esperarMsg(page, /recusado e não será repetido/);
+  assert.equal(await travada(page), true);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-23: rascunho sem confirmação do servidor não apaga a cópia do aparelho', async t => {
+  const { page, erros } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*', r => r.request().method() === 'PUT' ? json(200, {})(r) : r.continue());
+  await page.click('#salvar');
+  await esperarMsg(page, /sem confirmar/);
+  assert.doesNotMatch(await page.locator('#msg').textContent(), /Rascunho salvo/);
+  await page.reload();
+  assert.equal(await page.evaluate(() => new Promise(ok => { const r = indexedDB.open('w9-rascunhos'); r.onsuccess = () => { const g = r.result.transaction('fichas').objectStore('fichas').getAll(); g.onsuccess = () => ok(g.result.filter(x => x.raw).length); }; })), 1);
   assert.deepEqual(erros, []);
 });
