@@ -226,9 +226,12 @@ test('TA-07: rede que não responde não trava a tela nem as outras fichas', asy
   await page.unroute('**/api/**');
   await page.route('**/api/planilhas/*/enviar', r => { soltos.push(r); });
   const tentativas = soltos.length;
+  // A mensagem aparece antes de a tela terminar o envio que falhou: só depois o reenvio pode começar.
+  await page.waitForFunction(() => !document.querySelector('#campos').disabled);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.waitForFunction(() => document.querySelector('#campos').disabled);
-  assert.ok(soltos.length > tentativas);
+  for (const fim = Date.now() + 10000; soltos.length === tentativas && Date.now() < fim;) await page.waitForTimeout(50);
+  assert.ok(soltos.length > tentativas, 'o reenvio começou e está preso');
+  assert.equal(await page.evaluate(() => document.querySelector('#campos').disabled), true, 'a ficha que está indo fica parada');
   const outra = page.locator('#lista button').nth(1), titulo = await page.locator('#grupoFicha').textContent(), cab = await page.locator('#tituloFicha').textContent();
   const idOutra = await outra.getAttribute('data-ficha');
   await outra.click();
