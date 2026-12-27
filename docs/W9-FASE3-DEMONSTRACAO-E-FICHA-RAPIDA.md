@@ -12,6 +12,9 @@ Escolha do Will em 25/12/2026, depois do parecer de qualidade. Entra sobre o des
 - A nota se calcula sozinha, coberta, e há o botão "Próxima ficha".
 - A lista começa por quem está dançando (`GET /api/fase2/agora`, só para avaliador, só as próprias fichas).
 - Sem internet, o envio espera e sai sozinho quando a rede volta, com a mesma requisição (não duplica).
+- A confirmação do envio é anotada no aparelho antes de falar com o servidor. Fechar a página no meio, ou a lista falhar na entrada, não perde o envio. Recusa do servidor desfaz a espera; sessão vencida ou servidor com defeito, não.
+- Enquanto uma ficha é reenviada ela fica parada (não calcula, não salva, não muda). As outras continuam livres.
+- Com uma ficha aberta, o topo tem "Recolher a lista", que dá mais altura à planilha no tablet.
 
 Ficha sem erro, em toques: cerca de 16 na Correção e 27 na Harmonia antes; 4 agora (zero erro, um trecho de parecer, enviar, confirmar).
 

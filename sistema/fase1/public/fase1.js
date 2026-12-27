@@ -14,7 +14,10 @@ const el=(tag,text)=>{const x=document.createElement(tag);if(text!==undefined)x.
 const parte=(classe,text)=>{const x=el('span',text);x.className=classe;return x;};
 const juntar=(b,...partes)=>{partes.forEach((p,i)=>{if(i)b.append(parte('sep',' · '));b.append(p);});return b;};
 function mostrarSessao(sim){for(const x of ['painel','ferramentas','sessaoTopo'])$(x).hidden=!sim;if(!sim)mostrarTopoFicha(null);}
-function mostrarTopoFicha(h){$('fichaTopo').hidden=!h;$('tituloSistema').hidden=!!h;$('grupoFicha').textContent=h?`${h.grupo} · ${h.danca}`:'';}
+// Recolher a lista dá a altura da tela à ficha; vale até a pessoa mostrar de novo ou sair.
+function recolherLista(sim){$('lista').hidden=sim;$('recolherLista').textContent=sim?'Mostrar a lista':'Recolher a lista';$('recolherLista').setAttribute('aria-expanded',String(!sim));}
+$('recolherLista').onclick=()=>recolherLista(!$('lista').hidden);
+function mostrarTopoFicha(h){$('recolherLista').hidden=!h||perfil!=='avaliador';if(!h)recolherLista(false);$('fichaTopo').hidden=!h;$('tituloSistema').hidden=!!h;$('grupoFicha').textContent=h?`${h.grupo} · ${h.danca}`:'';}
 function marcarFichaAberta(id){for(const b of $('lista').querySelectorAll('button'))b.setAttribute('aria-current',String(b.dataset.ficha===id));}
 function escreverNota(rotulo,valor,sufixo=''){$('nota').replaceChildren(document.createTextNode(rotulo));if(valor!==undefined)$('nota').append(parte('valor-nota',valor),parte('sufixo-nota',sufixo));cobrirNota();}
 // Mesa com avaliadores lado a lado: a nota de quem avalia começa coberta em cada ficha e só aparece quando a pessoa toca no botão.
@@ -72,6 +75,8 @@ function ofereceDesfazer(card,rotulo,voltar){
 function descontoLancado(card,st,antes,linha,peso){
  ofereceDesfazer(card,'Desfazer '+textoPeso(peso),()=>{linha.remove();st.value=antes;});
 }
+// Mexeu no desconto lançado (peso, quem, texto): o botão com o valor antigo sai.
+function esquecerDesfazer(card,linha){for(const t of ['input','change'])linha.addEventListener(t,()=>card.querySelector('.desfazer')?.remove());}
 // Trocar a situação tira os descontos do item; eles ficam à mão para voltar.
 function aoTrocarSituacao(card,st,lista){
  if(st.value==='desconto'||!lista.children.length)return;
@@ -184,6 +189,8 @@ function campoValorizacao(f,ficha,d,maximo){
 function marcarEdicao(){
  if(loading||!atual||$('campos').disabled||$('enviar').hidden)return;
  dirty=true;
+ // O que a pessoa mexeu agora não volta para a fila por uma cópia antiga deste aparelho.
+ conferidas.add(atual);
  avisarValorizacao();
  fila.delete(atual);
  agendarNota();
@@ -211,7 +218,7 @@ $('salvarLocal').onclick=async()=>{
  $('campos').disabled=true;
  try{await autoSave;await guardarLocal(dadosLocais());}
  catch(e){if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;estadoLocal('Não foi possível guardar: '+e.message,e.code);}
- finally{busy=false;$('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;}
+ finally{busy=false;aplicarTrava();}
 };
 $('descartarLocal').onclick=async()=>{
  if(busy||loading||autoSave||!localAddress||!local||esperaEnvio(atual)||(local.incerto&&!descarteAutorizado(local)))return;
@@ -227,16 +234,18 @@ $('descartarLocal').onclick=async()=>{
   autorizacaoDescarte=null;
   envioPendente=null;
   localBlocked=false;
-  $('campos').disabled=$('enviar').hidden;
+  aplicarTrava();
   estadoLocal('Cópia local excluída.');
  }catch(e){
   if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
   estadoLocal(e.message,e.code);
-  $('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;
  }
- finally{busy=false;}
+ finally{busy=false;aplicarTrava();}
 };
 window.addEventListener('beforeunload',e=>{if(dirty||busy||autoSave||fila.size){e.preventDefault();e.returnValue='';}});
+// Uma só regra para a ficha aceitar ou não alteração: só leitura, cópia bloqueada, envio em dúvida, ou esta ficha indo agora.
+// Quem liga ou desliga os campos depois de uma espera passa por aqui.
+function aplicarTrava(){$('campos').disabled=busy||$('enviar').hidden||localBlocked||!!local?.incerto||(!!atual&&atual===emEnvio);}
 $('campos').addEventListener('input',marcarEdicao);
 $('campos').addEventListener('change',marcarEdicao);
 const msg=s=>{$('msg').textContent=s;};
@@ -246,7 +255,8 @@ let ultimaSituacao=null;
 // Situação do tablado, para a lista começar por quem está dançando. É só a ordem de exibição: sem a fase 2, a lista fica como veio.
 async function situacaoDoTablado(){
  if(perfil!=='avaliador')return null;
- try{const r=await api('fase2/agora');return ultimaSituacao=Array.isArray(r?.apresentacoes)?r:null;}catch{return null;}
+ const a=authSeq;
+ try{const r=await api('fase2/agora');if(a!==authSeq)return null;return ultimaSituacao=Array.isArray(r?.apresentacoes)?r:null;}catch{return null;}
 }
 const SITUACAO={rascunho:'rascunho',enviada:'enviada'};
 let fichasLista=[],secoes=[],assinaturaLista='';
@@ -276,6 +286,8 @@ async function lista(){
  $('prepararOffline').hidden=perfil!=='avaliador';
  const agora=await situacaoDoTablado();if(a!==authSeq)return;
  desenharLista(rows,agora);
+ // A entrada pode ter ficado sem lista: a espera guardada no aparelho é procurada sempre que a lista responde.
+ retomarFila().then(achou=>achou&&reenviarFila()).catch(()=>{});
 }
 // Depois de enviar, a próxima ficha fica a um toque.
 function mostrarProxima(){
@@ -296,13 +308,13 @@ async function prepararSozinho(){
  if(r.falhas)preparadoEm=0;
 }
 
-$('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await apiComPrazo('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;assinaturaIndividual=!!(r.chaveIndividual||r.assinaturaObrigatoria||r.estadoChave==='revogada');assinaturaLista='';fila.clear();mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;mostrarSessao(true);$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';guardarCoordenacao(perfil==='coordenador'?{token,perfil,nome:r.nome,evento:String(new FormData(e.target).get('evento')).trim(),escopo:r.localScope??null}:null);mostrarAtalhos(a);e.target.reset();await lista();msg('');prepararSozinho().catch(()=>{});}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}if(a===authSeq)retomarFila().catch(()=>{});};
-$('sair').onclick=async()=>{if(!leave())return;if(fila.size&&!confirm('Há ficha esperando a internet para ser enviada. O envio segue quando você entrar de novo neste aparelho. Sair?'))return;fila.clear();assinaturaLista='';fichasLista=[];secoes=[];$('proxima').hidden=true;dirty=false;envioPendente=null;guardarCoordenacao(null);const logout=token?api('logout','POST').catch(()=>{}):Promise.resolve();modoPacote=null;materialPacote=null;nomePacote=null;$('formPacote').hidden=true;token='';fichasOffline.limpar();idsOffline=[];offlineAtual=false;$('estadoOffline').textContent='';estadoChaveAtual=null;chaveAnterior=null;mostrarEstadoChave(null,true);localKey=null;localScope=null;zerarLocal();atual=null;seq++;authSeq++;mostrarSessao(false);$('apuracao').hidden=true;limparPreparacao();$('resultado').replaceChildren();limparClassificacao();limparComprovante();$('formVerificar').reset();$('ficha').hidden=true;$('campos').replaceChildren();$('login').hidden=false;msg('');await logout;};
+$('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await apiComPrazo('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;assinaturaIndividual=!!(r.chaveIndividual||r.assinaturaObrigatoria||r.estadoChave==='revogada');assinaturaLista='';fila.clear();conferidas.clear();ultimaSituacao=null;fichasLista=[];secoes=[];mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;mostrarSessao(true);$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';guardarCoordenacao(perfil==='coordenador'?{token,perfil,nome:r.nome,evento:String(new FormData(e.target).get('evento')).trim(),escopo:r.localScope??null}:null);mostrarAtalhos(a);e.target.reset();await lista();msg('');prepararSozinho().catch(()=>{});}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}if(a===authSeq)retomarFila().then(reenviarFila).catch(()=>{});};
+$('sair').onclick=async()=>{if(!leave())return;if(fila.size&&!confirm('Há ficha esperando a internet para ser enviada. O envio segue quando você entrar de novo neste aparelho. Sair?'))return;fila.clear();conferidas.clear();ultimaSituacao=null;clearTimeout(relogioNota);pedidoNota++;assinaturaLista='';fichasLista=[];secoes=[];$('proxima').hidden=true;dirty=false;envioPendente=null;guardarCoordenacao(null);const logout=token?api('logout','POST').catch(()=>{}):Promise.resolve();modoPacote=null;materialPacote=null;nomePacote=null;$('formPacote').hidden=true;token='';fichasOffline.limpar();idsOffline=[];offlineAtual=false;$('estadoOffline').textContent='';estadoChaveAtual=null;chaveAnterior=null;mostrarEstadoChave(null,true);localKey=null;localScope=null;zerarLocal();atual=null;seq++;authSeq++;mostrarSessao(false);$('apuracao').hidden=true;limparPreparacao();$('resultado').replaceChildren();limparClassificacao();limparComprovante();$('formVerificar').reset();$('ficha').hidden=true;$('campos').replaceChildren();$('login').hidden=false;msg('');await logout;};
 function select(options,val){const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}s.value=val;return s;}
 async function open(id){if(busy||loading||esperaEnvio(id))return;loading=true;try{await abrirFicha(id);}finally{loading=false;}}
 async function abrirFicha(id){limparComprovante();clearTimeout(relogioNota);pedidoNota++;$('proxima').hidden=true;$('abrirComprovante').hidden=true;const current=++seq;const disabled=$('campos').disabled;$('campos').disabled=true;let r;try{const resultado=modoPacote?{ficha:fichaDoPacote(modoPacote,id),offline:true}:await fichasOffline.obter(id,x=>api('planilhas/'+encodeURIComponent(x)),{permitir:perfil==='avaliador'&&!!localKey});r=resultado.ficha;offlineAtual=resultado.offline;}finally{$('campos').disabled=disabled;}if(current!==seq)return;$('estadoOffline').textContent=offlineAtual?'Sem internet. Pode continuar avaliando: a ficha fica guardada neste aparelho.':'';if(!Array.isArray(r.ficha)||!r.regra)throw Error('Ficha sem configuração válida; procure a coordenação.');dirty=false;envioPendente=null;zerarLocal();const {recuperado,texto:localMsg}=await restaurarLocal(id,r);
  if(current!==seq)return;
- atual=id;quesito=r.cabecalho.quesito;$('tituloFicha').textContent=nomes[quesito];mostrarTopoFicha(r.cabecalho);marcarFichaAberta(id);versao=r.planilha?.versao||0;const readonly=perfil!=='avaliador'||r.planilha?.status==='enviada';const h=r.cabecalho;manifestoHash=h.manifesto_hash??null;$('cab').textContent=[h.evento,h.etapa,h.categoria,`${h.grupo_cidade} (${h.grupo_regiao})`,'Avaliador: '+h.avaliador].filter(Boolean).join(' · ');const f=$('campos');f.replaceChildren();if(['musica','entrada','saida','indumentaria'].includes(quesito)){renderComplementar(f,r);}else if(quesito==='interpretacao'){r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{valor:null,descritivo:''};const c=el('article');c.append(el('strong',`${i<3?'A':'B'} · ${item}`));c.append(numero('Nota (0 a 4)',d.valor,4,'valor'),descricao('Descritivo',d.descritivo));c.append(ajudaDeTexto(c.querySelector('textarea'),TRECHOS));f.append(c);});f.append(numero('C · Tradicionalidade',r.planilha?.dados.tradicionalidade??0,r.regra.tradicionalidadeMax,'tradicionalidade'),descricao('Descritivo da tradicionalidade',r.planilha?.dados.descritivoTradicionalidade||'','descTrad'));}else r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{estado:'pendente',ocorrencias:[],descritivo:''};const card=el('article');card.append(el('strong',item.item));const status=select([['pendente','Não avaliado'],['zero','Z — Zero erro'],['desconto','Desconto']],d.estado);status.className='estado';card.append(status);const occ=el('div');occ.className='ocorrencias';function add(o){const row=el('div');const peso=select(item.pesos.map(p=>[String(p),p.toFixed(3).replace('.',',')]),String(o?.valor??item.pesos[0]));peso.className='peso';const options=[['nao_aplicavel','Não se aplica'],['peao','Peão'],['prenda','Prenda'],['par','Par'],['grupo','Grupo']].filter(([v])=>!item.quem||item.quem.includes(v));const quem=select(options,o?.quem||options[0][0]);quem.className='quem';const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();card.querySelector('.desfazer')?.remove();if(!occ.children.length)status.value='pendente';marcarEdicao();};row.append(peso,quem,del);occ.append(row);return row;}d.ocorrencias.forEach(add);status.onchange=()=>aoTrocarSituacao(card,status,occ);if(item.pesos.length)card.append(botoesDePeso(item.pesos,p=>{if(item.quebraTotal&&occ.children.length)return;const antes=status.value;status.value='desconto';descontoLancado(card,status,antes,add({valor:p}),p);}));else card.append(el('p','Este item não tem peso na planilha oficial. Para descontar, fale com a coordenação.'));card.append(occ);const ta=el('textarea');ta.placeholder='Descritivo (obrigatório quando há desconto)';ta.setAttribute('aria-label','Descritivo');ta.value=d.descritivo;card.append(ta,ajudaDeTexto(ta,[...new Set([...opcoesDoItem(item.item),...TRECHOS])]));f.append(card);});avisarValorizacao=()=>{};if(quesito==='harmonia')campoValorizacao(f,r.ficha,r.planilha?.dados,r.regra.bonusMax);const p=el('textarea');p.id='parecer';p.placeholder='Parecer obrigatório';p.value=r.planilha?.dados.parecer||'';f.append(el('h3','Parecer da avaliação'),p,ajudaDeTexto(p,pareceresDe(quesito)));if(!readonly)avisarValorizacao();if(ditado&&!readonly){const aviso=el('p','O botão Falar precisa de internet: o navegador transforma a fala em texto. Sem internet, digite ou use as frases prontas.');aviso.className='aviso-fala';f.prepend(aviso);}vestirPlanilha();f.disabled=readonly||localBlocked||!!local?.incerto;for(const x of ['salvar','enviar','calcular'])$(x).hidden=readonly;pintarPlanilha(); if(modoPacote){for(const x of ['salvar','enviar','calcular'])$(x).disabled=true;}else{for(const x of ['salvar','enviar','calcular'])$(x).disabled=false;}$('ficha').hidden=false;dirty=recuperado;estadoLocal(localMsg||'Este navegador não guarda a ficha no aparelho.');$('abrirComprovante').hidden=r.integridade?.estado!=='verificado';notaVisivel=false;if(r.planilha)escreverNota(`${r.planilha.status==='enviada'?'Nota enviada':'Prévia do rascunho (não válida)'}: `,notaFmt(r.planilha.nota),indFmt(r.planilha.dados));else escreverNota('Nota ainda não calculada');mostrarProxima();msg(r.integridade?.estado==='verificado'?'Ficha enviada e conferida pelo servidor.':r.integridade?.estado==='legado_sem_snapshot'?'Registro anterior, sem verificação de snapshot.':'');}
+ atual=id;quesito=r.cabecalho.quesito;$('tituloFicha').textContent=nomes[quesito];mostrarTopoFicha(r.cabecalho);marcarFichaAberta(id);versao=r.planilha?.versao||0;const readonly=perfil!=='avaliador'||r.planilha?.status==='enviada';const h=r.cabecalho;manifestoHash=h.manifesto_hash??null;$('cab').textContent=[h.evento,h.etapa,h.categoria,`${h.grupo_cidade} (${h.grupo_regiao})`,'Avaliador: '+h.avaliador].filter(Boolean).join(' · ');const f=$('campos');f.replaceChildren();if(['musica','entrada','saida','indumentaria'].includes(quesito)){renderComplementar(f,r);}else if(quesito==='interpretacao'){r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{valor:null,descritivo:''};const c=el('article');c.append(el('strong',`${i<3?'A':'B'} · ${item}`));c.append(numero('Nota (0 a 4)',d.valor,4,'valor'),descricao('Descritivo',d.descritivo));c.append(ajudaDeTexto(c.querySelector('textarea'),TRECHOS));f.append(c);});f.append(numero('C · Tradicionalidade',r.planilha?.dados.tradicionalidade??0,r.regra.tradicionalidadeMax,'tradicionalidade'),descricao('Descritivo da tradicionalidade',r.planilha?.dados.descritivoTradicionalidade||'','descTrad'));}else r.ficha.forEach((item,i)=>{const d=r.planilha?.dados.itens[i]||{estado:'pendente',ocorrencias:[],descritivo:''};const card=el('article');card.append(el('strong',item.item));const status=select([['pendente','Não avaliado'],['zero','Z — Zero erro'],['desconto','Desconto']],d.estado);status.className='estado';card.append(status);const occ=el('div');occ.className='ocorrencias';function add(o){const row=el('div');const peso=select(item.pesos.map(p=>[String(p),p.toFixed(3).replace('.',',')]),String(o?.valor??item.pesos[0]));peso.className='peso';const options=[['nao_aplicavel','Não se aplica'],['peao','Peão'],['prenda','Prenda'],['par','Par'],['grupo','Grupo']].filter(([v])=>!item.quem||item.quem.includes(v));const quem=select(options,o?.quem||options[0][0]);quem.className='quem';const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();card.querySelector('.desfazer')?.remove();if(!occ.children.length)status.value='pendente';marcarEdicao();};row.append(peso,quem,del);esquecerDesfazer(card,row);occ.append(row);return row;}d.ocorrencias.forEach(add);status.onchange=()=>aoTrocarSituacao(card,status,occ);if(item.pesos.length)card.append(botoesDePeso(item.pesos,p=>{if(item.quebraTotal&&occ.children.length)return;const antes=status.value;status.value='desconto';descontoLancado(card,status,antes,add({valor:p}),p);}));else card.append(el('p','Este item não tem peso na planilha oficial. Para descontar, fale com a coordenação.'));card.append(occ);const ta=el('textarea');ta.placeholder='Descritivo (obrigatório quando há desconto)';ta.setAttribute('aria-label','Descritivo');ta.value=d.descritivo;card.append(ta,ajudaDeTexto(ta,[...new Set([...opcoesDoItem(item.item),...TRECHOS])]));f.append(card);});avisarValorizacao=()=>{};if(quesito==='harmonia')campoValorizacao(f,r.ficha,r.planilha?.dados,r.regra.bonusMax);const p=el('textarea');p.id='parecer';p.placeholder='Parecer obrigatório';p.value=r.planilha?.dados.parecer||'';f.append(el('h3','Parecer da avaliação'),p,ajudaDeTexto(p,pareceresDe(quesito)));if(!readonly)avisarValorizacao();if(ditado&&!readonly){const aviso=el('p','O botão Falar precisa de internet: o navegador transforma a fala em texto. Sem internet, digite ou use as frases prontas.');aviso.className='aviso-fala';f.prepend(aviso);}vestirPlanilha();f.disabled=readonly||localBlocked||!!local?.incerto;for(const x of ['salvar','enviar','calcular'])$(x).hidden=readonly;pintarPlanilha(); if(modoPacote){for(const x of ['salvar','enviar','calcular'])$(x).disabled=true;}else{for(const x of ['salvar','enviar','calcular'])$(x).disabled=false;}$('ficha').hidden=false;dirty=recuperado;estadoLocal(localMsg||'Este navegador não guarda a ficha no aparelho.');$('abrirComprovante').hidden=r.integridade?.estado!=='verificado';notaVisivel=false;if(r.planilha)escreverNota(`${r.planilha.status==='enviada'?'Nota enviada':'Prévia do rascunho (não válida)'}: `,notaFmt(r.planilha.nota),indFmt(r.planilha.dados));else escreverNota('Nota ainda não calculada');mostrarProxima();msg(r.integridade?.estado==='verificado'?'Ficha enviada e conferida pelo servidor.':r.integridade?.estado==='legado_sem_snapshot'?'Registro anterior, sem verificação de snapshot.':'');}
 async function restaurarLocal(id,ficha){
  if(perfil!=='avaliador')return {recuperado:false,texto:''};
  if(!localKey||!localScope){
@@ -354,40 +366,46 @@ function dados(){if(['musica','entrada','saida','indumentaria'].includes(quesito
 // Envio confirmado por quem avalia e não entregue por falta de rede: repete sozinho quando a rede voltar, com a mesma requisição.
 // A espera fica anotada no rascunho cifrado, para o envio seguir mesmo se a página for fechada, depois de a mesma pessoa entrar de novo.
 // Se a ficha for alterada, sai da fila e precisa de nova confirmação.
-const fila=new Map();let assinaturaIndividual=false,reenviando=false,emEnvio=null;
+const fila=new Map(),conferidas=new Set();let assinaturaIndividual=false,reenviando=false,emEnvio=null;
 // Só a ficha que está sendo reenviada fica parada; as outras continuam livres.
 const esperaEnvio=id=>{if(id!==emEnvio)return false;msg('Esta ficha está sendo enviada agora. Aguarde um instante.');return true;};
+const recusa=e=>[400,403,404,409,422].includes(e?.httpStatus);
 const semRede=e=>e?.falhaRede===true||[502,503,504].includes(e?.httpStatus);
 async function anotarFila(id,naFila){
- const endereco=enderecoLocal(localScope,id);
+ const chave=localKey,endereco=enderecoLocal(localScope,id);
  try{return await reservarLocal(endereco,async armazenamento=>{
   const registro=await armazenamento.ler();
   if(registro.raw===null||registro.legado!==null)return false;
-  const copia=await abrirLocal(localKey,endereco,registro.raw);
+  const copia=await abrirLocal(chave,endereco,registro.raw);
   if(!copia.requisicao)return false;
-  const raw=await cifrarLocal(localKey,endereco,{...copia,naFila});
+  const raw=await cifrarLocal(chave,endereco,{...copia,naFila});
   const novo=await armazenamento.trocar(registro.revisao,raw,{incerto:!!registro.incerto,reconciliado:true});
   if(endereco===localAddress){autorizacaoDescarte=null;local={...novo,legado:null};}
   return true;
  });}catch{return false;}
 }
-// Depois de entrar de novo: volta para a fila o que já tinha sido confirmado e não chegou ao servidor.
+// Volta para a fila o que já tinha sido confirmado e não chegou ao servidor. Cada ficha é conferida uma vez por entrada.
 async function retomarFila(){
- if(perfil!=='avaliador'||!token||!localKey||!localScope||assinaturaIndividual)return;
- const a=authSeq;
+ if(perfil!=='avaliador'||!token||!localKey||!localScope||assinaturaIndividual||!idsOffline.some(id=>!conferidas.has(id)))return false;
+ const a=authSeq,chave=localKey,escopo=localScope;
  // Só consulta o que já existe: a entrada não cria nem atualiza o banco do aparelho.
- try{if(!(await indexedDB.databases()).some(b=>b.name==='w9-rascunhos'&&b.version>=2))return;}catch{return;}
- if(a!==authSeq)return;
- for(const id of idsOffline){
+ try{if(!(await indexedDB.databases()).some(b=>b.name==='w9-rascunhos'&&b.version>=2))return false;}catch{return false;}
+ let achou=false;
+ for(const id of [...idsOffline]){
+  if(a!==authSeq)return false;
+  if(conferidas.has(id))continue;
   try{
-   const endereco=enderecoLocal(localScope,id),registro=await lerRegistro(endereco);
-   if(registro.raw===null)continue;
-   const p=await abrirLocal(localKey,endereco,registro.raw);
-   if(a!==authSeq)return;
-   if(p.naFila&&p.requisicao)fila.set(id,{data:{dados:p.dados,versao:p.versao,manifesto_hash:p.manifesto_hash,requisicao:p.requisicao}});
+   const endereco=enderecoLocal(escopo,id),registro=await lerRegistro(endereco);
+   const p=registro.raw===null?null:await abrirLocal(chave,endereco,registro.raw);
+   // Enquanto a cópia era lida, a pessoa pode ter saído, mexido na ficha ou mandado de novo.
+   if(a!==authSeq)return false;
+   if(conferidas.has(id))continue;
+   conferidas.add(id);
+   if(p?.naFila&&p.requisicao){fila.set(id,{data:{dados:p.dados,versao:p.versao,manifesto_hash:p.manifesto_hash,requisicao:p.requisicao}});achou=true;}
   }catch{ /* Cópia ilegível: fica preservada e a ficha avisa quando for aberta. */ }
  }
- if(fila.size){assinaturaLista='';await reenviarFila();}
+ if(achou){assinaturaLista='';desenharLista(fichasLista,ultimaSituacao);mostrarProxima();}
+ return achou;
 }
 async function reenviarFila(){
  if(reenviando||!fila.size||busy||loading||autoSave||!token||modoPacote||!localKey)return;
@@ -397,38 +415,47 @@ async function reenviarFila(){
    const endereco=enderecoLocal(localScope,id),path='planilhas/'+encodeURIComponent(id);
    // A ficha aberta não muda enquanto vai: o que é enviado é o que foi confirmado.
    if(busy||loading||a!==authSeq)break;
+   if(fila.get(id)!==pedido)continue;
    emEnvio=id;
-   const aberta=()=>atual===id&&localAddress===endereco,travar=aberta()&&!$('campos').disabled;if(travar)$('campos').disabled=true;
+   const aberta=()=>atual===id&&localAddress===endereco;if(aberta())aplicarTrava();
    try{
     await reservarLocal(endereco,async armazenamento=>{
      let registro=await armazenamento.ler();
      const copia=registro.raw===null?null:await abrirLocal(localKey,endereco,registro.raw);
      if(a!==authSeq)return;
+     if(fila.get(id)!==pedido)return;
      if(!copia||copia.requisicao!==pedido.data.requisicao||JSON.stringify(copia.dados)!==JSON.stringify(pedido.data.dados)){fila.delete(id);return;}
      const preparado=await apiComPrazo(path+'/enviar','POST',{...pedido.data,preparar_assinatura:true});
+     // Depois de cada espera: ainda é a mesma sessão e o mesmo pedido confirmado?
+     if(a!==authSeq||fila.get(id)!==pedido)return;
      if(!preparado.repeticao){
       if(preparado.modo!=='interno'){fila.delete(id);desistidas.push(id);msg('Esta ficha precisa da sua assinatura. Abra e envie de novo.');return;}
-      if(a!==authSeq)return;
       if(!registro.incerto){registro=await armazenamento.trocar(registro.revisao,registro.raw,{incerto:true});if(aberta())local=registro;}
+      if(a!==authSeq||fila.get(id)!==pedido)return;
       await apiComPrazo(path+'/enviar','POST',pedido.data);
      }
      await armazenamento.trocar(registro.revisao,null,{reconciliado:true});
+     if(a!==authSeq)return;
      fila.delete(id);fichasOffline.remover(id);
      if(aberta()){dirty=false;envioPendente=null;reabrir=id;}
      msg('A internet voltou: ficha enviada.');
     });
    }catch(e){
-    if(semRede(e))break;
+    if(a!==authSeq||semRede(e))break;
     if(e.code==='W9_RASCUNHO_OCUPADO')continue;
     // Recusa do servidor não se repete a cada entrada; sessão vencida ou excesso de tentativas, sim.
-    fila.delete(id);if([400,403,404,409,422].includes(e.httpStatus))desistidas.push(id);msg('Uma ficha guardada não pôde ser enviada: '+e.message+' Abra a ficha e confira.');
-   }finally{emEnvio=null;if(travar&&aberta())$('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;}
+    fila.delete(id);if(recusa(e))desistidas.push(id);msg('Uma ficha guardada não pôde ser enviada: '+e.message+' Abra a ficha e confira.');
+   }finally{emEnvio=null;if(a===authSeq&&aberta())aplicarTrava();}
   }
  }finally{reenviando=false;emEnvio=null;}
  if(a!==authSeq)return;
- for(const id of desistidas)await anotarFila(id,false);
+ for(const id of desistidas){if(a!==authSeq)return;await anotarFila(id,false);}
+ if(a!==authSeq)return;
  if(reabrir&&atual===reabrir)await open(reabrir).catch(()=>{});
- await lista().catch(()=>{});assinaturaLista='';desenharLista(fichasLista,await situacaoDoTablado());
+ if(a!==authSeq)return;
+ await lista().catch(()=>{});
+ const agora=await situacaoDoTablado();if(a!==authSeq)return;
+ assinaturaLista='';desenharLista(fichasLista,agora);
 }
 // A nota aparece sozinha enquanto a ficha é preenchida (coberta, como sempre). Quem calcula é o servidor; nada é gravado.
 let relogioNota=null,pedidoNota=0;
@@ -443,7 +470,7 @@ function agendarNota(){
 }
 async function acao(tipo){
  if(modoPacote){msg('Saia e entre online para confirmar.');return;}
- if(busy||loading||!atual||(tipo!=='calcular'&&esperaEnvio(atual)))return;
+ if(busy||loading||!atual||esperaEnvio(atual))return;
  // TA-05: salvar rascunho não pode tirar da fila um envio já confirmado.
  if(tipo==='salvar'&&fila.has(atual)){msg('Esta ficha já está esperando a internet para ser enviada. Não precisa salvar. Para mudar algo, altere a ficha e envie de novo.');return;}
  // Ditado em curso: para, o resto da fala entra no texto e a pessoa confere antes de mandar.
@@ -473,7 +500,7 @@ async function acao(tipo){
     throw conflitoLocal();
    }
    if(tipo==='enviar'&&!confirm('Enviar esta ficha? Depois de enviada, ela não pode mais ser alterada.'))return;
-   if(tipo==='enviar'){pedido=data;msg('Enviando…');}
+   if(tipo==='enviar'){pedido=data;conferidas.add(id);msg('Enviando…');}
    const r=tipo==='enviar'?await enviarFicha(id,path,data,armazenamento):await salvarRemoto(path,data,armazenamento);
    if(!r)return;
    fichasOffline.remover(id);
@@ -499,11 +526,15 @@ async function acao(tipo){
    fila.set(id,{data:pedido});dirty=false;
    espera=' O envio será feito sozinho quando a internet voltar. '+(await anotarFila(id,true)?'Se fechar a página, ele segue quando você entrar de novo neste aparelho.':'Não feche esta página.');
    assinaturaLista='';desenharLista(fichasLista,ultimaSituacao);mostrarProxima();
+  }else if(pedido&&!assinaturaIndividual&&e.httpStatus){
+   // Recusa do servidor desfaz a espera; sessão vencida ou servidor com defeito, não: o envio já foi confirmado.
+   if(recusa(e))await anotarFila(id,false);
+   else if(local?.raw)espera=' Se você não mudar a ficha, o envio segue sozinho quando entrar de novo neste aparelho.';
   }
   msg(e.message+(local?.raw?' A ficha continua guardada neste aparelho.':'')+espera);
  }finally{
   busy=false;
-  $('campos').disabled=$('enviar').hidden||localBlocked||!!local?.incerto;
+  aplicarTrava();
   for(const x of ['calcular','salvar','enviar'])$(x).disabled=false;
  }
 }
@@ -517,10 +548,13 @@ async function enviarFicha(id,path,data,armazenamento){
  if(local.incerto&&!mesma)throw Error('Envio anterior sem confirmação. Reabra e recupere o mesmo conteúdo.');
  if(!mesma)envioPendente={id,fingerprint,requisicao:crypto.randomUUID().replaceAll('-','')};
  data.requisicao=envioPendente.requisicao;
- if(!local.incerto)await guardarLocal(data,armazenamento);
+ // A confirmação é anotada antes de falar com o servidor: fechar a página no meio não perde o envio.
+ // Com assinatura individual não há envio automático, então nada é anotado.
+ if(!local.incerto)await guardarLocal(assinaturaIndividual?data:{...data,naFila:true},armazenamento);
  const preparado=await apiComPrazo(path+'/enviar','POST',{...data,preparar_assinatura:true});
  if(preparado.repeticao)return preparado;
  if(preparado.modo==='individual'){
+  if(!assinaturaIndividual&&!local.incerto)await guardarLocal(data,armazenamento);
   const par=await lerPar(localScope);
   if(!confirm('Assinar individualmente a nota '+notaFmt(preparado.nota)+' calculada pelo servidor? A ficha será bloqueada.'))return;
   data.prova=await assinarDesafio(par,preparado);
@@ -545,7 +579,7 @@ function renderComplementar(f,r){
  const estado=(v)=>{const n=select([['pendente','Não avaliado'],['zero','Zero erro'],['desconto','Desconto']],v||'pendente');n.className='estado';return n;};
  function blocoOcorrencias(card,campoPeso,registros,campos,st,pesos){
   const lista=el('div');lista.className='ocorrencias';card.append(lista);
-  const add=(o={})=>{const row=el('div');row.append(campoPeso(o.valor));for(const [k,label] of campos){const l=el('label',label+' ');const t=el(k==='descritivo'?'textarea':'input');t.className=k;t.value=o[k]||'';l.append(t);row.append(l);}const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();card.querySelector('.desfazer')?.remove();if(!lista.children.length)st.value='pendente';marcarEdicao();};row.append(ajudaDeTexto(row.querySelector('.descritivo'),TRECHOS_POR_QUESITO[quesito]??[]),del);lista.append(row);return row;};
+  const add=(o={})=>{const row=el('div');row.append(campoPeso(o.valor));for(const [k,label] of campos){const l=el('label',label+' ');const t=el(k==='descritivo'?'textarea':'input');t.className=k;t.value=o[k]||'';l.append(t);row.append(l);}const del=el('button','Remover');del.type='button';del.onclick=()=>{row.remove();card.querySelector('.desfazer')?.remove();if(!lista.children.length)st.value='pendente';marcarEdicao();};row.append(ajudaDeTexto(row.querySelector('.descritivo'),TRECHOS_POR_QUESITO[quesito]??[]),del);esquecerDesfazer(card,row);lista.append(row);return row;};
   registros.forEach(add);if(pesos)card.insertBefore(botoesDePeso(pesos,valor=>{const antes=st.value;st.value='desconto';descontoLancado(card,st,antes,add({valor}),valor);}),lista);else{const b=el('button','Adicionar ocorrência');b.type='button';b.onclick=()=>{st.value='desconto';add();marcarEdicao();};card.append(b);}st.onchange=()=>aoTrocarSituacao(card,st,lista);
  }
  // Música: um dos descontos do painel. Fiscalização de pilcha: o regulamento só dá o teto; o valor é de quem avalia e começa em branco.

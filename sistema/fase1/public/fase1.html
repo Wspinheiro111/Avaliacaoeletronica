@@ -44,6 +44,7 @@ header{background:var(--verde);color:#fff}
 .letra button{margin:0;border:0;border-left:1px solid #338761;background:transparent;min-width:3.2rem;padding:0 .75rem;font:800 1.05rem/1 var(--titulo)}
 .letra button+button{font-size:1.4rem}
 .letra button:not(:disabled):hover{background:var(--verde-escuro)}
+#recolherLista{margin:0;border:0;border-left:1px solid #338761;background:transparent;padding:0 .6rem;max-width:7rem;line-height:1.2}
 #sair{margin:0;border:0;background:var(--verde-escuro);padding:0 1.5rem}
 #sair:hover{background:var(--tinta)}
 header>[role=status]{margin:0;padding:.5rem 1.1rem;color:var(--tinta);font-weight:700}
@@ -158,6 +159,8 @@ main>#ficha{padding:0;border-bottom:2px solid var(--tinta)}
 .ocorrencias>div>label:has(textarea){flex-basis:100%}
 .ocorrencias>div>label>*{display:block;width:100%;margin-top:.2rem;font-size:1rem}
 #campos[data-modelo=musica] .ocorrencias>div>select{flex:0 1 9.5rem}
+/* Fichas com planilha: "Não se aplica" aparece por inteiro no tablet. */
+#campos[data-modelo=planilha] .ocorrencias>div>select.quem{flex:1 1 11.5rem}
 #campos>h3{padding-bottom:0;font-size:1.2rem}
 #campos>#parecer{display:block;width:calc(100% - 2.2rem);margin:.6rem 1.1rem 1.1rem;padding:.75rem;min-height:6rem}
 #campos>label textarea,#campos>label input{display:block;width:100%;margin-top:.25rem}
@@ -264,7 +267,8 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
  .faixa{flex-wrap:wrap}
  .marca{align-self:stretch}
  .titulos{flex-basis:calc(100% - 1.1rem)}
- #sessaoTopo{flex:1 1 100%;border-top:1px solid #338761}
+ #sessaoTopo{flex:1 1 100%;flex-wrap:wrap;border-top:1px solid #338761}
+ #recolherLista{order:1;flex:1 1 100%;max-width:none;border-left:0;border-top:1px solid #338761;min-height:2.75rem}
  #usuario{flex:1;justify-content:start;text-align:left;font-size:.9rem;padding:0 .75rem;max-width:none}
  #login{display:block;padding:1.25rem 1rem;min-height:0}
  #login::before{display:block;height:.75rem;margin:-1.25rem -1rem 1.25rem}
@@ -311,7 +315,7 @@ main :is(#preparacao,#apuracao) :is(input:not([type=checkbox]),select){width:100
 <div class="faixa"><span class="marca" aria-hidden="true"></span>
 <div class="titulos" id="tituloSistema"><h1>W9 Avaliação Eletrônica</h1><small>Danças tradicionais • demonstração, sem validade oficial</small></div>
 <div class="titulos" id="fichaTopo" hidden><h2 id="tituloFicha">Planilha do avaliador</h2><p id="grupoFicha"></p></div>
-<div id="sessaoTopo" hidden><h2 id="usuario"></h2><div class="letra" role="group" aria-label="Tamanho da letra"><button id="letraMenor" type="button" aria-label="Diminuir a letra">A−</button><button id="letraMaior" type="button" aria-label="Aumentar a letra">A+</button></div><button id="sair">Sair</button></div></div>
+<div id="sessaoTopo" hidden><h2 id="usuario"></h2><button id="recolherLista" type="button" aria-controls="lista" aria-expanded="true" hidden>Recolher a lista</button><div class="letra" role="group" aria-label="Tamanho da letra"><button id="letraMenor" type="button" aria-label="Diminuir a letra">A−</button><button id="letraMaior" type="button" aria-label="Aumentar a letra">A+</button></div><button id="sair">Sair</button></div></div>
 <p id="estadoOffline" role="status"></p><p role="status" id="msg"></p>
 </header>
 <main>

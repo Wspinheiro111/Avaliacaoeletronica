@@ -319,3 +319,159 @@ test('Menu da coordenação: um login só, e cada etapa na sua tela', async t =>
   assert.equal(await page.locator('#inicioCoordenacao').isHidden(), true);
   assert.deepEqual(erros, []);
 });
+
+test('TA-13: calcular durante o reenvio não destrava a ficha que está indo', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.waitForFunction(() => !document.querySelector('#campos').disabled);
+  await page.unroute('**/api/planilhas/*/enviar');
+  let soltar; const preso = new Promise(r => { soltar = r; });
+  let presos = 0;
+  await page.route('**/api/planilhas/*/enviar', async r => { presos++; await preso; await r.continue(); });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  for (const fim = Date.now() + 10000; !presos && Date.now() < fim;) await page.waitForTimeout(50);
+  await page.click('#calcular');
+  await page.waitForTimeout(800);
+  assert.equal(await page.evaluate(() => document.querySelector('#campos').disabled), true, 'a ficha que está indo fica parada');
+  soltar();
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 10000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-14: fechar a página no meio da transmissão não perde o envio confirmado', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  let presos = 0;
+  await page.route('**/api/planilhas/*/enviar', () => { presos++; });
+  await page.click('#enviar');
+  for (const fim = Date.now() + 10000; !presos && Date.now() < fim;) await page.waitForTimeout(50);
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  assert.equal(enviadas(), 0);
+  await entrar();
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-14: envio recusado pelo servidor não é repetido sozinho na entrada seguinte', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', r => r.fulfill({ status: 409, contentType: 'application/json', body: '{"erro":"recusado no teste"}' }));
+  await page.click('#enviar');
+  await page.waitForFunction(() => /recusado no teste/.test(document.querySelector('#msg').textContent));
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await entrar();
+  await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-15: a fila volta quando a lista falha na entrada e responde depois', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.route('**/api/planilhas', r => r.abort());
+  for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await page.fill(`#login input[name=${n}]`, v);
+  await page.click('#login form button');
+  await page.waitForFunction(() => /Sem comunicação/.test(document.querySelector('#msg').textContent));
+  await page.unroute('**/api/planilhas');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-15: ficha alterada antes de a lista voltar não é enviada sozinha', async t => {
+  const { page, erros, abrir, enviadas } = await abrirCorrecao(t);
+  const id = await page.locator('#lista button[aria-current=true]').getAttribute('data-ficha');
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.waitForFunction(() => !document.querySelector('#campos').disabled);
+  await page.fill('#parecer', 'Mudei de ideia.');
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0, id + String(abrir));
+  assert.deepEqual(erros, []);
+});
+
+test('TA-16: resposta atrasada da sessão anterior não redesenha a lista de outro avaliador', async t => {
+  const { env, page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.waitForFunction(() => !document.querySelector('#campos').disabled);
+  await page.unroute('**/api/planilhas/*/enviar');
+  const nomes = () => page.locator('#lista .avaliador').allTextContents();
+  const doA = (await nomes())[0];
+  // A última consulta do tablado do reenvio fica presa (é a segunda depois do envio).
+  let consultas = 0, soltar; const preso = new Promise(r => { soltar = r; });
+  await page.route('**/api/fase2/agora', async r => { if (++consultas === 2) { const resposta = await r.fetch(); await preso; return r.fulfill({ response: resposta }); } return r.continue(); });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  for (const fim = Date.now() + 10000; consultas < 2 && Date.now() < fim;) await page.waitForTimeout(50);
+  assert.equal(enviadas(), 1);
+  await page.click('#sair');
+  for (const [n, v] of [['evento', 'demo'], ['login', 'a2'], ['pin', pins[1]]]) await page.fill(`#login input[name=${n}]`, v);
+  await page.click('#login form button');
+  await page.waitForFunction(a => { const x = document.querySelector('#lista .avaliador'); return x && x.textContent !== a; }, doA);
+  const doB = await nomes();
+  await page.evaluate(() => { window.__vistos = []; new MutationObserver(() => window.__vistos.push(document.querySelector('#lista .avaliador')?.textContent)).observe(document.querySelector('#lista'), { childList: true }); });
+  soltar();
+  await page.waitForTimeout(800);
+  assert.equal((await page.evaluate(() => window.__vistos)).includes(doA), false, 'a lista do avaliador anterior não aparece nem por um instante');
+  assert.deepEqual(await nomes(), doB, String(env.base));
+  assert.deepEqual(erros, []);
+});
+
+test('TA-18: o Desfazer não fica com o valor antigo depois de mudar o peso', async t => {
+  const { page, erros, itens } = await abrirCorrecao(t);
+  const item = itens.nth(0);
+  await item.getByRole('button', { name: 'Descontar 0,1' }).click();
+  await item.locator('.ocorrencias .peso').selectOption('0.2');
+  assert.equal(await item.getByRole('button', { name: /^Desfazer 0,1/ }).count(), 0);
+  assert.equal(await item.locator('.ocorrencias > div').count(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-17: o campo Quem das fichas de Correção mostra "Não se aplica" por inteiro no tablet', async t => {
+  const { page, erros, itens } = await abrirCorrecao(t);
+  await itens.nth(0).getByRole('button', { name: 'Descontar 0,1' }).click();
+  for (const [width, height] of [[1024, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    const sobra = await itens.nth(0).locator('.quem').evaluate(s => {
+      const e = getComputedStyle(s), c = document.createElement('canvas').getContext('2d');
+      c.font = e.fontWeight + ' ' + e.fontSize + ' ' + e.fontFamily;
+      return s.clientWidth - parseFloat(e.paddingLeft) - parseFloat(e.paddingRight) - c.measureText('Não se aplica').width - 20;
+    });
+    assert.ok(sobra >= 0, `faltam ${Math.ceil(-sobra)} px em ${width}x${height}`);
+    await page.screenshot({ path: join(EVID, `quem-${width}.png`) });
+  }
+  assert.deepEqual(erros, []);
+});
+
+test('Recolher a lista dá mais altura à ficha, e a lista volta num toque', async t => {
+  const { page, erros } = await abrirCorrecao(t);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const topo = async () => (await page.locator('#campos article').first().boundingBox()).y;
+  const antes = await topo();
+  await page.getByRole('button', { name: 'Recolher a lista' }).click();
+  assert.equal(await page.locator('#lista').isVisible(), false);
+  assert.ok(antes - await topo() >= 100);
+  await page.screenshot({ path: join(EVID, 'lista-recolhida.png') });
+  await page.getByRole('button', { name: 'Mostrar a lista' }).click();
+  assert.equal(await page.locator('#lista').isVisible(), true);
+  assert.deepEqual(erros, []);
+});
