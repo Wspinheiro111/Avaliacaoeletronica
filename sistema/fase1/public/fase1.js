@@ -249,7 +249,7 @@ function aplicarTrava(){$('campos').disabled=busy||$('enviar').hidden||localBloc
 $('campos').addEventListener('input',marcarEdicao);
 $('campos').addEventListener('change',marcarEdicao);
 const msg=s=>{$('msg').textContent=s;};
-async function api(path,method='GET',body,signal){if(modoPacote)throw Error('Modo local: saia e entre online para acessar o servidor.');const a=authSeq;let res;try{res=await fetch('/api/'+path,{method,signal:signal??(method==='GET'?AbortSignal.timeout(/^(planilhas|fase2\/agora)/.test(path)?8000:30000):undefined),headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}catch(e){throw Object.assign(new Error('Sem comunicação com o servidor.'),{falhaRede:true,cause:e});}if(a===authSeq&&(res.status===401||res.status===403)){fichasOffline.limpar();idsOffline=[];$('estadoOffline').textContent='Acesso recusado pelo servidor; fichas em memória descartadas.';}let r;try{r=await res.json();}catch{throw Object.assign(Error('Servidor indisponível no momento. Preserve a cópia local e confirme o estado antes de reenviar.'),{httpStatus:res.status});}if(!res.ok)throw Object.assign(Error(r.erro),{httpStatus:res.status});return r;}
+async function api(path,method='GET',body,signal){if(modoPacote)throw Error('Modo local: saia e entre online para acessar o servidor.');const a=authSeq;let res;try{res=await fetch('/api/'+path,{method,signal:signal??(method==='GET'?AbortSignal.timeout(/^(planilhas|fase2\/agora)/.test(path)?8000:30000):undefined),headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}catch(e){throw Object.assign(new Error('Sem comunicação com o servidor.'),{falhaRede:true,cause:e});}if(a===authSeq&&(res.status===401||res.status===403)){fichasOffline.limpar();idsOffline=[];$('estadoOffline').textContent='Acesso recusado pelo servidor; fichas em memória descartadas.';}let r;try{r=await res.json();}catch{throw Object.assign(Error('Servidor indisponível no momento. Preserve a cópia local e confirme o estado antes de reenviar.'),{httpStatus:res.status});}if(!res.ok)throw Object.assign(Error(r.erro),{httpStatus:res.status,doServidor:typeof r?.erro==='string'});return r;}
 const apiComPrazo=(path,method,body)=>api(path,method,body,AbortSignal.timeout(20000));
 let ultimaSituacao=null;
 // Situação do tablado, para a lista começar por quem está dançando. É só a ordem de exibição: sem a fase 2, a lista fica como veio.
@@ -308,8 +308,8 @@ async function prepararSozinho(){
  if(r.falhas)preparadoEm=0;
 }
 
-$('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await apiComPrazo('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;assinaturaIndividual=!!(r.chaveIndividual||r.assinaturaObrigatoria||r.estadoChave==='revogada');assinaturaLista='';fila.clear();conferidas.clear();ultimaSituacao=null;fichasLista=[];secoes=[];mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;mostrarSessao(true);$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';guardarCoordenacao(perfil==='coordenador'?{token,perfil,nome:r.nome,evento:String(new FormData(e.target).get('evento')).trim(),escopo:r.localScope??null}:null);mostrarAtalhos(a);e.target.reset();await lista();msg('');prepararSozinho().catch(()=>{});}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}if(a===authSeq)retomarFila().then(reenviarFila).catch(()=>{});};
-$('sair').onclick=async()=>{if(!leave())return;if(fila.size&&!confirm('Há ficha esperando a internet para ser enviada. O envio segue quando você entrar de novo neste aparelho. Sair?'))return;fila.clear();conferidas.clear();ultimaSituacao=null;clearTimeout(relogioNota);pedidoNota++;assinaturaLista='';fichasLista=[];secoes=[];$('proxima').hidden=true;dirty=false;envioPendente=null;guardarCoordenacao(null);const logout=token?api('logout','POST').catch(()=>{}):Promise.resolve();modoPacote=null;materialPacote=null;nomePacote=null;$('formPacote').hidden=true;token='';fichasOffline.limpar();idsOffline=[];offlineAtual=false;$('estadoOffline').textContent='';estadoChaveAtual=null;chaveAnterior=null;mostrarEstadoChave(null,true);localKey=null;localScope=null;zerarLocal();atual=null;seq++;authSeq++;mostrarSessao(false);$('apuracao').hidden=true;limparPreparacao();$('resultado').replaceChildren();limparClassificacao();limparComprovante();$('formVerificar').reset();$('ficha').hidden=true;$('campos').replaceChildren();$('login').hidden=false;msg('');await logout;};
+$('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await apiComPrazo('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;assinaturaIndividual=!!(r.chaveIndividual||r.assinaturaObrigatoria||r.estadoChave==='revogada');assinaturaLista='';fila.clear();conferidas.clear();entradaVencida=false;ultimaSituacao=null;fichasLista=[];secoes=[];mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;mostrarSessao(true);$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';guardarCoordenacao(perfil==='coordenador'?{token,perfil,nome:r.nome,evento:String(new FormData(e.target).get('evento')).trim(),escopo:r.localScope??null}:null);mostrarAtalhos(a);e.target.reset();await lista();msg('');prepararSozinho().catch(()=>{});}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}if(a===authSeq)retomarFila().then(reenviarFila).catch(()=>{});};
+$('sair').onclick=async()=>{if(!leave())return;if(fila.size&&!confirm('Há ficha esperando a internet para ser enviada. O envio segue quando você entrar de novo neste aparelho. Sair?'))return;fila.clear();conferidas.clear();entradaVencida=false;ultimaSituacao=null;clearTimeout(relogioNota);pedidoNota++;assinaturaLista='';fichasLista=[];secoes=[];$('proxima').hidden=true;dirty=false;envioPendente=null;guardarCoordenacao(null);const logout=token?api('logout','POST').catch(()=>{}):Promise.resolve();modoPacote=null;materialPacote=null;nomePacote=null;$('formPacote').hidden=true;token='';fichasOffline.limpar();idsOffline=[];offlineAtual=false;$('estadoOffline').textContent='';estadoChaveAtual=null;chaveAnterior=null;mostrarEstadoChave(null,true);localKey=null;localScope=null;zerarLocal();atual=null;seq++;authSeq++;mostrarSessao(false);$('apuracao').hidden=true;limparPreparacao();$('resultado').replaceChildren();limparClassificacao();limparComprovante();$('formVerificar').reset();$('ficha').hidden=true;$('campos').replaceChildren();$('login').hidden=false;msg('');await logout;};
 function select(options,val){const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}s.value=val;return s;}
 async function open(id){if(busy||loading||esperaEnvio(id))return;loading=true;try{await abrirFicha(id);}finally{loading=false;}}
 async function abrirFicha(id){limparComprovante();clearTimeout(relogioNota);pedidoNota++;$('proxima').hidden=true;$('abrirComprovante').hidden=true;const current=++seq;const disabled=$('campos').disabled;$('campos').disabled=true;let r;try{const resultado=modoPacote?{ficha:fichaDoPacote(modoPacote,id),offline:true}:await fichasOffline.obter(id,x=>api('planilhas/'+encodeURIComponent(x)),{permitir:perfil==='avaliador'&&!!localKey});r=resultado.ficha;offlineAtual=resultado.offline;}finally{$('campos').disabled=disabled;}if(current!==seq)return;$('estadoOffline').textContent=offlineAtual?'Sem internet. Pode continuar avaliando: a ficha fica guardada neste aparelho.':'';if(!Array.isArray(r.ficha)||!r.regra)throw Error('Ficha sem configuração válida; procure a coordenação.');dirty=false;envioPendente=null;zerarLocal();const {recuperado,texto:localMsg}=await restaurarLocal(id,r);
@@ -366,23 +366,67 @@ function dados(){if(['musica','entrada','saida','indumentaria'].includes(quesito
 // Envio confirmado por quem avalia e não entregue por falta de rede: repete sozinho quando a rede voltar, com a mesma requisição.
 // A espera fica anotada no rascunho cifrado, para o envio seguir mesmo se a página for fechada, depois de a mesma pessoa entrar de novo.
 // Se a ficha for alterada, sai da fila e precisa de nova confirmação.
-const fila=new Map(),conferidas=new Set();let assinaturaIndividual=false,reenviando=false,emEnvio=null;
+const fila=new Map(),conferidas=new Set();let assinaturaIndividual=false,reenviando=false,emEnvio=null,entradaVencida=false;
 // Só a ficha que está sendo reenviada fica parada; as outras continuam livres.
 const esperaEnvio=id=>{if(id!==emEnvio)return false;msg('Esta ficha está sendo enviada agora. Aguarde um instante.');return true;};
-const recusa=e=>[400,403,404,409,422].includes(e?.httpStatus);
-const semRede=e=>e?.falhaRede===true||[502,503,504].includes(e?.httpStatus);
-async function anotarFila(id,naFila){
+// Uma só leitura do que aconteceu com um envio; fila, trava, cópia guardada e mensagem saem daqui.
+//  recusa: o servidor respondeu que não grava este pedido. É a única coisa que cancela um envio confirmado.
+//  sessao: a entrada venceu; o envio espera a pessoa entrar de novo.
+//  ocupado: servidor com defeito ou pedindo calma, ou resposta que não é dele; tenta de novo, cada vez mais espaçado.
+//  rede: sem comunicação; tenta assim que puder.
+//  local: problema neste aparelho; a anotação fica para a próxima entrada.
+function tipoDaFalha(e){
+ if(e?.falhaRede)return 'rede';
+ const s=e?.httpStatus;
+ if(s===undefined)return 'local';
+ if(s===401)return 'sessao';
+ return e.doServidor&&s>=400&&s<500&&![408,425,429].includes(s)?'recusa':'ocupado';
+}
+// Liga ou desliga a anotação de envio na cópia deste aparelho, só se ela ainda for a do mesmo pedido.
+// semDuvida: o servidor mostrou que a ficha não foi gravada.
+async function anotarFila(id,requisicao,naFila,semDuvida=false){
  const chave=localKey,endereco=enderecoLocal(localScope,id);
  try{return await reservarLocal(endereco,async armazenamento=>{
   const registro=await armazenamento.ler();
   if(registro.raw===null||registro.legado!==null)return false;
   const copia=await abrirLocal(chave,endereco,registro.raw);
-  if(!copia.requisicao)return false;
+  if(!requisicao||copia.requisicao!==requisicao)return false;
   const raw=await cifrarLocal(chave,endereco,{...copia,naFila});
-  const novo=await armazenamento.trocar(registro.revisao,raw,{incerto:!!registro.incerto,reconciliado:true});
+  const novo=await armazenamento.trocar(registro.revisao,raw,{incerto:!semDuvida&&!!registro.incerto,reconciliado:true});
   if(endereco===localAddress){autorizacaoDescarte=null;local={...novo,legado:null};}
   return true;
  });}catch{return false;}
+}
+// Recusa: a anotação de envio sai. A dúvida sobre o que chegou só acaba se o servidor mostrar que a ficha não está enviada;
+// aí ela volta a aceitar alteração. Devolve se voltou.
+async function cancelarEnvio(id,requisicao){
+ const a=authSeq;let naoGravada=false;
+ try{naoGravada=(await apiComPrazo('planilhas/'+encodeURIComponent(id))).planilha?.status!=='enviada';}catch{}
+ if(a!==authSeq)return false;
+ const anotado=await anotarFila(id,requisicao,false,naoGravada);
+ if(!anotado||!naoGravada||a!==authSeq)return false;
+ if(envioPendente?.id===id)envioPendente=null;
+ if(atual===id)estadoLocal('Envio recusado. A ficha continua guardada neste aparelho.');
+ return true;
+}
+// O que fazer com um envio confirmado que falhou. Vale para o primeiro envio e para cada nova tentativa.
+// Devolve o complemento da mensagem para quem avalia.
+async function falhouOEnvio(id,pedido,e){
+ const a=authSeq,tipo=tipoDaFalha(e),requisicao=pedido.data.requisicao;
+ if(tipo==='recusa'){
+  fila.delete(id);
+  const livre=await cancelarEnvio(id,requisicao);
+  return ' O envio foi recusado e não será repetido.'+(livre?' Você pode corrigir a ficha e enviar de novo.':'');
+ }
+ if(assinaturaIndividual)return '';
+ if(tipo==='sessao')entradaVencida=true;
+ if(tipo==='ocupado'){pedido.falhas=(pedido.falhas||0)+1;pedido.depois=Date.now()+Math.min(20000*2**(pedido.falhas-1),120000);}
+ const guardado=await anotarFila(id,requisicao,true);
+ if(a!==authSeq)return '';
+ if(tipo==='local'){fila.delete(id);return guardado?' O envio segue quando você entrar de novo neste aparelho.':'';}
+ fila.set(id,pedido);
+ const quando={rede:' O envio será feito sozinho quando a internet voltar.',ocupado:' O envio será tentado de novo sozinho.',sessao:' Toque em Sair e entre de novo: o envio segue sozinho.'}[tipo];
+ return quando+(guardado?' Se fechar a página, ele segue quando você entrar de novo neste aparelho.':' Não feche esta página.');
 }
 // Volta para a fila o que já tinha sido confirmado e não chegou ao servidor. Cada ficha é conferida uma vez por entrada.
 async function retomarFila(){
@@ -408,14 +452,14 @@ async function retomarFila(){
  return achou;
 }
 async function reenviarFila(){
- if(reenviando||!fila.size||busy||loading||autoSave||!token||modoPacote||!localKey)return;
+ if(reenviando||!fila.size||busy||loading||autoSave||!token||entradaVencida||modoPacote||!localKey)return;
  reenviando=true;const a=authSeq;let reabrir=null;const desistidas=[];
  try{
   for(const [id,pedido] of [...fila]){
    const endereco=enderecoLocal(localScope,id),path='planilhas/'+encodeURIComponent(id);
    // A ficha aberta não muda enquanto vai: o que é enviado é o que foi confirmado.
    if(busy||loading||a!==authSeq)break;
-   if(fila.get(id)!==pedido)continue;
+   if(fila.get(id)!==pedido||pedido.depois>Date.now())continue;
    emEnvio=id;
    const aberta=()=>atual===id&&localAddress===endereco;if(aberta())aplicarTrava();
    try{
@@ -429,7 +473,7 @@ async function reenviarFila(){
      // Depois de cada espera: ainda é a mesma sessão e o mesmo pedido confirmado?
      if(a!==authSeq||fila.get(id)!==pedido)return;
      if(!preparado.repeticao){
-      if(preparado.modo!=='interno'){fila.delete(id);desistidas.push(id);msg('Esta ficha precisa da sua assinatura. Abra e envie de novo.');return;}
+      if(preparado.modo!=='interno'){fila.delete(id);desistidas.push([id,pedido.data.requisicao]);msg('Esta ficha precisa da sua assinatura. Abra e envie de novo.');return;}
       if(!registro.incerto){registro=await armazenamento.trocar(registro.revisao,registro.raw,{incerto:true});if(aberta())local=registro;}
       if(a!==authSeq||fila.get(id)!==pedido)return;
       await apiComPrazo(path+'/enviar','POST',pedido.data);
@@ -441,15 +485,19 @@ async function reenviarFila(){
      msg('A internet voltou: ficha enviada.');
     });
    }catch(e){
-    if(a!==authSeq||semRede(e))break;
+    if(a!==authSeq)break;
     if(e.code==='W9_RASCUNHO_OCUPADO')continue;
-    // Recusa do servidor não se repete a cada entrada; sessão vencida ou excesso de tentativas, sim.
-    fila.delete(id);if(recusa(e))desistidas.push(id);msg('Uma ficha guardada não pôde ser enviada: '+e.message+' Abra a ficha e confira.');
+    const tipo=tipoDaFalha(e),complemento=await falhouOEnvio(id,pedido,e);
+    if(a!==authSeq)break;
+    // Sem rede, as outras também não passariam; a mensagem anterior continua valendo.
+    if(tipo==='rede')break;
+    msg('Uma ficha guardada não foi enviada: '+e.message+complemento);
+    if(tipo==='sessao'||e.httpStatus===429)break;
    }finally{emEnvio=null;if(a===authSeq&&aberta())aplicarTrava();}
   }
  }finally{reenviando=false;emEnvio=null;}
  if(a!==authSeq)return;
- for(const id of desistidas){if(a!==authSeq)return;await anotarFila(id,false);}
+ for(const [id,requisicao] of desistidas){if(a!==authSeq)return;await cancelarEnvio(id,requisicao);}
  if(a!==authSeq)return;
  if(reabrir&&atual===reabrir)await open(reabrir).catch(()=>{});
  if(a!==authSeq)return;
@@ -522,14 +570,10 @@ async function acao(tipo){
  }catch(e){
   if(e.code==='W9_RASCUNHO_CONFLITO'||e.code==='W9_RASCUNHO_OCUPADO')localBlocked=true;
   let espera='';
-  if(pedido?.requisicao&&semRede(e)&&!assinaturaIndividual&&local?.raw){
-   fila.set(id,{data:pedido});dirty=false;
-   espera=' O envio será feito sozinho quando a internet voltar. '+(await anotarFila(id,true)?'Se fechar a página, ele segue quando você entrar de novo neste aparelho.':'Não feche esta página.');
+  if(pedido?.requisicao){
+   espera=await falhouOEnvio(id,{data:pedido},e);
+   if(fila.has(id))dirty=false;
    assinaturaLista='';desenharLista(fichasLista,ultimaSituacao);mostrarProxima();
-  }else if(pedido&&!assinaturaIndividual&&e.httpStatus){
-   // Recusa do servidor desfaz a espera; sessão vencida ou servidor com defeito, não: o envio já foi confirmado.
-   if(recusa(e))await anotarFila(id,false);
-   else if(local?.raw)espera=' Se você não mudar a ficha, o envio segue sozinho quando entrar de novo neste aparelho.';
   }
   msg(e.message+(local?.raw?' A ficha continua guardada neste aparelho.':'')+espera);
  }finally{

@@ -12,7 +12,7 @@ Escolha do Will em 25/12/2026, depois do parecer de qualidade. Entra sobre o des
 - A nota se calcula sozinha, coberta, e há o botão "Próxima ficha".
 - A lista começa por quem está dançando (`GET /api/fase2/agora`, só para avaliador, só as próprias fichas).
 - Sem internet, o envio espera e sai sozinho quando a rede volta, com a mesma requisição (não duplica).
-- A confirmação do envio é anotada no aparelho antes de falar com o servidor. Fechar a página no meio, ou a lista falhar na entrada, não perde o envio. Recusa do servidor desfaz a espera; sessão vencida ou servidor com defeito, não.
+- A confirmação do envio é anotada no aparelho antes de falar com o servidor. Fechar a página no meio, ou a lista falhar na entrada, não perde o envio. Só a recusa do servidor cancela um envio confirmado; quando ele mostra que a ficha não foi gravada, ela volta a aceitar alteração. Sessão vencida espera entrar de novo; servidor com defeito é tentado de novo, cada vez mais espaçado (até 2 minutos).
 - Enquanto uma ficha é reenviada ela fica parada (não calcula, não salva, não muda). As outras continuam livres.
 - Com uma ficha aberta, o topo tem "Recolher a lista", que dá mais altura à planilha no tablet.
 

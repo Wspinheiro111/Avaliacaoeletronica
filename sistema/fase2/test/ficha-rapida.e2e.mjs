@@ -475,3 +475,106 @@ test('Recolher a lista dá mais altura à ficha, e a lista volta num toque', asy
   assert.equal(await page.locator('#lista').isVisible(), true);
   assert.deepEqual(erros, []);
 });
+
+// Cada etapa do envio contra cada resposta. Só a recusa do servidor cancela um envio confirmado.
+const json = (status, corpo) => r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(corpo) });
+const RESPOSTAS = {
+  'sem rede': { rota: r => r.abort(), espera: true },
+  'prazo esgotado': { rota: () => {}, espera: true },
+  '401': { rota: json(401, { erro: 'Sessão expirada' }), espera: true, entrarDeNovo: true },
+  '403': { rota: json(403, { erro: 'recusado no teste' }) },
+  '409': { rota: json(409, { erro: 'recusado no teste' }) },
+  '429': { rota: json(429, { erro: 'muitas tentativas' }), espera: true },
+  '500': { rota: json(500, { erro: 'Erro interno' }), espera: true },
+  '503': { rota: json(503, { erro: 'Banco local indisponível.' }), espera: true },
+  'página que não é do servidor': { rota: r => r.fulfill({ status: 403, contentType: 'text/html', body: '<h1>rede do ginásio</h1>' }), espera: true },
+  'resposta perdida depois de gravar': { rota: async r => { await r.fetch(); await r.abort(); }, espera: true, grava: true },
+};
+const ETAPAS = { 'na preparação': r => !!r.postDataJSON().preparar_assinatura, 'no envio final': r => !r.postDataJSON().preparar_assinatura };
+// Volta a tentar já, sem esperar o intervalo que a tela respeita depois de um servidor com defeito.
+const tentarAgora = page => page.evaluate(() => { const agora = Date.now.bind(Date); Date.now = () => agora() + 3600000; window.dispatchEvent(new Event('online')); });
+const naFila = page => page.locator('#lista button[aria-current=true] .situacao').textContent().then(x => x === 'aguardando internet');
+const travada = page => page.evaluate(() => document.querySelector('#campos').disabled);
+for (const [etapa, daEtapa] of Object.entries(ETAPAS)) for (const [nome, caso] of Object.entries(RESPOSTAS)) {
+  if (caso.grava && etapa === 'na preparação') continue;
+  if (nome === 'prazo esgotado' && etapa === 'na preparação') continue;
+  for (const fechando of [false, true]) {
+    if (nome === 'prazo esgotado' && fechando) continue;
+    test(`Envio: ${nome} ${etapa}, ${fechando ? 'fechando a página' : 'com a página aberta'}`, async t => {
+      const { page, erros, entrar, abrir, enviadas } = await abrirCorrecao(t);
+      await preencherSemErro(page);
+      let falhar = true;
+      await page.route('**/api/planilhas/*/enviar', r => falhar && daEtapa(r.request()) ? caso.rota(r) : r.continue());
+      await page.click('#enviar');
+      await page.waitForFunction(() => /ficha continua guardada|recusado|Erro interno/.test(document.querySelector('#msg').textContent) && !document.querySelector('#salvar').disabled, null, { timeout: 30000 });
+      const msg = await page.locator('#msg').textContent();
+      falhar = false;
+      if (!caso.espera) {
+        assert.match(msg, /recusado e não será repetido/);
+        assert.equal(await naFila(page), false, 'recusada não fica esperando');
+        assert.equal(await travada(page), false, 'recusada volta a aceitar alteração');
+        if (fechando) { await page.reload(); await entrar(); }
+        await tentarAgora(page);
+        await page.waitForTimeout(800);
+        assert.equal(enviadas(), 0, 'recusada não é repetida sozinha');
+        if (!fechando) {
+          await page.fill('#parecer', 'Corrigido.');
+          await page.click('#enviar');
+          await page.waitForFunction(() => /^Ficha enviada/.test(document.querySelector('#msg').textContent));
+          assert.equal(enviadas(), 1);
+        }
+      } else {
+        assert.match(msg, /segue|será feito sozinho|tentado de novo/);
+        assert.equal(await naFila(page), true, 'confirmada fica esperando');
+        assert.equal(enviadas(), caso.grava ? 1 : 0);
+        // Na dúvida sobre o que chegou, a ficha não muda.
+        if (etapa === 'no envio final') assert.equal(await travada(page), true);
+        if (fechando) { await page.reload(); await entrar(); }
+        else if (caso.entrarDeNovo) { await tentarAgora(page); await page.waitForTimeout(800); assert.equal(enviadas(), 0, 'sem entrada válida não insiste'); await page.click('#sair'); await entrar(); }
+        else await tentarAgora(page);
+        // Se já tinha chegado e a página foi fechada, a entrada seguinte só mostra a ficha como enviada.
+        if (caso.grava && fechando) await page.locator('#lista button .situacao[data-status=enviada]').waitFor();
+        else await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 10000 });
+        assert.equal(enviadas(), 1, 'uma vez só');
+      }
+      assert.deepEqual(erros, []);
+    });
+  }
+}
+
+test('Envio: servidor com defeito é tentado de novo sem insistir a cada instante', async t => {
+  const { page, erros } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  let pedidos = 0;
+  await page.route('**/api/planilhas/*/enviar', r => { pedidos++; return json(429, { erro: 'muitas tentativas' })(r); });
+  await page.click('#enviar');
+  await page.waitForFunction(() => /tentado de novo/.test(document.querySelector('#msg').textContent) && !document.querySelector('#salvar').disabled);
+  for (let i = 0; i < 4; i++) { await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(150); }
+  assert.equal(pedidos, 1);
+  await tentarAgora(page);
+  await page.waitForTimeout(500);
+  assert.equal(pedidos, 2);
+  assert.equal(await naFila(page), true);
+  assert.deepEqual(erros, []);
+});
+
+test('Envio: recusa sem conseguir conferir a ficha mantém a trava até reabrir e reenviar', async t => {
+  const { page, erros, entrar, abrir, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  let falhar = true;
+  await page.route('**/api/planilhas/*/enviar', r => falhar && !r.request().postDataJSON().preparar_assinatura ? json(409, { erro: 'recusado no teste' })(r) : r.continue());
+  await page.route('**/api/planilhas/*', r => falhar && r.request().method() === 'GET' ? r.abort() : r.continue());
+  await page.click('#enviar');
+  await page.waitForFunction(() => /recusado e não será repetido/.test(document.querySelector('#msg').textContent) && !document.querySelector('#salvar').disabled);
+  assert.equal(await travada(page), true, 'sem conferir, a dúvida continua');
+  falhar = false;
+  await page.reload();
+  await entrar();
+  await page.waitForTimeout(800);
+  assert.equal(enviadas(), 0, 'recusada não é repetida sozinha');
+  await abrir();
+  await page.click('#enviar');
+  await page.waitForFunction(() => /^Ficha enviada/.test(document.querySelector('#msg').textContent));
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
