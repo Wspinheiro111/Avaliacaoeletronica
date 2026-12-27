@@ -139,6 +139,8 @@ dialog h2{font-size:20px}
  .numero b{font-size:23px}
  .card:has(>table){overflow-x:auto}
 }
+/* TA-12: tabela larga rola dentro do cartão, sem empurrar a tela para o lado. */
+.card:has(>table){overflow-x:auto}
 }
 /* Impressão: a mesma folha de antes do design Bandeira. */
 @media print{
@@ -202,5 +204,3 @@ dialog::backdrop{background:rgba(31,42,36,.45)}
 dialog form{display:grid;gap:12px}
 dialog h2{font-size:17px}
 }
-/* TA-12: tabela larga rola dentro do cartão, sem empurrar a tela para o lado. */
-.card:has(>table){overflow-x:auto}

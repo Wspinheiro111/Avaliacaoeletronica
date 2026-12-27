@@ -71,6 +71,7 @@ button.grande{font:800 22px/1.2 var(--titulo);padding:18px}
 .cracha-codigo{font-size:12px;font-family:monospace;color:var(--cinza)}
 canvas.qr{width:132px;height:132px;image-rendering:pixelated}
 @media (max-width:700px){.passos,.sorteados{grid-template-columns:repeat(3,1fr)}.conf-item{grid-template-columns:minmax(0,1fr) auto}.conf-item>:first-child{grid-column:1/-1}.telao-pos{grid-template-columns:48px minmax(0,1fr)}.telao-pos small{grid-column:2;text-align:left}}
+#semente{overflow-wrap:anywhere;min-width:0}
 }
 /* Impressão (ata e crachás): a mesma folha de antes do design Bandeira. */
 @media print{
@@ -128,4 +129,3 @@ header a.pill{color:#fff;text-decoration:none}
 .cracha-codigo{font-size:11px;font-family:monospace;color:#6b6b60}
 canvas.qr{width:132px;height:132px;image-rendering:pixelated}
 }
-#semente{overflow-wrap:anywhere;min-width:0}
