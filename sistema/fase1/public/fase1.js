@@ -220,7 +220,11 @@ function marcarEdicao(){
  })();
 }
 // A ficha mudou e a cópia não pôde ser regravada: o envio confirmado do conteúdo antigo não vale mais.
-function desistirDoPendente(){if(localAddress&&envioPendente?.id===atual)marcarCancelado(localAddress,envioPendente.requisicao);}
+function desistirDoPendente(){
+ if(!localAddress||envioPendente?.id!==atual||marcarCancelado(localAddress,envioPendente.requisicao))return;
+ aCancelar.set(atual,envioPendente.requisicao);
+ msg('Este aparelho não conseguiu anotar que o envio confirmado desta ficha deixou de valer. Não feche esta página.');
+}
 $('salvarLocal').onclick=async()=>{
  if(busy||loading||!atual||esperaEnvio(atual))return;
  busy=true;

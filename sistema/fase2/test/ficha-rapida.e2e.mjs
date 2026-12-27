@@ -699,6 +699,23 @@ test('Envio: alteração que não pôde ser gravada tira a autorização do cont
   assert.deepEqual(erros, []);
 });
 
+test('TA-22: alteração sem conseguir anotar em lugar nenhum fica pendente e é anotada quando puder', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await falharGravacao(page); await semAnotacaoAParte(page);
+  await page.fill('#parecer', 'Mudei de ideia.');
+  await page.waitForFunction(() => /Não feche esta página/.test(document.querySelector('#msg').textContent));
+  await voltarAGravar(page);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await tentarAgora(page); await page.waitForTimeout(1500);
+  await page.reload(); await entrar(); await tentarAgora(page); await page.waitForTimeout(1500);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
 test('TA-23: conferência vazia depois da recusa não destrava a ficha', async t => {
   const { page, erros, enviadas } = await abrirCorrecao(t);
   await preencherSemErro(page);
