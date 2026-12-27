@@ -5,7 +5,8 @@ Escolha do Will em 25/12/2026, depois do parecer de qualidade. Entra sobre o des
 ## Ficha do avaliador
 
 - Peso vira botão: um toque lança o desconto. A fiscalização da indumentária continua digitada.
-- "Zero erro em todos os itens" marca só o que ainda falta avaliar.
+- "Zero erro em todos os itens" marca só o que ainda falta avaliar. Item com texto escrito não é zerado: a tela pede a decisão.
+- "Desfazer" tira o último desconto lançado ou traz de volta os descontos apagados ao trocar a situação do item.
 - Trechos prontos e "Falar" (ditado) no descritivo e no parecer. O sistema continua sem descontar sozinho.
 - O que falta aparece no próprio item antes de enviar.
 - A nota se calcula sozinha, coberta, e há o botão "Próxima ficha".
@@ -18,7 +19,7 @@ Limites conhecidos:
 
 - Os trechos prontos precisam do aval da comissão antes de uso oficial.
 - "Falar" usa o serviço de voz do navegador: precisa de internet e o áudio passa pelo fornecedor do navegador.
-- O envio em espera se perde se a página for fechada (o rascunho continua no aparelho). Não vale para assinatura individual.
+- O envio em espera fica anotado no rascunho cifrado. Se a página for fechada, ele só segue depois que a mesma pessoa entrar de novo no mesmo aparelho. Não vale para assinatura individual.
 - "Próxima ficha" segue o tablado; a ordem sorteada ainda não alimenta essa lista.
 
 ## Coordenação
