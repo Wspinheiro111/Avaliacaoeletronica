@@ -654,7 +654,8 @@ test('TA-22: fechar a página enquanto a recusa ainda é conferida não devolve 
   const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
   await preencherSemErro(page);
   let conferindo = false;
-  await page.route('**/api/planilhas/*/enviar', recusar);
+  // Recusa no envio final: só aí há dúvida a consultar.
+  await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : recusar(r));
   await page.route('**/api/planilhas/*', r => r.request().method() === 'GET' ? (conferindo = true) : r.continue());
   await page.click('#enviar');
   for (const fim = Date.now() + 10000; !conferindo && Date.now() < fim;) await page.waitForTimeout(50);
@@ -1065,5 +1066,22 @@ test('TA-32: rascunho com resposta completa é recebido e a cópia sai do aparel
   await page.click('#salvar');
   await esperarMsg(page, /Rascunho salvo/);
   assert.match(await page.locator('#estadoLocal').textContent(), /Recebido/);
+  assert.deepEqual(erros, []);
+});
+
+test('Conferência sem envio em dúvida não reserva a ficha enquanto quem avalia escreve', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', recusar);
+  // A consulta nunca responde: com a ficha reservada esperando por ela, a gravação seguinte falharia.
+  await page.route('**/api/planilhas/*', r => r.request().method() === 'GET' ? undefined : r.continue());
+  await page.click('#enviar');
+  await esperarMsg(page, /recusado e não será repetido/);
+  await tentarAgora(page);
+  await page.fill('#parecer', 'Corrigido.');
+  await page.locator('#parecer').blur();
+  await page.waitForFunction(() => /Salvo neste aparelho/.test(document.querySelector('#estadoLocal').textContent), null, { timeout: 8000 });
+  assert.equal(await travada(page), false);
+  assert.equal(enviadas(), 0);
   assert.deepEqual(erros, []);
 });

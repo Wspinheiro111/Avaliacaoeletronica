@@ -5,7 +5,7 @@ import {linhasComprovante,matrizDescontos} from './comprovante-layout.js';
 import {avisosValorizacao} from './valorizacao-harmonia.js';
 import {textoPeso,opcoesDoItem,TRECHOS,pareceresDe,alternarTrecho,pendencias,organizarLista,proximaFicha,criarDitado} from './ficha-rapida.js';
 import {chaveLocal,enderecoLocal,cifrarLocal,abrirLocal,compativelLocal,lerRegistro,migrarLocal,reservarLocal,trocarLocal,conflitoLocal} from './rascunho-local.js';
-const $=id=>document.getElementById(id);const fichasOffline=criarFichasOffline();let idsOffline=[],offlineAtual=false;let envioPendente=null;let token='',perfil='',atual=null,versao=0,seq=0,quesito='',busy=false,authSeq=0,dirty=false,loading=false,manifestoHash=null;
+const $=id=>document.getElementById(id);const LIMITE_FICHAS=200,fichasOffline=criarFichasOffline({limite:LIMITE_FICHAS});let idsOffline=[],offlineAtual=false;let envioPendente=null;let token='',perfil='',atual=null,versao=0,seq=0,quesito='',busy=false,authSeq=0,dirty=false,loading=false,manifestoHash=null;
 const nomes={correcao:'Correção coreográfica',harmonia:'Harmonia de conjunto',interpretacao:'Interpretação artística',musica:'Grupo musical',entrada:'Coreografia de entrada',saida:'Coreografia de saída',indumentaria:'Indumentária'};
 const notaFmt=n=>n==null?'Pendente':n.toFixed(3).replace('.',',');
 const indFmt=d=>quesito==='indumentaria'?' · IND: '+(d?.descontoIND==null?'Pendente':'−'+notaFmt(d.descontoIND)):'';
@@ -343,7 +343,8 @@ let preparadoEm=0,preparadas=new Set();
 async function prepararSozinho(){
  if(perfil!=='avaliador'||!localKey||modoPacote||!idsOffline.length)return;
  preparadoEm=Date.now();preparadas=new Set(idsOffline);
- const r=await fichasOffline.preparar(idsOffline,id=>api('planilhas/'+encodeURIComponent(id)));
+ // Só o que cabe na memória: o que passar disso não é falha a repetir a cada ciclo.
+ const r=await fichasOffline.preparar(idsOffline.slice(0,LIMITE_FICHAS),id=>api('planilhas/'+encodeURIComponent(id)));
  if(r.falhas)preparadoEm=0;
 }
 
@@ -505,15 +506,21 @@ const confirmacaoDe=async guarda=>{try{return (await lerGuardado(guarda)).copia?
 async function liberarSeNaoGravada(id,guarda,requisicao,confirmacao){
  const a=authSeq;
  try{
-  const r=await apiComPrazo('planilhas/'+encodeURIComponent(id));
-  if(a!==authSeq)return false;
   const {registro,copia}=await lerGuardado(guarda);
   if(copia?.requisicao!==requisicao)return false;
   // Uma confirmação posterior não é desta conferência.
   if(confirmacao!==undefined&&copia.confirmacao!==confirmacao||autorizado(guarda.endereco,copia))return 'superada';
+  // Sem dúvida anotada não há o que consultar, e a ficha, que aceita alteração, não fica reservada esperando a rede.
+  if(!registro.incerto){
+   if(envioPendente?.id===id)envioPendente=null;
+   if(atual===id)estadoLocal('Envio não feito. A ficha continua guardada neste aparelho.');
+   return 'livre';
+  }
+  const r=await apiComPrazo('planilhas/'+encodeURIComponent(id));
+  if(a!==authSeq)return false;
   if(!fichaReconhecida(r,id,copia,quesitoAvaliador))return false;
   if(r.planilha?.status==='enviada')return 'enviada';
-  if(registro.incerto)await regravar(guarda,registro,copia,{naFila:false,incerto:false});
+  await regravar(guarda,registro,copia,{naFila:false,incerto:false});
   if(envioPendente?.id===id)envioPendente=null;
   if(atual===id)estadoLocal('Envio não feito. A ficha continua guardada neste aparelho.');
   return 'livre';
