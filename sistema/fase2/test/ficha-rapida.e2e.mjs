@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { iniciar, novaApresentacao, criarBanco, configRodeio, pins } from './apoio.js';
 import { BLOCOS } from '../../../src/dancas.js';
+import { vincularChave } from '../../fase1/src/vincular-chave.js';
 
 const exigir = createRequire(import.meta.url);
 const { chromium } = (() => { try { return exigir('playwright'); } catch { return exigir('playwright-core'); } })();
@@ -805,6 +806,10 @@ const RECIBOS = {
   'sem o pedido': r => { delete r.requisicao; },
   'de outro conteúdo': r => { r.requisicao.hash = '0'.repeat(64); },
   'com repetição que é texto': r => { r.repeticao = 'sim'; },
+  'com conteúdo vazio': r => { r.dados = {}; },
+  'com itens a menos': r => { r.dados.itens = []; },
+  'com assinatura que não é assinatura': r => { r.assinatura = 'x'; },
+  'com data que não é data': r => { r.assinado_em = 'x'; },
 };
 for (const [nome, estragar] of Object.entries(RECIBOS)) {
   test(`TA-26: recibo ${nome} não apaga a cópia do aparelho`, async t => {
@@ -903,5 +908,162 @@ test('TA-30: fechar a página antes de a alteração ser gravada não deixa o co
   await page.unroute('**/api/planilhas/*/enviar');
   await entrar(); await tentarAgora(page); await page.waitForTimeout(1500);
   assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+// Sexta auditoria: o que não pode ser gravado, o que comprova o conteúdo e a identidade de cada confirmação.
+test('TA-31: cancelamento que uma aba não consegue gravar também segura as outras', async t => {
+  const { env, ctx, page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  const outra = await ctx.newPage(); let pedidos = 0;
+  outra.on('pageerror', e => erros.push(e.message));
+  outra.on('dialog', d => d.accept());
+  await derrubarEnvio(outra);
+  await outra.goto(env.base + '/');
+  for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await outra.fill(`#login input[name=${n}]`, v);
+  await outra.click('#login form button');
+  await outra.locator('#lista button .situacao', { hasText: 'aguardando internet' }).waitFor();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.route('**/api/planilhas/*/enviar', async r => { if (r.request().postDataJSON().preparar_assinatura) return r.continue(); await falharGravacao(page); await semAnotacaoAParte(page); return recusar(r); });
+  await tentarAgora(page);
+  await page.waitForFunction(() => /não conseguiu anotar o cancelamento/.test(document.querySelector('#msg').textContent));
+  await outra.unroute('**/api/planilhas/*/enviar');
+  outra.on('request', r => { if (r.url().endsWith('/enviar')) pedidos++; });
+  await tentarAgora(outra); await outra.waitForTimeout(1500);
+  await tentarAgora(outra); await outra.waitForTimeout(800);
+  assert.equal(pedidos, 0);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-31: alteração em outra aba que não consegue gravar a marca cancela o envio em andamento', async t => {
+  const { env, ctx, page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.locator('#parecer').blur();
+  await page.waitForTimeout(1500);
+  const outra = await abrirOutraAba(env, ctx, erros);
+  const preparo = await segurarPreparacao(page);
+  await page.click('#enviar');
+  await preparo.chegou;
+  await semAnotacaoAParte(outra);
+  await outra.fill('#parecer', 'Mudei de ideia na outra aba.');
+  preparo.soltar();
+  await page.waitForFunction(() => /alterada depois da confirmação/.test(document.querySelector('#msg').textContent));
+  await page.waitForTimeout(800);
+  assert.equal(preparo.finais, 0);
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+for (const semMarca of [false, true]) {
+  test(`TA-31: alteração durante a assinatura individual${semMarca ? ', sem conseguir gravar a marca,' : ''} impede o envio`, async t => {
+    const { env, ctx, page, erros, enviadas, entrar, abrir } = await abrirCorrecao(t);
+    const { dados } = await env.req('/api/login', 'POST', { evento: 'demo', login: 'a1', pin: pins[0] });
+    const par = await page.evaluate(async scope => { const m = await import('/assinatura-local.js'); const { spki, fingerprint } = await m.obterOuCriarPar(scope); return { spki, fingerprint }; }, dados.localScope);
+    vincularChave(env.db, 'demo', 'a1', par.spki, par.fingerprint);
+    await page.reload(); await entrar(); await abrir();
+    await preencherSemErro(page);
+    await page.locator('#parecer').blur();
+    await page.waitForTimeout(1500);
+    const outra = await abrirOutraAba(env, ctx, erros);
+    let finais = 0;
+    page.on('request', r => { if (r.url().endsWith('/enviar') && !r.postDataJSON().preparar_assinatura) finais++; });
+    page.removeAllListeners('dialog');
+    let assinou = false;
+    page.on('dialog', async d => {
+      if (/Assinar individualmente/.test(d.message())) {
+        if (semMarca) await semAnotacaoAParte(outra);
+        await outra.fill('#parecer', 'Mudei de ideia enquanto assinava.');
+        assinou = true;
+      }
+      await d.accept();
+    });
+    await page.click('#enviar');
+    await page.waitForFunction(() => /alterada depois da confirmação/.test(document.querySelector('#msg').textContent));
+    assert.equal(assinou, true);
+    assert.equal(finais, 0);
+    assert.equal(enviadas(), 0);
+    assert.deepEqual(erros, []);
+  });
+}
+
+const RASCUNHOS = {
+  'com conteúdo vazio': r => { r.dados = {}; },
+  'sem o resumo do conteúdo': r => { delete r.resumo; },
+  'de outro conteúdo': r => { r.resumo = '0'.repeat(64); },
+};
+for (const [nome, estragar] of Object.entries(RASCUNHOS)) {
+  test(`TA-32: resposta de rascunho ${nome} não apaga a cópia do aparelho`, async t => {
+    const { page, erros } = await abrirCorrecao(t);
+    await preencherSemErro(page);
+    await page.route('**/api/planilhas/*', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      const resposta = await r.fetch(), corpo = await resposta.json();
+      estragar(corpo);
+      return r.fulfill({ response: resposta, json: corpo });
+    });
+    await page.click('#salvar');
+    await esperarMsg(page, /respondeu sem confirmar/);
+    assert.equal(await page.locator('#descartarLocal').isHidden(), false);
+    assert.doesNotMatch(await page.locator('#estadoLocal').textContent(), /Recebido/);
+    assert.deepEqual(erros, []);
+  });
+}
+
+const CONSULTAS = {
+  'com item nulo': r => { r.ficha = [null]; },
+  'com itens a menos': r => { r.ficha = r.ficha.slice(1); },
+  'com regra vazia': r => { r.regra = {}; },
+  'com integridade desconhecida': r => { r.integridade = { estado: 'inventado' }; },
+  'com outro quesito': r => { r.cabecalho.quesito = 'harmonia'; },
+};
+for (const [nome, estragar] of Object.entries(CONSULTAS)) {
+  test(`TA-33: consulta ${nome} não destrava a ficha`, async t => {
+    const { page, erros, enviadas } = await abrirCorrecao(t);
+    await preencherSemErro(page);
+    await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : recusar(r));
+    await page.route('**/api/planilhas/*', async r => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const resposta = await r.fetch(), corpo = await resposta.json();
+      estragar(corpo);
+      return r.fulfill({ response: resposta, json: corpo });
+    });
+    await page.click('#enviar');
+    await esperarMsg(page, /recusado e não será repetido/);
+    assert.equal(await travada(page), true);
+    assert.equal(enviadas(), 0);
+    assert.deepEqual(erros, []);
+  });
+}
+
+test('TA-34: conferência antiga não retira a autorização de uma confirmação nova', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : recusar(r));
+  await page.route('**/api/planilhas/*', r => r.request().method() === 'GET' ? r.abort() : r.continue());
+  await page.click('#enviar');
+  await esperarMsg(page, /recusado e não será repetido/);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.unroute('**/api/planilhas/*');
+  await tentarAgora(page); await page.waitForTimeout(1500);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await tentarAgora(page);
+  await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 10000 });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-32: rascunho com resposta completa é recebido e a cópia sai do aparelho', async t => {
+  const { page, erros } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.click('#salvar');
+  await esperarMsg(page, /Rascunho salvo/);
+  assert.match(await page.locator('#estadoLocal').textContent(), /Recebido/);
   assert.deepEqual(erros, []);
 });

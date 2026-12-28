@@ -144,17 +144,17 @@ async function guardarLocal(data,armazenamento){
  if(modoPacote)fichaDoPacote(modoPacote,atual);
  if(!localKey||!local||localBlocked||local.incerto)throw Error('Cópia local indisponível ou bloqueada. Reabra a ficha.');
  // Sem dizer nada sobre a fila, a autorização só continua para o mesmo pedido com o mesmo conteúdo já gravado.
- let naFila=data.naFila,edicao=data.edicao??null;
+ let naFila=data.naFila,edicao=data.edicao??null,confirmacao=data.confirmacao;
  if(naFila===undefined){
   naFila=false;
-  if(data.requisicao&&local.raw){const c=await abrirLocal(localKey,localAddress,local.raw);naFila=!aCancelar.has(atual)&&autorizado(localAddress,c)&&c.requisicao===data.requisicao&&JSON.stringify(c.dados)===JSON.stringify(data.dados);edicao=c.edicao??null;}
+  if(data.requisicao&&local.raw){const c=await abrirLocal(localKey,localAddress,local.raw);naFila=!aCancelar.has(atual)&&autorizado(localAddress,c)&&c.requisicao===data.requisicao&&JSON.stringify(c.dados)===JSON.stringify(data.dados);edicao=c.edicao??null;if(c.requisicao===data.requisicao)confirmacao??=c.confirmacao;}
  }
  const raw=await cifrarLocal(localKey,localAddress,{dados:data.dados,versao:data.versao,
-  manifesto_hash:data.manifesto_hash,requisicao:data.requisicao??null,...(naFila?{naFila:true,edicao}:{})});
+  manifesto_hash:data.manifesto_hash,requisicao:data.requisicao??null,...(confirmacao?{confirmacao}:{}),...(naFila?{naFila:true,edicao}:{})});
  autorizacaoDescarte=null;
  local={...await armazenamento.trocar(local.revisao,raw),legado:null};
  // A cópia nova, sem autorização, já é o cancelamento gravado.
- if(!naFila)aCancelar.delete(atual);
+ if(!naFila){aCancelar.delete(atual);await soltarVeto(localAddress);}
  if(!edicaoPendente)estadoLocal('Salvo neste aparelho. Ainda não enviado.');
 }
 async function limparLocalConfirmado(armazenamento){
@@ -199,7 +199,7 @@ function campoValorizacao(f,ficha,d,maximo){
 function marcarEdicao(){
  if(loading||!atual||$('campos').disabled||$('enviar').hidden)return;
  dirty=true;
- if(localAddress)marcarAlteracao(localAddress);
+ if(localAddress){if(!marcarAlteracao(localAddress))vetar(localAddress);else if(!aCancelar.has(atual))soltarVeto(localAddress);}
  // O que a pessoa mexeu agora não volta para a fila por uma cópia antiga deste aparelho.
  conferidas.add(atual);
  avisarValorizacao();
@@ -227,7 +227,7 @@ function marcarEdicao(){
 // A ficha mudou e a cópia não pôde ser regravada: o envio confirmado do conteúdo antigo não vale mais.
 function desistirDoPendente(){
  if(!localAddress||envioPendente?.id!==atual||marcarCancelado(localAddress,envioPendente.requisicao))return;
- aCancelar.set(atual,envioPendente.requisicao);
+ aCancelar.set(atual,envioPendente.requisicao);vetar(localAddress);
  msg('Este aparelho não conseguiu anotar que o envio confirmado desta ficha deixou de valer. Não feche esta página.');
 }
 $('salvarLocal').onclick=async()=>{
@@ -269,9 +269,9 @@ $('conferirEnvio').onclick=async()=>{
    const guarda={armazenamento,endereco,chave},{copia}=await lerGuardado(guarda);
    if(!copia?.requisicao)return;
    if(!aCancelar.has(id)&&autorizado(endereco,copia)){espera=true;return;}
-   if(copia.naFila&&!await retirarAutorizacao(guarda,copia.requisicao)){aCancelar.set(id,copia.requisicao);return;}
-   aCancelar.delete(id);
-   situacao=await liberarSeNaoGravada(id,guarda,copia.requisicao);
+   if(copia.naFila&&!await retirarAutorizacao(guarda,copia.requisicao)){aCancelar.set(id,copia.requisicao);vetar(endereco);return;}
+   aCancelar.delete(id);await soltarVeto(endereco);
+   situacao=await liberarSeNaoGravada(id,guarda,copia.requisicao,copia.confirmacao);
   });
  }catch(e){msg(e.message);}
  finally{busy=false;aplicarTrava();}
@@ -347,7 +347,7 @@ async function prepararSozinho(){
  if(r.falhas)preparadoEm=0;
 }
 
-$('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await apiComPrazo('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;assinaturaIndividual=!!(r.chaveIndividual||r.assinaturaObrigatoria||r.estadoChave==='revogada');assinaturaLista='';fila.clear();aCancelar.clear();aConferir.clear();marcaConfirmada.clear();conferidas.clear();entradaVencida=false;ultimaSituacao=null;fichasLista=[];secoes=[];mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;mostrarSessao(true);$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';guardarCoordenacao(perfil==='coordenador'?{token,perfil,nome:r.nome,evento:String(new FormData(e.target).get('evento')).trim(),escopo:r.localScope??null}:null);mostrarAtalhos(a);e.target.reset();await lista();msg('');prepararSozinho().catch(()=>{});}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}if(a===authSeq)retomarFila().then(reenviarFila).catch(()=>{});};
+$('form').onsubmit=async e=>{e.preventDefault();if(busy||loading||modoPacote)return;busy=true;const a=++authSeq;const submit=e.target.querySelector('button');submit.disabled=true;try{const r=await apiComPrazo('login','POST',Object.fromEntries(new FormData(e.target)));if(a!==authSeq)return;let imported=null;if(r.localKey&&r.localScope){try{imported=await chaveLocal(r.localKey);}catch{}}if(a!==authSeq)return;fichasOffline.limpar();idsOffline=[];offlineAtual=false;token=r.token;perfil=r.perfil;quesitoAvaliador=r.quesito??null;materialPacote=imported?r.localKey:null;nomePacote=r.nome;$('formPacote').hidden=perfil!=='avaliador'||!materialPacote;$('formVerificar').hidden=false;localKey=imported;localScope=imported?r.localScope:null;$('usuario').textContent=r.nome+' · '+perfil;estadoChaveAtual=r.estadoChave;chaveAnterior=r.chaveAnterior;assinaturaIndividual=!!(r.chaveIndividual||r.assinaturaObrigatoria||r.estadoChave==='revogada');assinaturaLista='';fila.clear();aCancelar.clear();aConferir.clear();marcaConfirmada.clear();conferidas.clear();entradaVencida=false;ultimaSituacao=null;fichasLista=[];secoes=[];mostrarEstadoChave(r.chaveIndividual,false,r.assinaturaObrigatoria);$('login').hidden=true;mostrarSessao(true);$('apuracao').hidden=perfil!=='coordenador';$('preparacao').hidden=perfil!=='coordenador';guardarCoordenacao(perfil==='coordenador'?{token,perfil,nome:r.nome,evento:String(new FormData(e.target).get('evento')).trim(),escopo:r.localScope??null}:null);mostrarAtalhos(a);e.target.reset();await lista();msg('');prepararSozinho().catch(()=>{});}catch(e){if(a===authSeq)msg(e.message);}finally{submit.disabled=false;busy=false;}if(a===authSeq)retomarFila().then(reenviarFila).catch(()=>{});};
 $('sair').onclick=async()=>{if(!leave())return;if(fila.size&&!confirm('Há ficha esperando a internet para ser enviada. O envio segue quando você entrar de novo neste aparelho. Sair?'))return;if(aCancelar.size&&!confirm('O cancelamento de um envio recusado não ficou anotado neste aparelho. Sair assim mesmo?'))return;fila.clear();aCancelar.clear();aConferir.clear();marcaConfirmada.clear();conferidas.clear();entradaVencida=false;ultimaSituacao=null;clearTimeout(relogioNota);pedidoNota++;assinaturaLista='';fichasLista=[];secoes=[];$('proxima').hidden=true;dirty=false;envioPendente=null;guardarCoordenacao(null);const logout=token?api('logout','POST').catch(()=>{}):Promise.resolve();modoPacote=null;materialPacote=null;nomePacote=null;$('formPacote').hidden=true;token='';fichasOffline.limpar();idsOffline=[];offlineAtual=false;$('estadoOffline').textContent='';estadoChaveAtual=null;chaveAnterior=null;mostrarEstadoChave(null,true);localKey=null;localScope=null;zerarLocal();atual=null;seq++;authSeq++;mostrarSessao(false);$('apuracao').hidden=true;limparPreparacao();$('resultado').replaceChildren();limparClassificacao();limparComprovante();$('formVerificar').reset();$('ficha').hidden=true;$('campos').replaceChildren();$('login').hidden=false;msg('');await logout;};
 function select(options,val){const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o);}s.value=val;return s;}
 async function open(id){if(busy||loading||esperaEnvio(id))return;loading=true;try{await abrirFicha(id);}finally{loading=false;}}
@@ -406,6 +406,7 @@ function dados(){if(['musica','entrada','saida','indumentaria'].includes(quesito
 // A autorização para mandar sozinho existe num lugar só: a cópia cifrada deste aparelho (naFila). Ela nasce na confirmação
 // e sai na recusa, na alteração da ficha ou no recebimento. A memória da aba (fila) só lembra quais fichas olhar e quando;
 // o que vai é sempre o que está gravado, lido com a ficha reservada, então outra aba não manda nada que já foi cancelado.
+let quesitoAvaliador=null;
 const marcaConfirmada=new Map(),fila=new Map(),aCancelar=new Map(),aConferir=new Map(),conferidas=new Set();let assinaturaIndividual=false,reenviando=false,emEnvio=null,entradaVencida=false;
 // Só a ficha que está sendo reenviada fica parada; as outras continuam livres.
 const esperaEnvio=id=>{if(id!==emEnvio)return false;msg('Esta ficha está sendo enviada agora. Aguarde um instante.');return true;};
@@ -418,7 +419,20 @@ function limparCancelado(endereco,requisicao){try{localStorage.removeItem(chaveC
 // página fechar. Uma confirmação só autoriza o envio enquanto a marca for a mesma de quando foi feita.
 const chaveMarca=endereco=>'w9:alterada:'+endereco;
 const marcaDe=endereco=>{try{return localStorage.getItem(chaveMarca(endereco));}catch{return undefined;}};
-function marcarAlteracao(endereco){try{localStorage.setItem(chaveMarca(endereco),crypto.randomUUID());}catch{}}
+function marcarAlteracao(endereco){try{localStorage.setItem(chaveMarca(endereco),crypto.randomUUID());return true;}catch{return false;}}
+// O que uma aba não conseguiu gravar (marca ou cancelamento) ela segura com uma trava do navegador, que as outras abas veem
+// sem depender do armazenamento. Solta quando consegue gravar, quando confirma de novo, ou quando a aba fecha.
+const vetos=new Map(),nomeVeto=endereco=>'w9:veto:'+endereco;
+function vetar(endereco){
+ if(vetos.has(endereco)||!navigator.locks?.request)return;
+ let soltar;const fim=new Promise(r=>soltar=r);
+ vetos.set(endereco,{soltar,pedido:navigator.locks.request(nomeVeto(endereco),{mode:'shared'},()=>fim).catch(()=>{})});
+}
+async function soltarVeto(endereco){const v=vetos.get(endereco);if(!v)return;vetos.delete(endereco);v.soltar();await v.pedido;}
+// Sem conseguir consultar as travas, vale como vetado.
+async function vetado(endereco){try{const {held,pending}=await navigator.locks.query();return [...held,...pending].some(l=>l.name===nomeVeto(endereco));}catch{return true;}}
+// Sem conseguir anotar, nada vai sozinho.
+function gravaAnotacao(){try{localStorage.setItem('w9:prova','1');localStorage.removeItem('w9:prova');return true;}catch{return false;}}
 const autorizado=(endereco,copia)=>!!copia.naFila&&!!copia.requisicao&&!foiCancelado(endereco,copia.requisicao)&&(copia.edicao??null)===marcaDe(endereco);
 // Chamada sem nenhuma espera entre ela e o envio final, que é o ponto sem volta.
 const anulado=(id,endereco,requisicao,marca)=>marcaDe(endereco)!==marca||foiCancelado(endereco,requisicao)||aCancelar.get(id)===requisicao;
@@ -427,17 +441,28 @@ const resumoDe=async data=>Array.from(new Uint8Array(await crypto.subtle.digest(
 const objeto=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 // Nada do servidor vale como recebimento sem dizer o que foi gravado.
 const semConfirmacao=()=>Object.assign(Error('O servidor respondeu sem confirmar.'),{httpStatus:200});
-// O recibo tem de ser desta ficha, da versão seguinte e, no envio, deste pedido com este conteúdo. Nada é convertido.
+// O recibo tem de ser desta ficha e da versão seguinte, e comprovar o conteúdo que foi mandado. Nada é convertido.
 function conferirGravada(r,status,id,data,resumo){
- if(r?.status!==status||r.escala_id!==id||!Number.isInteger(r.versao)||r.versao!==data.versao+1||!objeto(r.dados)
-  ||!(r.nota===null||Number.isFinite(r.nota))||!(r.repeticao===undefined||r.repeticao===true))throw semConfirmacao();
- if(status==='enviada'&&(typeof r.assinatura!=='string'||!r.assinatura||typeof r.assinado_em!=='string'||!r.assinado_em
-  ||r.requisicao?.id!==data.requisicao||r.requisicao.hash!==resumo))throw semConfirmacao();
+ if(r?.status!==status||r.escala_id!==id||!Number.isInteger(r.versao)||r.versao!==data.versao+1||!(r.nota===null||Number.isFinite(r.nota))
+  ||!Array.isArray(r.dados?.itens)||r.dados.itens.length!==data.dados.itens.length||!(r.repeticao===undefined||r.repeticao===true))throw semConfirmacao();
+ if(status==='enviada'?!/^[a-f0-9]{64}$/.test(r.assinatura)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(r.assinado_em)
+  ||r.requisicao?.id!==data.requisicao||r.requisicao.hash!==resumo:r.resumo!==resumo)throw semConfirmacao();
  return r;
 }
 function conferirPreparacao(r,id,data,resumo){if(r?.repeticao!==undefined)return conferirGravada(r,'enviada',id,data,resumo);if(r?.modo!=='interno'&&r?.modo!=='individual')throw semConfirmacao();return r;}
-const fichaReconhecida=(r,id)=>Array.isArray(r?.ficha)&&r.ficha.length>0&&r.cabecalho?.id===id&&objeto(r.regra)&&typeof r.integridade?.estado==='string'
- &&(r.planilha===null||r.planilha?.escala_id===id&&['rascunho','enviada'].includes(r.planilha.status)&&Number.isInteger(r.planilha.versao)&&r.planilha.versao>0&&objeto(r.planilha.dados));
+// A consulta só vale completa: os itens da ficha guardada, a regra do quesito e a situação coerente com a integridade.
+const porPeso=q=>q==='correcao'||q==='harmonia';
+const itemValido=(q,x)=>q==='interpretacao'?typeof x==='string'&&!!x:porPeso(q)?typeof x?.item==='string'&&Array.isArray(x.pesos):typeof x?.nome==='string';
+const regraValida=(q,g)=>q==='interpretacao'?Number.isFinite(g?.tradicionalidadeMax):porPeso(q)?Number.isFinite(g?.maximo):Array.isArray(g?.itens);
+function fichaReconhecida(r,id,copia,q){
+ const n=copia?.dados?.itens?.length;
+ if(!Array.isArray(r?.ficha)||!n||r.ficha.length!==n||r.cabecalho?.id!==id||r.cabecalho.quesito!==q
+  ||!r.ficha.every(x=>itemValido(q,x))||!regraValida(q,r.regra))return false;
+ const p=r.planilha,estado=r.integridade?.estado;
+ if(p===null)return copia.versao===0&&estado==='nao_enviada';
+ if(p?.escala_id!==id||!Number.isInteger(p.versao)||p.versao<Math.max(1,copia.versao)||p.dados?.itens?.length!==n)return false;
+ return p.status==='rascunho'?estado==='nao_enviada':p.status==='enviada'&&['verificado','legado_sem_snapshot'].includes(estado);
+}
 // Uma só leitura do que aconteceu com um envio; fila, trava, cópia guardada e mensagem saem daqui.
 //  recusa: o servidor respondeu que não grava este pedido. É a única resposta que cancela um envio confirmado.
 //  sessao: a entrada venceu; o envio espera a pessoa entrar de novo.
@@ -476,14 +501,18 @@ async function retirarAutorizacao(guarda,requisicao){
  }catch{return marcado;}
 }
 // A dúvida sobre o que chegou só acaba com a ficha consultada, reconhecida e não enviada. Devolve 'livre', 'enviada' ou false (não deu para saber).
-async function liberarSeNaoGravada(id,guarda,requisicao){
+const confirmacaoDe=async guarda=>{try{return (await lerGuardado(guarda)).copia?.confirmacao;}catch{}};
+async function liberarSeNaoGravada(id,guarda,requisicao,confirmacao){
  const a=authSeq;
  try{
   const r=await apiComPrazo('planilhas/'+encodeURIComponent(id));
-  if(a!==authSeq||!fichaReconhecida(r,id))return false;
-  if(r.planilha?.status==='enviada')return 'enviada';
+  if(a!==authSeq)return false;
   const {registro,copia}=await lerGuardado(guarda);
   if(copia?.requisicao!==requisicao)return false;
+  // Uma confirmação posterior não é desta conferência.
+  if(confirmacao!==undefined&&copia.confirmacao!==confirmacao||autorizado(guarda.endereco,copia))return 'superada';
+  if(!fichaReconhecida(r,id,copia,quesitoAvaliador))return false;
+  if(r.planilha?.status==='enviada')return 'enviada';
   if(registro.incerto)await regravar(guarda,registro,copia,{naFila:false,incerto:false});
   if(envioPendente?.id===id)envioPendente=null;
   if(atual===id)estadoLocal('Envio não feito. A ficha continua guardada neste aparelho.');
@@ -493,11 +522,12 @@ async function liberarSeNaoGravada(id,guarda,requisicao){
 // Cancela e confere. Sem conseguir anotar, o pedido fica marcado nesta aba para nunca ir e para tentar anotar de novo.
 async function cancelar(id,guarda,requisicao){
  fila.delete(id);
- if(!await retirarAutorizacao(guarda,requisicao)){aCancelar.set(id,requisicao);return {anotado:false,livre:false};}
- aCancelar.delete(id);
- const situacao=await liberarSeNaoGravada(id,guarda,requisicao);
+ const confirmacao=await confirmacaoDe(guarda);
+ if(!await retirarAutorizacao(guarda,requisicao)){aCancelar.set(id,requisicao);vetar(guarda.endereco);return {anotado:false,livre:false};}
+ aCancelar.delete(id);await soltarVeto(guarda.endereco);
+ const situacao=await liberarSeNaoGravada(id,guarda,requisicao,confirmacao);
  // Sem resposta agora: a conferência fica pendente e não depende da fila de envio.
- if(situacao===false)aConferir.set(id,requisicao);else aConferir.delete(id);
+ if(situacao===false)aConferir.set(id,{requisicao,confirmacao});else aConferir.delete(id);
  return {anotado:true,livre:situacao==='livre'};
 }
 // O que fazer com um envio confirmado que falhou. Vale para o primeiro envio e para cada nova tentativa.
@@ -557,14 +587,14 @@ async function reenviarFila(){
   // Primeiro os cancelamentos que ainda não puderam ser anotados.
   for(const [id,requisicao] of [...aCancelar]){
    const endereco=enderecoLocal(escopo,id);
-   await reservarLocal(endereco,async armazenamento=>{if(a===authSeq&&await retirarAutorizacao({armazenamento,endereco,chave},requisicao)){aCancelar.delete(id);aConferir.set(id,requisicao);}}).catch(()=>{});
+   await reservarLocal(endereco,async armazenamento=>{if(a===authSeq&&await retirarAutorizacao({armazenamento,endereco,chave},requisicao)){aCancelar.delete(id);await soltarVeto(endereco);aConferir.set(id,{requisicao,confirmacao:await confirmacaoDe({armazenamento,endereco,chave})});}}).catch(()=>{});
   }
   // Cancelamento pendente tem prioridade: enquanto existir, a ficha não vai por nenhum caminho.
   for(const id of aCancelar.keys())fila.delete(id);
   if(entradaVencida)return;
-  for(const [id,requisicao] of [...aConferir]){
+  for(const [id,{requisicao,confirmacao}] of [...aConferir]){
    const endereco=enderecoLocal(escopo,id);
-   await reservarLocal(endereco,async armazenamento=>{if(a===authSeq&&await liberarSeNaoGravada(id,{armazenamento,endereco,chave},requisicao)){aConferir.delete(id);if(atual===id&&localAddress===endereco)aplicarTrava();}}).catch(()=>{});
+   await reservarLocal(endereco,async armazenamento=>{if(a===authSeq&&await liberarSeNaoGravada(id,{armazenamento,endereco,chave},requisicao,confirmacao)){aConferir.delete(id);if(atual===id&&localAddress===endereco)aplicarTrava();}}).catch(()=>{});
   }
   for(const [id,pedido] of [...fila]){
    const endereco=enderecoLocal(escopo,id),path='planilhas/'+encodeURIComponent(id);
@@ -589,15 +619,18 @@ async function reenviarFila(){
       if(anulado(id,endereco,requisicao,marca)){await desistir();return;}
       const data={dados:copia.dados,versao:copia.versao,manifesto_hash:copia.manifesto_hash,requisicao};
       const resumo=await resumoDe(data);
-      if(anulado(id,endereco,requisicao,marca)){await desistir();return;}
+      if(await vetado(endereco)||anulado(id,endereco,requisicao,marca)){await desistir();return;}
+      if(!gravaAnotacao())return;
       const preparado=await conferirPreparacao(await apiComPrazo(path+'/enviar','POST',{...data,preparar_assinatura:true}),id,data,resumo);
       // Depois de cada espera: ainda é a mesma sessão e a ficha continua na fila?
       if(a!==authSeq||fila.get(id)!==pedido)return;
       if(!preparado.repeticao){
        if(preparado.modo!=='interno'){await cancelar(id,guarda,requisicao);msg('Esta ficha precisa da sua assinatura. Abra e envie de novo.');return;}
-       if(!registro.incerto)registro=await regravar(guarda,registro,copia,{incerto:true});
+       // A regravação é também a prova de que o aparelho grava.
+       registro=await regravar(guarda,registro,copia,{incerto:true});
        if(a!==authSeq||fila.get(id)!==pedido)return;
-       if(anulado(id,endereco,requisicao,marca)){await desistir();return;}
+       if(await vetado(endereco)||anulado(id,endereco,requisicao,marca)){await desistir();return;}
+       if(a!==authSeq||fila.get(id)!==pedido||!gravaAnotacao())return;
        conferirGravada(await apiComPrazo(path+'/enviar','POST',data),'enviada',id,data,resumo);
       }
       fila.delete(id);
@@ -720,7 +753,8 @@ async function acao(tipo){
 }
 async function salvarRemoto(id,path,data,armazenamento){
  await guardarLocal(data,armazenamento);
- return conferirGravada(await apiComPrazo(path,'PUT',data),'rascunho',id,data);
+ const resumo=await resumoDe(data);
+ return conferirGravada(await apiComPrazo(path,'PUT',data),'rascunho',id,data,resumo);
 }
 async function enviarFicha(id,path,data,armazenamento,marca){
  const fingerprint=JSON.stringify(data);
@@ -730,23 +764,26 @@ async function enviarFicha(id,path,data,armazenamento,marca){
  data.requisicao=envioPendente.requisicao;
  // A confirmação é anotada antes de falar com o servidor: fechar a página no meio não perde o envio.
  // Com assinatura individual não há envio automático, então nada é anotado.
- fila.delete(id);
+ fila.delete(id);aConferir.delete(id);
+ // Cada confirmação tem identificação própria.
+ const confirmacao=crypto.randomUUID();
  // O cancelamento anterior só sai depois que a confirmação nova está gravada.
- if(!local.incerto)await guardarLocal({...data,naFila:!assinaturaIndividual,edicao:marca},armazenamento);
- else if(!assinaturaIndividual){
+ if(!local.incerto)await guardarLocal({...data,naFila:!assinaturaIndividual,edicao:marca,confirmacao},armazenamento);
+ else{
   // Repetição de um envio em dúvida: a confirmação de agora volta a autorizar a cópia.
   const guarda={armazenamento,endereco:localAddress,chave:localKey},{registro,copia}=await lerGuardado(guarda);
   if(copia?.requisicao!==data.requisicao)throw conflitoLocal();
-  if(!copia.naFila||(copia.edicao??null)!==marca)await regravar(guarda,registro,{...copia,edicao:marca},{naFila:true});
+  await regravar(guarda,registro,{...copia,edicao:marca,confirmacao},{naFila:!assinaturaIndividual});
  }
- aCancelar.delete(id);limparCancelado(localAddress,data.requisicao);marcaConfirmada.set(id,marca);
+ aCancelar.delete(id);await soltarVeto(localAddress);limparCancelado(localAddress,data.requisicao);marcaConfirmada.set(id,marca);
  const resumo=await resumoDe(data),endereco=localAddress;
- const conferirConfirmacao=()=>{if(anulado(id,endereco,data.requisicao,marca))throw Object.assign(Error('A ficha foi alterada depois da confirmação: nada foi enviado. Confira e envie de novo.'),{anulado:true});};
- conferirConfirmacao();
+ // A consulta às travas vem antes: depois dela não há mais espera até a chamada.
+ const conferirConfirmacao=async()=>{if(await vetado(endereco)||anulado(id,endereco,data.requisicao,marca))throw Object.assign(Error('A ficha foi alterada depois da confirmação: nada foi enviado. Feche outras abas desta ficha, confira e envie de novo.'),{anulado:true});};
+ await conferirConfirmacao();
  const preparado=await conferirPreparacao(await apiComPrazo(path+'/enviar','POST',{...data,preparar_assinatura:true}),id,data,resumo);
  if(preparado.repeticao)return preparado;
  if(preparado.modo==='individual'){
-  if(!assinaturaIndividual&&!local.incerto)await guardarLocal({...data,naFila:false},armazenamento);
+  if(!assinaturaIndividual&&!local.incerto)await guardarLocal({...data,naFila:false,edicao:marca,confirmacao},armazenamento);
   const par=await lerPar(localScope);
   if(!confirm('Assinar individualmente a nota '+notaFmt(preparado.nota)+' calculada pelo servidor? A ficha será bloqueada.'))return;
   data.prova=await assinarDesafio(par,preparado);
@@ -757,7 +794,7 @@ async function enviarFicha(id,path,data,armazenamento,marca){
   local={...await armazenamento.trocar(local.revisao,local.raw,{incerto:true}),legado:null};
  }
  estadoLocal('Enviando. A ficha fica guardada neste aparelho até o servidor confirmar.');
- conferirConfirmacao();
+ await conferirConfirmacao();
  return conferirGravada(await apiComPrazo(path+'/enviar','POST',data),'enviada',id,data,resumo);
 }
 $('calcular').onclick=()=>acao('calcular');
