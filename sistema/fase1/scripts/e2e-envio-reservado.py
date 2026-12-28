@@ -147,9 +147,6 @@ async def executar(url, pin, env):
         primeiro = await asyncio.wait_for(confirmacoes.get(), 10)
         await primeiro.accept()
         await asyncio.wait_for(preparado.wait(), 10)
-        await b.locator('#parecer').fill('Edição concorrente')
-        await expect(b.locator('#estadoLocal')).to_contain_text('em uso em outra aba')
-        await sem_escrita(b)
         continuar.set()
         assinatura = await asyncio.wait_for(confirmacoes.get(), 10)
         assert 'Assinar individualmente' in assinatura.message
@@ -157,6 +154,10 @@ async def executar(url, pin, env):
         assert await b.evaluate("""addr=>navigator.locks.request(addr,{ifAvailable:true},lock=>lock===null)""", chave)
         await assinatura.accept()
         await asyncio.wait_for(efetivado.wait(), 10)
+        # Passado o envio final não há volta. Uma edição antes dele cancelaria o envio (TA-25, em ficha-rapida.e2e.mjs).
+        await b.locator('#parecer').fill('Edição concorrente')
+        await expect(b.locator('#estadoLocal')).to_contain_text('em uso em outra aba')
+        await sem_escrita(b)
         assert (await confirmado(0))['planilha']['status'] == 'enviada'
         assert await b.evaluate("""async addr=>(await (await import('/rascunho-local.js')).lerRegistro(addr)).incerto""", chave)
         await a.close(run_before_unload=False)
