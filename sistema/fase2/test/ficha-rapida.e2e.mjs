@@ -89,12 +89,19 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   // Sem internet: a pessoa confirma uma vez; o envio espera e sai sozinho quando a rede volta.
   await ctx.setOffline(true);
   await page.click('#enviar');
-  await page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent));
+  await page.waitForFunction(() => /Quando a internet voltar, toque em Enviar agora/.test(document.querySelector('#msg').textContent));
   assert.equal(await page.locator('#proxima').isVisible(), true);
   // Enquanto o reenvio está em curso, a ficha aberta não aceita alteração: o que vai é o que foi confirmado.
   let soltar; const preso = new Promise(r => { soltar = r; });
   await page.route('**/api/planilhas/*/enviar', async r => { await preso; await r.continue(); });
   await ctx.setOffline(false);
+  // A rede voltar não manda nada: o aviso fica à vista até o toque.
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator('#pendencia').isVisible(), true);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /1 ficha confirmada SEM recebimento do servidor: /);
+  assert.equal(await parecer.inputValue(), ditado);
+  await page.click('#enviarAgora');
   await page.waitForFunction(() => document.querySelector('#campos').disabled, null, { timeout: 10000 });
   // Fala que chega com a ficha travada não muda o texto que está indo.
   await page.evaluate(() => window.__ditado.fala('atrasada'));
@@ -102,6 +109,7 @@ test('Avaliador preenche, envia sem internet e segue para a próxima ficha', asy
   soltar();
   await page.waitForFunction(() => /enviada/.test(document.querySelector('#msg').textContent) || /Nota enviada|conferida/.test(document.body.textContent), null, { timeout: 30000 });
   await page.waitForFunction(() => document.querySelector('#enviar').hidden, null, { timeout: 30000 });
+  await page.locator('#pendencia').waitFor({ state: 'hidden' });
   assert.equal(dialogos.length, 1, dialogos.join(' | '));
   const s = b.esperado.find(x => x.usuario_id === 'a1');
   assert.equal(env.db.prepare('SELECT count(*) n FROM registro_enviado WHERE escala_id IN (SELECT id FROM escala WHERE usuario_id=?)').get(s.usuario_id).n, 1);
@@ -145,13 +153,34 @@ test('TA-01: o envio que esperava a internet segue depois de fechar a página', 
   await preencherSemErro(page);
   await derrubarEnvio(page);
   await page.click('#enviar');
-  await page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent));
+  await page.waitForFunction(() => /Quando a internet voltar, toque em Enviar agora/.test(document.querySelector('#msg').textContent));
   await page.reload();
   await page.unroute('**/api/planilhas/*/enviar');
   assert.equal(enviadas(), 0);
   await entrar();
+  await tentarAgora(page);
   await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
   assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('Ficha pendente: nada sai sozinho; a entrada seguinte mostra o aviso e o toque envia', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.reload();
+  await page.unroute('**/api/planilhas/*/enviar');
+  await entrar();
+  await page.locator('#pendencia').waitFor();
+  await page.screenshot({ path: join(EVID, 'ficha-pendente.png') });
+  for (let i = 0; i < 4; i++) { await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(300); }
+  assert.equal(enviadas(), 0, 'sem toque, nada vai');
+  await page.click('#enviarAgora');
+  await esperarMsg(page, /Ficha enviada|ficha enviada/);
+  assert.equal(enviadas(), 1);
+  await page.locator('#pendencia').waitFor({ state: 'hidden' });
   assert.deepEqual(erros, []);
 });
 
@@ -160,13 +189,13 @@ test('TA-01: ficha alterada depois de entrar na fila não é enviada sozinha', a
   await preencherSemErro(page);
   await derrubarEnvio(page);
   await page.click('#enviar');
-  await page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent));
+  await page.waitForFunction(() => /Quando a internet voltar, toque em Enviar agora/.test(document.querySelector('#msg').textContent));
   await page.fill('#parecer', 'Mudei de ideia.');
   await page.waitForFunction(() => /Salvo neste aparelho/.test(document.querySelector('#estadoLocal').textContent));
   await page.reload();
   await page.unroute('**/api/planilhas/*/enviar');
   await entrar();
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await tentarAgora(page);
   await page.waitForTimeout(1500);
   assert.equal(enviadas(), 0);
   assert.deepEqual(erros, []);
@@ -177,16 +206,29 @@ test('TA-01: a rede que cai no envio final também não perde o envio ao fechar 
   await preencherSemErro(page);
   await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : r.abort());
   await page.click('#enviar');
-  await page.waitForFunction(() => /ele segue quando você entrar de novo/.test(document.querySelector('#msg').textContent));
+  await page.waitForFunction(() => /a ficha continua guardada neste aparelho/.test(document.querySelector('#msg').textContent));
   await page.reload();
   await page.unroute('**/api/planilhas/*/enviar');
   await entrar();
+  await tentarAgora(page);
   await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
   assert.equal(enviadas(), 1);
   assert.deepEqual(erros, []);
 });
 
-const esperarFila = page => page.waitForFunction(() => /será feito sozinho quando a internet voltar/.test(document.querySelector('#msg').textContent), null, { timeout: 45000 });
+// Toque em "Enviar agora". Primeiro um ciclo automático (cancela e confere); sem ficha pendente, não há o que tocar.
+async function tentarAgora(page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const botao = page.locator('#enviarAgora');
+  if (!await botao.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) return;
+  for (let i = 0; i < 20; i++) {
+    if (!await botao.isVisible()) return;
+    await botao.click().catch(() => {});
+    if (!/Aguarde um instante/.test(await page.locator('#msg').textContent())) return;
+    await page.waitForTimeout(150);
+  }
+}
+const esperarFila = page => page.waitForFunction(() => /Quando a internet voltar, toque em Enviar agora/.test(document.querySelector('#msg').textContent), null, { timeout: 45000 });
 
 test('TA-05: salvar rascunho sem rede não tira da fila o envio confirmado', async t => {
   const { page, erros, enviadas } = await abrirCorrecao(t);
@@ -196,9 +238,9 @@ test('TA-05: salvar rascunho sem rede não tira da fila o envio confirmado', asy
   await page.click('#enviar');
   await esperarFila(page);
   await page.click('#salvar');
-  assert.match(await page.locator('#msg').textContent(), /já está esperando a internet/);
+  assert.match(await page.locator('#msg').textContent(), /já está confirmada e aguardando envio/);
   await page.unroute('**/api/planilhas/*/enviar');
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await tentarAgora(page);
   await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
   assert.equal(enviadas(), 1);
   assert.deepEqual(erros, []);
@@ -229,7 +271,7 @@ test('TA-07: rede que não responde não trava a tela nem as outras fichas', asy
   const tentativas = soltos.length;
   // A mensagem aparece antes de a tela terminar o envio que falhou: só depois o reenvio pode começar.
   await page.waitForFunction(() => !document.querySelector('#campos').disabled);
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await tentarAgora(page);
   for (const fim = Date.now() + 10000; soltos.length === tentativas && Date.now() < fim;) await page.waitForTimeout(50);
   assert.ok(soltos.length > tentativas, 'o reenvio começou e está preso');
   assert.equal(await page.evaluate(() => document.querySelector('#campos').disabled), true, 'a ficha que está indo fica parada');
@@ -332,7 +374,7 @@ test('TA-13: calcular durante o reenvio não destrava a ficha que está indo', a
   let soltar; const preso = new Promise(r => { soltar = r; });
   let presos = 0;
   await page.route('**/api/planilhas/*/enviar', async r => { presos++; await preso; await r.continue(); });
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await tentarAgora(page);
   for (const fim = Date.now() + 10000; !presos && Date.now() < fim;) await page.waitForTimeout(50);
   await page.click('#calcular');
   await page.waitForTimeout(800);
@@ -354,6 +396,7 @@ test('TA-14: fechar a página no meio da transmissão não perde o envio confirm
   await page.unroute('**/api/planilhas/*/enviar');
   assert.equal(enviadas(), 0);
   await entrar();
+  await tentarAgora(page);
   await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
   assert.equal(enviadas(), 1);
   assert.deepEqual(erros, []);
@@ -368,6 +411,7 @@ test('TA-14: envio recusado pelo servidor não é repetido sozinho na entrada se
   await page.reload();
   await page.unroute('**/api/planilhas/*/enviar');
   await entrar();
+  await tentarAgora(page);
   await page.waitForTimeout(1500);
   assert.equal(enviadas(), 0);
   assert.deepEqual(erros, []);
@@ -386,7 +430,7 @@ test('TA-15: a fila volta quando a lista falha na entrada e responde depois', as
   await page.click('#login form button');
   await page.waitForFunction(() => /Sem comunicação/.test(document.querySelector('#msg').textContent));
   await page.unroute('**/api/planilhas');
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await tentarAgora(page);
   await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 8000 });
   assert.equal(enviadas(), 1);
   assert.deepEqual(erros, []);
@@ -402,7 +446,7 @@ test('TA-15: ficha alterada antes de a lista voltar não é enviada sozinha', as
   await page.waitForFunction(() => !document.querySelector('#campos').disabled);
   await page.fill('#parecer', 'Mudei de ideia.');
   await page.unroute('**/api/planilhas/*/enviar');
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await tentarAgora(page);
   await page.waitForTimeout(1500);
   assert.equal(enviadas(), 0, id + String(abrir));
   assert.deepEqual(erros, []);
@@ -421,7 +465,7 @@ test('TA-16: resposta atrasada da sessão anterior não redesenha a lista de out
   // A última consulta do tablado do reenvio fica presa (é a segunda depois do envio).
   let consultas = 0, soltar; const preso = new Promise(r => { soltar = r; });
   await page.route('**/api/fase2/agora', async r => { if (++consultas === 2) { const resposta = await r.fetch(); await preso; return r.fulfill({ response: resposta }); } return r.continue(); });
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.click('#enviarAgora');
   for (const fim = Date.now() + 10000; consultas < 2 && Date.now() < fim;) await page.waitForTimeout(50);
   assert.equal(enviadas(), 1);
   await page.click('#sair');
@@ -497,8 +541,7 @@ const RESPOSTAS = {
 };
 const ETAPAS = { 'na preparação': r => !!r.postDataJSON().preparar_assinatura, 'no envio final': r => !r.postDataJSON().preparar_assinatura };
 // Volta a tentar já, sem esperar o intervalo que a tela respeita depois de um servidor com defeito.
-const tentarAgora = page => page.evaluate(() => { const agora = Date.now.bind(Date); Date.now = () => agora() + 3600000; window.dispatchEvent(new Event('online')); });
-const naFila = page => page.locator('#lista button[aria-current=true] .situacao').textContent().then(x => x === 'aguardando internet');
+const naFila = page => page.locator('#lista button[aria-current=true] .situacao').textContent().then(x => x === 'aguardando envio');
 const travada = page => page.evaluate(() => document.querySelector('#campos').disabled);
 for (const [etapa, daEtapa] of Object.entries(ETAPAS)) for (const [nome, caso] of Object.entries(RESPOSTAS)) {
   if (caso.grava && etapa === 'na preparação') continue;
@@ -529,13 +572,13 @@ for (const [etapa, daEtapa] of Object.entries(ETAPAS)) for (const [nome, caso] o
           assert.equal(enviadas(), 1);
         }
       } else {
-        assert.match(msg, /segue|será feito sozinho|tentado de novo/);
+        assert.match(msg, /Enviar agora|continua guardada/);
         assert.equal(await naFila(page), true, 'confirmada fica esperando');
         assert.equal(enviadas(), caso.grava ? 1 : 0);
         // Na dúvida sobre o que chegou, a ficha não muda.
         if (etapa === 'no envio final') assert.equal(await travada(page), true);
-        if (fechando) { await page.reload(); await entrar(); }
-        else if (caso.entrarDeNovo) { await tentarAgora(page); await page.waitForTimeout(800); assert.equal(enviadas(), 0, 'sem entrada válida não insiste'); await page.click('#sair'); await entrar(); }
+        if (fechando) { await page.reload(); await entrar(); if (!caso.grava) await tentarAgora(page); }
+        else if (caso.entrarDeNovo) { await tentarAgora(page); await page.waitForTimeout(800); assert.equal(enviadas(), 0, 'sem entrada válida não insiste'); await page.click('#sair'); await entrar(); await tentarAgora(page); }
         else await tentarAgora(page);
         // Se já tinha chegado e a página foi fechada, a entrada seguinte só mostra a ficha como enviada.
         if (caso.grava && fechando) await page.locator('#lista button .situacao[data-status=enviada]').waitFor();
@@ -553,7 +596,7 @@ test('Envio: servidor com defeito é tentado de novo sem insistir a cada instant
   let pedidos = 0;
   await page.route('**/api/planilhas/*/enviar', r => { pedidos++; return json(429, { erro: 'muitas tentativas' })(r); });
   await page.click('#enviar');
-  await page.waitForFunction(() => /tentado de novo/.test(document.querySelector('#msg').textContent) && !document.querySelector('#salvar').disabled);
+  await page.waitForFunction(() => /tentar de novo/.test(document.querySelector('#msg').textContent) && !document.querySelector('#salvar').disabled);
   for (let i = 0; i < 4; i++) { await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(150); }
   assert.equal(pedidos, 1);
   await tentarAgora(page);
@@ -575,6 +618,7 @@ test('Envio: recusa sem conseguir conferir a ficha mantém a trava até reabrir 
   falhar = false;
   await page.reload();
   await entrar();
+  await tentarAgora(page);
   await page.waitForTimeout(800);
   assert.equal(enviadas(), 0, 'recusada não é repetida sozinha');
   await abrir();
@@ -607,7 +651,7 @@ test('TA-21: o que uma aba cancelou a outra não manda', async t => {
   await outra.goto(env.base + '/');
   for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await outra.fill(`#login input[name=${n}]`, v);
   await outra.click('#login form button');
-  await outra.locator('#lista button .situacao', { hasText: 'aguardando internet' }).waitFor();
+  await outra.locator('#lista button .situacao', { hasText: 'aguardando envio' }).waitFor();
   await page.unroute('**/api/planilhas/*/enviar');
   await page.route('**/api/planilhas/*/enviar', recusar);
   await tentarAgora(page);
@@ -679,7 +723,7 @@ for (const [n, etapa, depois] of [[1, 'na confirmação', 0], [2, 'antes do envi
     await page.click('#enviar');
     await esperarMsg(page, n === 3 ? /ficha enviada/ : /sem espaço/);
     assert.equal(enviadas(), n === 3 ? 1 : 0);
-    await page.reload(); await entrar(); await page.waitForTimeout(2000);
+    await page.reload(); await entrar(); await tentarAgora(page); await page.waitForTimeout(2000);
     assert.equal(enviadas(), depois, 'só o que ficou autorizado vai');
     assert.deepEqual(erros, []);
   });
@@ -926,7 +970,7 @@ test('TA-31: cancelamento que uma aba não consegue gravar também segura as out
   await outra.goto(env.base + '/');
   for (const [n, v] of [['evento', 'demo'], ['login', 'a1'], ['pin', pins[0]]]) await outra.fill(`#login input[name=${n}]`, v);
   await outra.click('#login form button');
-  await outra.locator('#lista button .situacao', { hasText: 'aguardando internet' }).waitFor();
+  await outra.locator('#lista button .situacao', { hasText: 'aguardando envio' }).waitFor();
   await page.unroute('**/api/planilhas/*/enviar');
   await page.route('**/api/planilhas/*/enviar', async r => { if (r.request().postDataJSON().preparar_assinatura) return r.continue(); await falharGravacao(page); await semAnotacaoAParte(page); return recusar(r); });
   await tentarAgora(page);

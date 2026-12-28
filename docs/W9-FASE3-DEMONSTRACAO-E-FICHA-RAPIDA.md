@@ -11,15 +11,15 @@ Escolha do Will em 25/12/2026, depois do parecer de qualidade. Entra sobre o des
 - O que falta aparece no próprio item antes de enviar.
 - A nota se calcula sozinha, coberta, e há o botão "Próxima ficha".
 - A lista começa por quem está dançando (`GET /api/fase2/agora`, só para avaliador, só as próprias fichas).
-- Sem internet, o envio espera e sai sozinho quando a rede volta, com a mesma requisição (não duplica).
-- A confirmação do envio é anotada no aparelho antes de falar com o servidor. Fechar a página no meio, ou a lista falhar na entrada, não perde o envio. Só a recusa do servidor cancela um envio confirmado; quando ele mostra que a ficha não foi gravada, ela volta a aceitar alteração. Sessão vencida espera entrar de novo; servidor com defeito é tentado de novo, cada vez mais espaçado (até 2 minutos).
-- O que autoriza um envio automático é só a anotação gravada no aparelho. A aba lembra apenas quais fichas olhar; o que vai é o que está gravado, lido com a ficha reservada, então outra aba não manda o que já foi cancelado. Recusa e alteração da ficha retiram a anotação; se o banco do aparelho não aceitar a gravação, o cancelamento é anotado à parte, e sem nenhuma das duas a tela avisa para não fechar a página. O intervalo entre tentativas é de cada aba e recomeça ao entrar de novo.
-- Só vale como recebimento a resposta que identifica a ficha e a versão seguinte (número inteiro) e comprova o conteúdo mandado, pelo resumo dele, também no rascunho; no envio, ainda o pedido, a assinatura e a data. Qualquer outra mantém a cópia e é tentada de novo.
+- Sem internet, a ficha confirmada fica guardada e só vai no toque em "Enviar agora", com a mesma requisição (não duplica). Um aviso no topo lista as fichas sem recebimento do servidor. Nada é enviado sozinho (escolha do Will em 28/12/2026).
+- A confirmação do envio é anotada no aparelho antes de falar com o servidor. Fechar a página no meio, ou a lista falhar na entrada, não perde o envio. Só a recusa do servidor cancela um envio confirmado; quando ele mostra que a ficha não foi gravada, ela volta a aceitar alteração. Sessão vencida pede entrar de novo; servidor com defeito mantém a ficha para um novo toque.
+- O que autoriza um envio da fila é só a anotação gravada no aparelho. A aba lembra apenas quais fichas olhar; o que vai é o que está gravado, lido com a ficha reservada, então outra aba não manda o que já foi cancelado. Recusa e alteração da ficha retiram a anotação; se o banco do aparelho não aceitar a gravação, o cancelamento é anotado à parte, e sem nenhuma das duas a tela avisa para não fechar a página. O ciclo automático só cancela e confere; nunca manda.
+- Só vale como recebimento a resposta que identifica a ficha e a versão seguinte (número inteiro) e comprova o conteúdo mandado, pelo resumo dele, também no rascunho; no envio, ainda o pedido, a assinatura e a data. Qualquer outra mantém a cópia e a ficha continua pendente.
 - Toda alteração troca na hora, sem esperar a gravação da cópia, uma marca da ficha que todas as abas leem. A confirmação só vale enquanto a marca for a mesma de quando foi feita; ela é conferida antes da preparação e logo antes do envio final, que é o ponto sem volta.
 - A consulta só destrava a ficha se vier completa: itens da ficha guardada, regra do quesito de quem avalia e situação coerente com a integridade.
-- O que uma aba não consegue gravar (marca de alteração ou cancelamento) ela segura com uma trava do navegador. As outras abas veem a trava e não enviam. A aba também não reenvia sozinha se o aparelho não aceitar gravação.
+- O que uma aba não consegue gravar (marca de alteração ou cancelamento) ela segura com uma trava do navegador. As outras abas veem a trava e não enviam. A fila também não envia se o aparelho não aceitar gravação.
 - Cada confirmação tem identificação própria: uma conferência antiga não mexe numa confirmação nova.
-- Enquanto uma ficha é reenviada ela fica parada (não calcula, não salva, não muda). As outras continuam livres.
+- Enquanto uma ficha é enviada pela fila ela fica parada (não calcula, não salva, não muda). As outras continuam livres.
 - Ficha travada por envio em dúvida tem o botão "Conferir situação do envio". Ele só consulta o servidor: não autoriza de novo o que foi cancelado.
 - Com uma ficha aberta, o topo tem "Recolher a lista", que dá mais altura à planilha no tablet.
 
@@ -27,13 +27,13 @@ Escolha do Will em 25/12/2026, depois do parecer de qualidade. Entra sobre o des
 
 | Estado | Onde está anotado | Sai daqui quando |
 |---|---|---|
-| Confirmado | cópia com `naFila` e a marca da confirmação | o envio final é chamado, a ficha muda, o servidor recusa |
+| Confirmado | cópia com `naFila` e a marca da confirmação | o toque em "Enviar agora" chama o envio final, a ficha muda, o servidor recusa |
 | Cancelamento pendente | só nesta aba, quando o aparelho não grava nada | o cancelamento é gravado, ou a pessoa confirma ou salva de novo e a gravação dá certo |
 | Em envio | ficha reservada | o servidor responde ou o prazo acaba |
 | Em dúvida | cópia marcada `incerto`, gravada antes do envio final | recibo válido, ou consulta completa mostrando que a ficha não foi enviada |
 | Recebido | servidor; a cópia é apagada | fim |
 
-Enquanto há cancelamento pendente, nenhum caminho reenvia: nem a fila, nem "Salvar rascunho", nem a entrada seguinte na mesma aba. A conferência depois de um cancelamento não depende da fila e é repetida até haver resposta.
+Enquanto há cancelamento pendente, nenhum caminho envia o pedido cancelado: nem a fila, nem "Salvar rascunho", nem a entrada seguinte na mesma aba. A conferência depois de um cancelamento não depende da fila e é repetida até haver resposta.
 
 Ficha sem erro, em toques: cerca de 16 na Correção e 27 na Harmonia antes; 4 agora (zero erro, um trecho de parecer, enviar, confirmar).
 
@@ -41,9 +41,9 @@ Limites conhecidos:
 
 - Os trechos prontos precisam do aval da comissão antes de uso oficial.
 - "Falar" usa o serviço de voz do navegador: precisa de internet e o áudio passa pelo fornecedor do navegador.
-- O envio em espera fica anotado no rascunho cifrado. Se a página for fechada, ele só segue depois que a mesma pessoa entrar de novo no mesmo aparelho. Não vale para assinatura individual.
+- O envio em espera fica anotado no rascunho cifrado. Se a página for fechada, a mesma pessoa precisa entrar de novo no mesmo aparelho e tocar em "Enviar agora". Se esquecer de tocar, a ficha não chega. Não vale para assinatura individual.
 - Depois de chamado o envio final, uma alteração não o desfaz. Se o servidor recebeu, a ficha fica enviada com o conteúdo confirmado.
-- Se o aparelho não aceitar gravar o cancelamento e a aba for fechada, a trava se solta e nada fica anotado. Se depois o aparelho voltar a gravar, o envio confirmado é tentado de novo e o servidor decide. Fechar isso exigiria registrar o cancelamento no servidor.
+- Se o aparelho não aceitar gravar o cancelamento e a aba for fechada, a trava se solta e nada fica anotado. Se depois o aparelho voltar a gravar, a ficha volta a aparecer no aviso e um toque em "Enviar agora" manda o conteúdo confirmado antes. Fechar isso exigiria registrar o cancelamento no servidor.
 - Depois de um envio final sem resposta, "Conferir situação do envio" pode destravar antes de um pedido atrasado chegar ao servidor. Se ele chegar depois, grava o conteúdo que foi confirmado.
 - "Próxima ficha" segue o tablado; a ordem sorteada ainda não alimenta essa lista.
 
