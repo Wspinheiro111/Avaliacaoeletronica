@@ -209,7 +209,8 @@ jobs:
 
   fase2:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A suíte de navegador da ficha rápida passa de 13 min sozinha.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: sistema/fase2

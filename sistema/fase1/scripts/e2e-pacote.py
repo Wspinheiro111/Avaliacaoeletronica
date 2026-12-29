@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='w9-offline-e2e-') as td:
             page.wait_for_function('navigator.serviceWorker.controller !== null')
             def login():
                 page.locator('#form [name=login]').fill('a1');page.locator('#form [name=pin]').fill(pins[0]);page.locator('#form button').click();expect(page.locator('#lista button').first).to_be_visible()
-            login();phrase='frase longa apenas para teste offline';page.locator('#formPacote [name=frase]').fill(phrase);page.locator('#formPacote button').click();expect(page.locator('#estadoOffline')).to_contain_text('fichas cifradas');page.locator('#sair').click();expect(page.locator('#login')).to_be_visible();context.set_offline(True);page.close();page=context.new_page();page.goto(url);page.locator('#formOffline input').fill(phrase);page.locator('#formOffline button').click();expect(page.locator('#usuario')).to_contain_text('NÃO autenticado');page.locator('#lista button').first.click();expect(page.locator('#ficha')).to_be_visible();expect(page.locator('#enviar')).to_be_disabled();page.locator('#parecer').fill('Rascunho de contingência');page.locator('#salvarLocal').click();expect(page.locator('#estadoLocal')).to_contain_text('Cópia cifrada');page.once('dialog',lambda d:d.accept());page.locator('#sair').click();context.set_offline(False);login();page.once('dialog',lambda d:d.accept());page.locator('#lista button').first.click();expect(page.locator('#parecer')).to_have_value('Rascunho de contingência')
+            login();phrase='frase longa apenas para teste offline';page.locator('#maisOpcoes>summary').click();page.locator('#formPacote [name=frase]').fill(phrase);page.locator('#formPacote button').click();expect(page.locator('#estadoOffline')).to_contain_text('fichas cifradas');page.locator('#sair').click();expect(page.locator('#login')).to_be_visible();context.set_offline(True);page.close();page=context.new_page();page.goto(url);page.locator('#formOffline input').fill(phrase);page.locator('#formOffline button').click();expect(page.locator('#usuario')).to_contain_text('NÃO autenticado');page.locator('#lista button').first.click();expect(page.locator('#ficha')).to_be_visible();expect(page.locator('#enviar')).to_be_disabled();page.locator('#parecer').fill('Rascunho de contingência');page.locator('#salvarLocal').click();expect(page.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho');page.once('dialog',lambda d:d.accept());page.locator('#sair').click();context.set_offline(False);login();page.once('dialog',lambda d:d.accept());page.locator('#lista button').first.click();expect(page.locator('#parecer')).to_have_value('Rascunho de contingência')
             page.locator('.estado').select_option('zero')
             def lose_commit_response(route):
                 if route.request.post_data_json.get('preparar_assinatura'):
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='w9-offline-e2e-') as td:
             page.route('**/api/planilhas/*/enviar',lose_commit_response)
             page.once('dialog',lambda d:d.accept())
             page.locator('#enviar').click()
-            expect(page.locator('#msg')).to_contain_text('Cópia cifrada preservada')
+            expect(page.locator('#msg')).to_contain_text('A ficha continua guardada neste aparelho')
             page.unroute('**/api/planilhas/*/enviar')
             page.once('dialog',lambda d:d.accept())
             page.locator('#sair').click()
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='w9-offline-e2e-') as td:
             login()
             page.locator('#lista button').first.click()
             expect(page.locator('#nota')).to_contain_text('Nota enviada')
-            expect(page.locator('#estadoLocal')).to_contain_text('Dados confirmados pelo servidor')
+            expect(page.locator('#estadoLocal')).to_contain_text('Recebido pelo servidor')
             assert page.evaluate("""async ()=>{
               const db=await new Promise(resolve=>{
                 const req=indexedDB.open('w9-rascunhos');

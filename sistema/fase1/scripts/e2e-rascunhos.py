@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         ficha(first)
         conteudo = '33 caracteres persistidos antes do SIGKILL'
         first.locator('#parecer').press_sequentially(conteudo)
-        expect(first.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        expect(first.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
         assert first.evaluate("""async texto => {
           const db=await new Promise(resolve=>{
             const req=indexedDB.open('w9-rascunhos');
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         anterior = snapshot(first)
         assert len(anterior) == 1 and anterior[0]['raw']
         first.locator('#parecer').fill('alteração A')
-        expect(first.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        expect(first.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
         vencedora = snapshot(first)
         assert len(vencedora) == 1 and vencedora[0]['raw']
         assert vencedora[0]['revisao'] != anterior[0]['revisao']
@@ -190,7 +190,7 @@ with tempfile.TemporaryDirectory(prefix='w9-drafts-') as td, sync_playwright() a
         finally:
             reopen.evaluate("window.w9RestorePut()")
         reopen.locator('#salvarLocal').click()
-        expect(reopen.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+        expect(reopen.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
         assert snapshot(reopen) != saved
         ultima = context.new_page()
         login(ultima)

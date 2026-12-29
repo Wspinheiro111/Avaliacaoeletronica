@@ -89,5 +89,5 @@ function lateral() {
         h('button', { type: 'button', class: 'sec', onclick: () => baixar(v, 'documentos').catch(e => { mensagem = { tipo: 'erro', texto: e.message }; desenhar(); }) }, '⤓')))
         : h('div', { class: 'muted' }, 'Nenhum envio.'),
       it.decidido_em ? h('div', {}, h('span', {}, (it.situacao === 'aprovado' ? 'Aprovado' : 'Decidido') + ' por ' + (it.decidido_por ?? '—')), h('b', {}, dataHora(it.decidido_em))) : null,
-      h('p', { class: 'muted' }, 'Cada versão fica guardada com sua impressão digital (sha256). Nada é apagado.')));
+      h('p', { class: 'muted' }, 'Cada versão fica guardada com um código de conferência. Nada é apagado.')));
 }

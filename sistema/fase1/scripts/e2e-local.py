@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix='w9-e2e-') as td:
                     page.locator('#parecer').fill('Cópia offline privada')
                     page.context.set_offline(True)
                     page.locator('#salvarLocal').click()
-                    expect(page.locator('#estadoLocal')).to_contain_text('Cópia cifrada')
+                    expect(page.locator('#estadoLocal')).to_contain_text('Salvo neste aparelho')
                     assert page.evaluate("Object.values(localStorage).every(x=>!x.includes('Cópia offline privada'))")
                     page.context.set_offline(False)
                     page.once('dialog',lambda d:d.accept());page.locator('#sair').click()
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='w9-e2e-') as td:
                 if width==1024:
                     cards=page.locator('.criterio-complementar');expect(cards).to_have_count(11)
                     for n in range(11):cards.nth(n).locator('.estado').select_option('zero')
-                    card=cards.nth(1);card.get_by_role('button',name='Adicionar ocorrência').click();card.locator('.peso').select_option('0.01');card.locator('.instrumento').fill('Violão');card.locator('.parte').fill('2');card.locator('.compasso').fill('12');card.locator('.descritivo').fill('Acorde trocado');page.locator('#parecer').fill('Parecer musical');page.locator('#salvar').click();expect(page.locator('#msg')).to_contain_text('Rascunho salvo');page.locator('#lista button').first.click();expect(page.locator('#parecer')).to_have_value('Parecer musical');send();expect(page.locator('#nota')).to_contain_text('0,990')
+                    card=cards.nth(1);card.get_by_role('button',name='Descontar 0,01').click();card.locator('.instrumento').fill('Violão');card.locator('.parte').fill('2');card.locator('.compasso').fill('12');card.locator('.descritivo').fill('Acorde trocado');page.locator('#parecer').fill('Parecer musical');page.locator('#salvar').click();expect(page.locator('#msg')).to_contain_text('Rascunho salvo');page.locator('#lista button').first.click();expect(page.locator('#parecer')).to_have_value('Parecer musical');send();expect(page.locator('#nota')).to_contain_text('0,990')
                 else:expect(page.locator('#enviar')).to_be_hidden();expect(page.locator('#nota')).to_contain_text('0,990')
                 # Mesa: a nota de quem avalia começa coberta, só aparece quando a pessoa toca e volta a ficar coberta ao abrir uma ficha.
                 nota=page.locator('#nota');cor=lambda:page.locator('#nota .valor-nota').evaluate('e=>getComputedStyle(e).color')

@@ -189,7 +189,7 @@ if (process.env.W9_PG_TEST_DISPOSABLE !== '1') {
     await misto.salvar(1, { ...misto.ficha, fiscalizacao: misto.ficha.fiscalizacao.map((o, i) => ({ ...o, valor: [.05, .05, .2][i] })) });
     assert.deepEqual(listar().slice(2), [['(0 rows)']]);
     // Ressalva P3-DA23-08: sem o PostgreSQL, ou com erro na consulta, não sai lista nenhuma, nem (0 rows), e o comando manda parar.
-    for (const [env, erro] of [[{ PGHOST: dir }, /connection to server/], [{ PGDATABASE: 'postgres' }, /"w9_avaliacao\.planilha"/]]) {
+    for (const [env, erro] of [[{ PGHOST: '127.0.0.1', PGHOSTADDR: '127.0.0.1', PGPORT: '1' }, /connection to server/], [{ PGDATABASE: 'postgres' }, /"w9_avaliacao\.planilha"/]]) {
       const r = rodar(env); assert.equal(r.status, 1); assert.equal(r.stdout, ''); assert.match(r.stderr, erro); assert.match(r.stderr, /\nPARE AQUI: a lista falhou\. Não faça a volta sem ela\.\n$/);
     }
   });

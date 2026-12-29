@@ -38,3 +38,13 @@ test('O estilo novo vale só na tela; a impressão continua com a folha anterior
     assert.match(blocos[blocos.findIndex(b => b[0] === '@media screen')][1], c.includes('fase2') ? /\[hidden\]\{display:none!important\}/ : /telao-pos/);
   }
 });
+
+test('As letras novas têm nome próprio e a impressão não as usa', () => {
+  const css = ler('fase2/public/fase2.css') + ler('fase3/public/fase3.css');
+  // Declaradas fora dos blocos, valem também no papel: com o nome de sempre, trocariam a letra da impressão.
+  assert.deepEqual([...css.matchAll(/@font-face\{font-family:"([^"]+)"/g)].map(m => m[1]), ['W9 Roboto Slab', 'W9 Roboto']);
+  for (const c of ['fase2/public/fase2.css', 'fase3/public/fase3.css']) {
+    const x = ler(c).replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.doesNotMatch(x.slice(x.indexOf('@media print')), /W9 Roboto/, c);
+  }
+});
