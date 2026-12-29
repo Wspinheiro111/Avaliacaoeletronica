@@ -470,13 +470,17 @@ function conferirPreparacao(r,id,data,resumo){if(r?.repeticao!==undefined)return
 const porPeso=q=>q==='correcao'||q==='harmonia';
 const itemValido=(q,x)=>q==='interpretacao'?typeof x==='string'&&!!x:porPeso(q)?typeof x?.item==='string'&&Array.isArray(x.pesos):typeof x?.nome==='string';
 const regraValida=(q,g)=>q==='interpretacao'?Number.isFinite(g?.tradicionalidadeMax):porPeso(q)?Number.isFinite(g?.maximo):Array.isArray(g?.itens);
-// Cada item da planilha consultada tem de ter a forma que o servidor grava para o quesito.
-const ocorrencia=o=>objeto(o)&&(o.valor===null||Number.isFinite(o.valor));
-const itemGravado=(q,x)=>objeto(x)&&(porPeso(q)||q==='musica'
- ?['pendente','zero','desconto'].includes(x.estado)&&Array.isArray(x.ocorrencias)&&x.ocorrencias.every(ocorrencia)
- :(x.valor===null||Number.isFinite(x.valor))&&typeof x.descritivo==='string');
-const dadosGravados=(q,d,n)=>Array.isArray(d?.itens)&&d.itens.length===n&&d.itens.every(x=>itemGravado(q,x))&&typeof d.parecer==='string'
- &&(q!=='indumentaria'||Array.isArray(d.fiscalizacao)&&d.fiscalizacao.every(ocorrencia));
+// Cada item da planilha consultada tem de ter a forma que o servidor grava para o quesito (src/avaliacao.js e
+// quesitos-complementares.js): todos os campos, e a situação de acordo com as ocorrências.
+const textos=(o,campos)=>campos.every(k=>typeof o[k]==='string');
+const situada=(estado,lista,cada)=>['pendente','zero','desconto'].includes(estado)&&Array.isArray(lista)&&(estado==='desconto')===!!lista.length&&lista.every(o=>objeto(o)&&cada(o));
+const itemGravado=(q,x)=>objeto(x)&&(porPeso(q)?textos(x,['descritivo'])&&situada(x.estado,x.ocorrencias,o=>Number.isFinite(o.valor)&&textos(o,['quem']))
+ :q==='musica'?situada(x.estado,x.ocorrencias,o=>Number.isFinite(o.valor)&&textos(o,['instrumento','parte','compasso','descritivo']))
+ :(x.valor===null||Number.isFinite(x.valor))&&textos(x,['descritivo']));
+const extrasGravados=(q,d)=>q==='harmonia'?Number.isFinite(d.valorizacao)&&textos(d,['justificativaValorizacao'])
+ :q==='interpretacao'?Number.isFinite(d.tradicionalidade)&&textos(d,['descritivoTradicionalidade'])
+ :q==='indumentaria'?situada(d.estadoFiscalizacao,d.fiscalizacao,o=>(o.valor===null||Number.isFinite(o.valor))&&textos(o,['participante','descritivo'])):true;
+const dadosGravados=(q,d,n)=>Array.isArray(d?.itens)&&d.itens.length===n&&d.itens.every(x=>itemGravado(q,x))&&typeof d.parecer==='string'&&extrasGravados(q,d);
 function fichaReconhecida(r,id,copia,q){
  const n=copia?.dados?.itens?.length;
  if(!Array.isArray(r?.ficha)||!n||r.ficha.length!==n||r.cabecalho?.id!==id||r.cabecalho.quesito!==q
@@ -580,7 +584,7 @@ async function falhouOEnvio(id,requisicao,e,guarda){
  let guardado=null;
  try{const {copia}=await lerGuardado(guarda);guardado=!!copia&&copia.requisicao===requisicao&&!aCancelar.has(id)&&autorizado(guarda.endereco,copia);}catch{}
  if(a!==authSeq||guardado===false)return '';
- if(tipo==='local'){fila.delete(id);return guardado?' Entre de novo neste aparelho e toque em Enviar agora.':'';}
+ if(tipo==='local'){if(guardado!==null)fila.delete(id);return guardado?' Entre de novo neste aparelho e toque em Enviar agora.':'';}
  // Um item novo a cada falha: a tentativa em curso percebe que este pedido mudou.
  fila.set(id,{});
  const quando={rede:' Quando a internet voltar, toque em Enviar agora.',ocupado:' Toque em Enviar agora para tentar de novo.',sessao:' Toque em Sair, entre de novo e toque em Enviar agora.'}[tipo];
@@ -606,7 +610,8 @@ async function relerPendentes(){
  if(a!==authSeq)return false;
  if(!bancos.some(b=>b.name==='w9-rascunhos'&&b.version>=2)){marcarVerificacao(false);return false;}
  let achou=false,mudou=false,falhou=false;
- for(const id of [...new Set([...idsOffline,...fila.keys(),...conferir])]){
+ // Inclui as que a lista já dá como enviadas: a resposta pode ter se perdido antes de a página fechar.
+ for(const id of [...new Set([...fichasLista.map(r=>r.id),...idsOffline,...fila.keys(),...conferir])]){
   if(a!==authSeq)return false;
   const endereco=enderecoLocal(escopo,id),antes=fila.get(id);let registro,copia=null,ilegivel=false;
   try{registro=await lerRegistro(endereco);}catch{falhou=true;continue;}
@@ -692,7 +697,7 @@ async function reenviarFila(enviar=false){
       msg(aviso);
      }catch(e){
       if(a!==authSeq)return;
-      if(!requisicao){fila.delete(id);msg('Uma ficha guardada não pôde ser lida neste aparelho: '+e.message);return;}
+      if(!requisicao){marcarVerificacao(true);msg('Uma ficha guardada não pôde ser lida neste aparelho: '+e.message);return;}
       const tipo=tipoDaFalha(e),complemento=await falhouOEnvio(id,requisicao,e,guarda);
       if(a!==authSeq)return;
       // Sem rede, as outras também não passariam.
@@ -703,7 +708,7 @@ async function reenviarFila(enviar=false){
     });
    }catch(e){
     if(e.code==='W9_RASCUNHO_OCUPADO')msg('Uma ficha guardada está em uso em outra aba e não foi enviada. Feche a outra aba e toque em Enviar agora.');
-    else if(a===authSeq){fila.delete(id);msg('Uma ficha guardada não foi enviada: '+e.message);}
+    else if(a===authSeq){marcarVerificacao(true);msg('Uma ficha guardada não foi enviada: '+e.message);}
    }finally{emEnvio=null;if(a===authSeq&&aberta())aplicarTrava();}
    if(parar)break;
   }
