@@ -541,7 +541,7 @@ const RESPOSTAS = {
 };
 const ETAPAS = { 'na preparação': r => !!r.postDataJSON().preparar_assinatura, 'no envio final': r => !r.postDataJSON().preparar_assinatura };
 // Volta a tentar já, sem esperar o intervalo que a tela respeita depois de um servidor com defeito.
-const naFila = page => page.locator('#lista button[aria-current=true] .situacao').textContent().then(x => x === 'aguardando envio');
+const naFila = page => page.locator('#lista button[aria-current=true] .situacao').textContent().then(x => x === 'aguardando envio' || x === 'confirmar recebimento');
 const travada = page => page.evaluate(() => document.querySelector('#campos').disabled);
 for (const [etapa, daEtapa] of Object.entries(ETAPAS)) for (const [nome, caso] of Object.entries(RESPOSTAS)) {
   if (caso.grava && etapa === 'na preparação') continue;
@@ -1084,6 +1084,32 @@ for (const [nome, estragar] of Object.entries(CONSULTAS)) {
   });
 }
 
+// TA-40: tamanho certo não basta; a planilha consultada tem de trazer itens de verdade.
+for (const [nome, estragar] of Object.entries({
+  'com os itens num texto': r => { r.planilha.dados.itens = 'x'.repeat(r.ficha.length); },
+  'com um item vazio': r => { r.planilha.dados.itens[0] = null; },
+  'com item sem situação': r => { delete r.planilha.dados.itens[0].estado; },
+})) {
+  test(`TA-40: consulta ${nome} não destrava a ficha`, async t => {
+    const { page, erros, enviadas } = await abrirCorrecao(t);
+    await preencherSemErro(page);
+    await page.click('#salvar');
+    await esperarMsg(page, /Rascunho salvo/);
+    await page.route('**/api/planilhas/*/enviar', r => r.request().postDataJSON().preparar_assinatura ? r.continue() : recusar(r));
+    await page.route('**/api/planilhas/*', async r => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const resposta = await r.fetch(), corpo = await resposta.json();
+      estragar(corpo);
+      return r.fulfill({ response: resposta, json: corpo });
+    });
+    await page.click('#enviar');
+    await esperarMsg(page, /recusado e não será repetido/);
+    assert.equal(await travada(page), true);
+    assert.equal(enviadas(), 0);
+    assert.deepEqual(erros, []);
+  });
+}
+
 test('TA-34: conferência antiga não retira a autorização de uma confirmação nova', async t => {
   const { page, erros, enviadas } = await abrirCorrecao(t);
   await preencherSemErro(page);
@@ -1187,5 +1213,93 @@ test('TA-35: cópia que não pode ser lida continua avisada', async t => {
   await page.locator('#pendencia').waitFor({ timeout: 8000 });
   assert.match(await page.locator('#pendenciaTexto').textContent(), /Abra e confira/);
   assert.equal(await page.locator('#enviarAgora').isVisible(), false);
+  assert.deepEqual(erros, []);
+});
+
+const pendente = page => page.locator('#pendencia').isVisible();
+const ciclo = async page => { await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(900); };
+
+test('TA-37: ficha recebida não volta a aparecer como pendente quando a cópia não pode ser apagada', async t => {
+  const { env, ctx, page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.unroute('**/api/planilhas/*/enviar');
+  // Com outra ficha aberta: abrir a enviada recuperaria o recibo e apagaria a cópia.
+  await page.locator('#lista button').nth(1).click();
+  await page.locator('#ficha:not([hidden])').waitFor();
+  await page.waitForTimeout(500);
+  // A primeira gravação marca a dúvida; a segunda é apagar a cópia depois do recibo.
+  await falharGravacao(page, 2);
+  await page.click('#enviarAgora');
+  await esperarMsg(page, /não pôde ser apagada/);
+  for (let i = 0; i < 2; i++) await ciclo(page);
+  assert.equal(enviadas(), 1);
+  assert.equal(await pendente(page), false, 'recebida não é pendente');
+  await page.reload(); await entrar(); await ciclo(page);
+  assert.equal(await pendente(page), false, 'nem na entrada seguinte');
+  const outra = await abrirOutraAba(env, ctx, erros); await ciclo(outra);
+  assert.equal(await pendente(outra), false, 'nem em outra aba');
+  assert.deepEqual(erros, []);
+});
+
+test('TA-37: envio que chegou sem resposta não é anunciado como não recebido, e um toque confirma', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', async r => { if (r.request().postDataJSON().preparar_assinatura) return r.continue(); await r.fetch(); return r.abort(); });
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await ciclo(page);
+  await page.waitForFunction(() => /já consta como enviada/.test(document.querySelector('#pendenciaTexto').textContent));
+  assert.doesNotMatch(await page.locator('#pendenciaTexto').textContent(), /SEM recebimento/);
+  await page.click('#enviarAgora');
+  await page.locator('#pendencia').waitFor({ state: 'hidden' });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-38: sem conseguir consultar o aparelho a tela avisa, e volta ao normal numa nova tentativa', async t => {
+  const { page, erros } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.evaluate(() => { window.__bancos = indexedDB.databases.bind(indexedDB); indexedDB.databases = () => Promise.reject(Error('indisponível')); });
+  await ciclo(page);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /Não foi possível verificar/);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /SEM recebimento/, 'o que já se sabia continua');
+  await page.evaluate(() => { indexedDB.databases = window.__bancos; });
+  await page.click('#verificarPendencias');
+  await page.waitForFunction(() => !/Não foi possível verificar/.test(document.querySelector('#pendenciaTexto').textContent));
+  assert.equal(await pendente(page), true);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-38: sem consulta e sem pendência conhecida o aviso não some', async t => {
+  const { page, erros } = await abrirCorrecao(t);
+  await page.evaluate(() => { indexedDB.databases = undefined; });
+  await ciclo(page);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /Não foi possível verificar/);
+  assert.equal(await page.locator('#enviarAgora').isVisible(), false);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-39: ficha vetada por outra aba é para conferir, sem botão de envio', async t => {
+  const { ctx, env, page, erros } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  const endereco = await page.evaluate(() => new Promise(ok => { const p = indexedDB.open('w9-rascunhos'); p.onsuccess = () => { const b = p.result, q = b.transaction([...b.objectStoreNames][0]).objectStore([...b.objectStoreNames][0]).getAllKeys(); q.onsuccess = () => { b.close(); ok(q.result[0]); }; }; }));
+  const outra = await ctx.newPage(); await outra.goto(env.base + '/');
+  await outra.evaluate(nome => { navigator.locks.request(nome, { mode: 'shared' }, () => new Promise(ok => { window.__soltar = ok; })); }, 'w9:veto:' + endereco);
+  await ciclo(page);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /Abra e confira/);
+  assert.equal(await page.locator('#enviarAgora').isVisible(), false);
+  await outra.evaluate(() => window.__soltar());
+  await ciclo(page);
+  assert.equal(await page.locator('#enviarAgora').isVisible(), true);
   assert.deepEqual(erros, []);
 });
