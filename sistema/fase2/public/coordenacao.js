@@ -144,15 +144,15 @@ function desenhar() {
       p.mapa.map(x => h('tr', { class: x.apresentacao_id === selecionada ? 'sel' : '' },
         h('td', { class: 'celula', title: x.bloqueios.length ? 'Bloqueios: ' + x.bloqueios.join('; ') : 'Pronta para homologar', onclick: () => { selecionada = x.apresentacao_id; desenhar(); } }, x.grupo, x.divergencias.length ? h('div', {}, tag('urgente'), ' escala ≠ configuração') : null),
         h('td', {}, `${x.etapa} · ${x.categoria}`),
-        Q.map(q => { const c = x.quesitos[q]; return h('td', { class: 'celula', title: `${c.recebidas}/${c.esperadas} fichas`, onclick: () => { if (c.estado !== 'sem_escala') open(`/fase2/revisor?ap=${encodeURIComponent(x.apresentacao_id)}&quesito=${q}`, '_blank', 'noopener'); } }, c.estado === 'liberado' || c.estado === 'dispensado' ? '✓' : tag(c.estado)); }),
+        Q.map(q => { const c = x.quesitos[q]; return h('td', { class: 'celula c-' + c.estado + (c.recebidas ? '' : ' sem-ficha'), title: `${c.recebidas}/${c.esperadas} fichas`, onclick: () => { if (c.estado !== 'sem_escala') open(`/fase2/revisor?ap=${encodeURIComponent(x.apresentacao_id)}&quesito=${q}`, '_blank', 'noopener'); } }, c.estado === 'liberado' || c.estado === 'dispensado' ? '✓' : tag(c.estado)); }),
         h('td', {}, x.tablado.estado === 'encerrado' ? [mmss(x.tablado.segundos), x.tablado.ressalva ? h('span', { title: x.tablado.ressalva }, ' ', tag('conferir')) : null, textoTpo(x.tablado.tpo.estado, x.tablado.tpoSugerido)] : tag(x.tablado.estado))))));
   const classificacao = p.classificacao.map(c => h('div', { class: 'card' }, h('h2', {}, `Classificação ao vivo · ${c.etapa} · ${c.categoria}`), h('div', { class: 'aviso' }, tag('demonstrativo'), ' ' + c.aviso),
-    h('table', {}, h('tr', {}, h('th', {}, 'Clas.'), h('th', {}, 'Entidade'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Situação'), h('th', {}, 'Mov.')),
+    h('table', { class: 'ranking' }, h('tr', {}, h('th', {}, 'Clas.'), h('th', {}, 'Entidade'), h('th', { class: 'num' }, 'Total'), h('th', {}, 'Situação'), h('th', {}, 'Mov.')),
       c.ranking.map(r => { const mv = movimentos.seta(c.etapa + '|' + c.categoria + '|' + r.apresentacao_id, Date.now()); return h('tr', {}, h('td', {}, `${r.posicao}º${r.empate ? ' (empate)' : ''}`), h('td', {}, r.grupo), h('td', { class: 'num' }, n3(r.resultado.total)), h('td', {}, tag(r.situacao), textoTpo(r.tpoSituacao, r.tpoSugerido), r.regRegistrado ? '' : h('span', { class: 'muted' }, ' · REG não registrado')), h('td', {}, mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '—')); })),
     c.aguardando.length ? h('div', { class: 'muted' }, 'Aguardando: ' + c.aguardando.map(a => `${a.grupo} (${a.motivo})`).join('; ')) : null));
   const t = p.tablado;
   const sel = p.mapa.find(x => x.apresentacao_id === selecionada);
-  const tablado = h('div', { class: 'card' }, h('h2', {}, 'Agora no tablado'),
+  const tablado = h('div', { class: 'card tablado' }, h('h2', {}, 'Agora no tablado'),
     t ? [h('div', {}, h('b', {}, t.grupo)), h('div', { class: 'linha' }, h('span', { id: 'relogio', class: 'relogio' }, mmss(t.segundos)), h('span', { class: 'muted' }, t.limiteSegundos ? 'de ' + mmss(t.limiteSegundos) + motivoLimite(t) : 'tempo não configurado')),
       h('div', { id: 'relogio-aviso', class: 'erro-texto' }),
       h('div', { class: 'linha' }, h('button', { type: 'button', onclick: () => encerrar(t) }, 'Encerrar apresentação'), h('button', { type: 'button', class: 'sec', onclick: () => cancelar(t) }, 'Cancelar cronômetro'))]

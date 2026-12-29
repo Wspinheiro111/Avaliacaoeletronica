@@ -1,3 +1,137 @@
+/* Design Bandeira (escolha do Will em 25/12/2026): cores do ENART, cantos retos, linhas no lugar de caixas.
+   Vale na tela. A impressão (ata, crachás) segue a folha "@media print" do fim, igual à anterior. */
+@font-face{font-family:"Roboto Slab";src:url(/fontes/roboto-slab.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Roboto;src:url(/fontes/roboto.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@media screen{
+:root{--verde:#006931;--verde-escuro:#00502a;--vermelho:#c8201e;--amarelo:#fce418;--amarelo-claro:#fff7c2;--tinta:#14211a;--cinza:#4a574f;--linha:#c9d2cb;--fundo:#eef2ec;--zebra:#f7f9f6;--titulo:"Roboto Slab",Rockwell,Georgia,serif}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{font:15px/1.4 Roboto,"Segoe UI",Arial,sans-serif;background:#fff;color:var(--tinta);min-height:100vh}
+h1,h2,h3{font-family:var(--titulo);line-height:1.2}
+:focus-visible{outline:3px solid var(--tinta);outline-offset:-3px;box-shadow:inset 0 0 0 5px var(--amarelo)}
+/* Topo */
+header{background:var(--verde);color:#fff;display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;padding:8px 20px 8px 84px;min-height:64px;position:relative}
+.logo{position:absolute;inset:0 auto 0 0;width:64px;font-size:0;background:linear-gradient(135deg,#00843c 0 33%,var(--vermelho) 33% 67%,var(--amarelo) 67%)}
+header h1{font-size:22px;font-weight:800}.sub{font-size:14px}
+.grow{flex:1}
+.pill{font-size:14px;font-weight:700;padding:6px 0}
+a{color:var(--verde);font-weight:700}
+a.pill{display:inline-block;border:1px solid var(--tinta);color:var(--tinta);padding:8px 14px;text-decoration:none}
+header a.pill{color:#fff;border:0;padding:6px 0;text-decoration:underline;text-underline-offset:4px}
+header button,header button.sec{background:var(--verde-escuro);color:#fff;border-color:#fff}
+header button:hover,header button.sec:hover{background:var(--tinta)}
+header button.pill{padding:9px 16px}
+@media (min-width:1200px){header{flex-wrap:nowrap}header>div{min-width:0}header :is(.pill,button){white-space:nowrap}}
+/* Blocos: folha única dividida por linhas */
+main{display:grid;gap:0}
+main>*{padding:16px 20px;border-bottom:1px solid var(--linha);min-width:0}
+main>.grid2,main>.numeros{padding:0}
+.card{background:#fff;padding:16px 20px;min-width:0}
+.card h2{font-size:18px;margin-bottom:10px}
+main :is(.grid2,.numeros),.grid2 .card{border-bottom:1px solid var(--linha)}
+.grid2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.grid2>div,.grid2>div>div:has(>.card){gap:0!important;align-content:start}
+.grid2>*+*{border-left:2px solid var(--tinta)}
+.grid2>*+*:empty{border:0}
+.grid2>div:not(.card)>:not(.card,.passos,:has(>.card)){padding:12px 20px}
+:where(.card:not(.linha,.tablado))>*+*{margin-top:8px}
+@media (max-width:1000px){.grid2{grid-template-columns:minmax(0,1fr)}.grid2>*+*{border-left:0;border-top:2px solid var(--tinta)}}
+/* Tabelas */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:13px;font-weight:700;padding:7px 8px;border-bottom:2px solid var(--tinta);vertical-align:bottom}
+td{padding:9px 8px;border-bottom:1px solid var(--linha);vertical-align:middle}
+tr.sel td{background:var(--amarelo-claro)}
+tr.descartada td.nota{text-decoration:line-through;color:var(--cinza)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+/* Situações: verde pronto, vermelho pede ação, amarelo em andamento, claro ainda não começou */
+.tag{display:inline-block;padding:3px 8px;font-size:13px;line-height:1.2;font-weight:700;background:var(--fundo);color:var(--cinza)}
+:is(.t-liberado,.t-dispensado,.t-ok,.t-final,.t-verificado,.t-revisada){background:var(--verde);color:#fff}
+:is(.t-pronto,.t-em_curso){background:#fff;color:var(--verde);box-shadow:inset 0 0 0 2px var(--verde)}
+:is(.t-conferir,.t-aberto,.t-parcial,.t-devolvido,.t-avaliando,.t-demonstrativo,.t-em_revisao,.t-tpo_pendente){background:var(--amarelo);color:var(--tinta)}
+:is(.t-pendencias,.t-urgente,.t-integridade,.t-invalido,.t-incompativel){background:var(--vermelho);color:#fff}
+/* Coordenação: a célula do quesito inteira na cor da situação */
+.celula{cursor:pointer}
+td.celula[class*=" c-"]{text-align:center;font-size:13px;font-weight:700;box-shadow:inset 0 0 0 2px #fff;padding:9px 4px;min-width:76px}
+td.celula[class*=" c-"] .tag{background:none;color:inherit;box-shadow:none;padding:0}
+td:is(.c-liberado,.c-dispensado){background:var(--verde);color:#fff}
+td.c-pronto{color:var(--verde);background:linear-gradient(#fff,#fff) center/calc(100% - 8px) calc(100% - 8px) no-repeat var(--verde)}
+td:is(.c-avaliando,.c-devolvido){background:var(--amarelo)}
+td:is(.c-pendencias,.c-integridade){background:var(--vermelho);color:#fff}
+td.c-sem_escala,td.c-avaliando.sem-ficha{background:var(--fundo);color:var(--cinza)}
+.ranking td:first-child,.ranking td.num{font:800 18px/1.2 var(--titulo)}
+.ranking td:first-child{color:var(--verde)}
+/* Botões e campos */
+button{font:inherit;font-weight:700;border:1px solid var(--verde);border-radius:0;padding:9px 16px;min-height:44px;cursor:pointer;background:var(--verde);color:#fff}
+button:hover{background:var(--verde-escuro)}
+button.sec{background:#fff;color:var(--tinta);border-color:var(--tinta)}
+button.sec:hover{background:var(--fundo)}
+button.alerta{background:var(--vermelho);border-color:var(--vermelho)}
+button:disabled{opacity:.45;cursor:not-allowed}
+input,select,textarea{font:inherit;color:inherit;border:1px solid var(--tinta);border-radius:0;padding:8px 10px;min-height:44px;background:#fff}
+input[type=checkbox],input[type=radio]{min-height:0;width:20px;height:20px;accent-color:var(--verde)}
+input[type=file]{padding:9px 10px;max-width:100%}
+textarea{width:100%;min-height:80px}
+:is(input,select,textarea):disabled{background:var(--fundo);border-color:var(--linha);color:var(--cinza)}
+label{font-size:14px;font-weight:700;display:grid;gap:4px;align-content:start}
+label :is(input,select,textarea,.muted){font-weight:400}
+.linha{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.muted{color:var(--cinza);font-size:14px}
+.erro,.aviso{padding:10px 14px;border-left:8px solid var(--vermelho);background:#fbe9e8;font-weight:500}
+.aviso{border-color:var(--amarelo);background:var(--amarelo-claro);font-size:14px}
+main>:is(.erro,.aviso){padding:12px 20px 12px 14px}
+.erro-texto{color:var(--vermelho);font-size:14px;font-weight:700;min-height:14px}
+.pend{border-top:1px solid var(--linha);padding:12px 0;display:grid;gap:6px}
+.pend.urgente{border-left:8px solid var(--vermelho);padding-left:12px}
+.pend.resolvida{opacity:.65}
+/* Números do topo */
+.numeros{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.numero{padding:14px 20px;border-right:1px solid var(--tinta)}
+.numero:last-child{border:0}
+.numero b{font:800 28px/1.2 var(--titulo);font-variant-numeric:tabular-nums;display:block}
+/* Cronômetro */
+.relogio{font:900 52px/1.1 var(--titulo);font-variant-numeric:tabular-nums}
+.relogio.excedido{color:var(--vermelho)}
+.relogio.desatualizado{color:var(--cinza);font-style:italic}
+.card.tablado{background:var(--tinta);color:#fff;display:grid;gap:8px}
+.tablado h2{color:var(--amarelo);font:700 15px/1.3 Roboto,"Segoe UI",Arial,sans-serif;margin:0}
+.tablado>div>b{font:700 20px/1.2 var(--titulo)}
+.tablado .muted{color:#d5ddd7}
+.tablado .relogio.excedido,.tablado .erro-texto{color:var(--amarelo)}
+.tablado .relogio.desatualizado{color:#b9c4bc}
+.tablado button{background:var(--amarelo);color:var(--tinta);border-color:var(--amarelo)}
+.tablado button:hover{background:#fff}
+.tablado button.sec{background:transparent;color:#fff;border-color:#fff}
+.tablado button.sec:hover{background:#2b3a32}
+.tablado .pend{border-color:#55625a}
+.tablado .aviso{color:var(--tinta)}
+.card#tpo{background:var(--amarelo-claro)}
+#tpo button:not(.sec){background:var(--tinta);border-color:var(--tinta)}
+#tpo .pend{border-color:var(--tinta)}
+/* Entrada */
+main>#login{padding:0;border:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);min-height:calc(100vh - 64px)}
+#login::before{content:"";background:linear-gradient(135deg,var(--verde) 0 58%,var(--vermelho) 58% 76%,var(--amarelo) 76%)}
+#login form{display:grid;gap:14px;align-content:start;padding:40px;max-width:560px}
+#login h2{font-size:30px}
+@media (max-width:700px){main>#login{display:block;min-height:0}#login::before{display:block;height:12px}#login form{padding:20px}}
+.oculto{display:none!important}
+dialog{border:2px solid var(--tinta);border-top:12px solid var(--verde);padding:20px 24px;margin:auto;width:min(560px,calc(100vw - 32px));color:inherit}
+dialog::backdrop{background:rgba(20,33,26,.6)}
+dialog form{display:grid;gap:14px}
+dialog h2{font-size:20px}
+@media (max-width:700px){
+ header{padding:8px 14px 8px 32px;gap:2px 14px}
+ .logo{width:18px}
+ header h1{font-size:19px}
+ header .grow{display:none}
+ .card,main>*{padding:14px}
+ .numeros{grid-template-columns:1fr 1fr}
+ .numero{padding:10px 14px;border-bottom:1px solid var(--linha)}
+ .numero b{font-size:23px}
+ .card:has(>table){overflow-x:auto}
+}
+}
+/* Impressão: a mesma folha de antes do design Bandeira. */
+@media print{
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;background:#f3efe6;color:#1f2a24;min-height:100vh}
 header{background:#1f4d3a;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -56,3 +190,4 @@ dialog{border:1px solid #e3ddd0;border-radius:14px;padding:18px 20px;margin:auto
 dialog::backdrop{background:rgba(31,42,36,.45)}
 dialog form{display:grid;gap:12px}
 dialog h2{font-size:17px}
+}

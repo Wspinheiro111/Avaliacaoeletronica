@@ -48,7 +48,7 @@ function desenhar() {
   const numeros = h('div', { class: 'numeros', id: 'numeros' },
     h('div', { class: 'numero' }, h('b', {}, String(n.inscritas)), 'grupos inscritos'),
     h('div', { class: 'numero' }, h('b', {}, String(n.aprovadas)), 'aprovados'),
-    h('div', { class: 'numero' }, h('b', { style: 'color:#9a3a17' }, String(n.comPendencia)), 'com pendência'),
+    h('div', { class: 'numero' }, h('b', { style: 'color:#c8201e' }, String(n.comPendencia)), 'com pendência'),
     h('div', { class: 'numero' }, h('b', {}, reais(n.valorPago)), 'pagos de ' + reais(n.valorTotal) + (calculado ? ' (' + reais(calculado) + ' calculados, sem valor gravado)' : '')),
     h('div', { class: 'numero' }, h('b', {}, String(n.rascunhos)), 'rascunhos (não enviados)'));
   const abas = h('div', { class: 'linha' }, [['inscricoes', 'Inscrições'], ['entidades', 'Entidades'], ['config', 'Prazos, taxas e regras']]

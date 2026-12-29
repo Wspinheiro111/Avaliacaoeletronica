@@ -1,3 +1,79 @@
+/* Complemento visual das telas da fase 3 (sobre /fase2/fase2.css), no design Bandeira. */
+@media screen{
+.passos{display:grid;grid-template-columns:repeat(6,1fr)}
+main>.passos{padding:0}
+.passo{padding:12px 8px;min-height:48px;text-align:center;font-size:14px;background:var(--fundo);color:var(--cinza);border:0;border-right:1px solid #fff;font-weight:700}
+.passo:hover{background:var(--linha);color:var(--tinta)}
+.passo.feito{background:var(--verde);color:#fff}
+.passo.atual{background:var(--amarelo);color:var(--tinta)}
+.conf{display:grid}
+.conf-item{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px;padding:9px 0;border-bottom:1px solid var(--linha)}
+.conf-item:last-child{border:0}
+.conf-detalhe{color:var(--vermelho);font-weight:700;font-size:14px;text-align:right}
+.conf-item.ok .conf-detalhe{color:var(--verde)}
+.resumo div{display:flex;justify-content:space-between;gap:10px;font-size:15px;padding:7px 0;border-bottom:1px solid var(--linha)}
+.resumo div:last-child{border:0}
+.resumo b{text-align:right}
+.lista-insc{display:flex;flex-wrap:wrap}
+.lista-insc button{background:#fff;color:var(--tinta);border-color:var(--tinta);margin:0 -1px -1px 0}
+.lista-insc button:hover{background:var(--fundo)}
+.lista-insc button.sel{background:var(--amarelo)}
+td :is(input,select){width:100%;min-width:76px;padding:6px 8px;min-height:40px}
+td input[type=checkbox]{min-width:0;width:20px;min-height:0}
+tr.linha-erro td{background:#fbe9e8}
+.acoes{display:flex;gap:10px;flex-wrap:wrap}
+.pin{font:800 32px/1.2 var(--titulo);letter-spacing:.12em;font-variant-numeric:tabular-nums}
+.sucesso{background:var(--fundo);border-left:8px solid var(--verde);padding:10px 14px;font-size:14px;font-weight:500}
+.grade-config{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+fieldset{border:1px solid var(--linha);padding:12px 14px;display:grid;gap:10px;min-width:0}
+legend{font-size:14px;font-weight:700;padding:0 4px}
+.cats{display:flex;gap:12px;flex-wrap:wrap;font-size:14px}
+.cats label{display:flex;gap:6px;align-items:center}
+tr.clicavel{cursor:pointer}
+tr.clicavel:hover td{background:var(--amarelo-claro)}
+/* Etapa 3B: ordem de apresentação, ata e telão */
+.sorteados{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--tinta);margin:12px 0}
+.sorteado{padding:14px;text-align:center;display:grid;gap:4px;border-right:1px solid var(--tinta)}
+.sorteado:last-child{border:0}
+.sorteado b{font:800 34px/1.1 var(--titulo);color:var(--verde)}
+.sorteado.ultimo{background:var(--amarelo)}
+.sorteado.ultimo b{color:var(--tinta)}
+button.grande{font:800 22px/1.2 var(--titulo);padding:18px}
+.assinaturas{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:48px}
+.assinaturas div{border-top:1px solid var(--tinta);padding-top:6px;text-align:center;font-size:14px}
+.ordem-entidade{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--linha)}
+.ordem-entidade b.pos{font:800 26px/1 var(--titulo);color:var(--verde)}
+/* Telão: painel verde com a faixa da bandeira à esquerda, a ordem em linhas à direita */
+.telao-lista{display:grid;border-top:2px solid var(--tinta)}
+.telao-pos{display:grid;grid-template-columns:clamp(56px,7vw,110px) minmax(0,1fr) minmax(0,auto);gap:0 16px;align-items:center;padding:clamp(8px,1.4vh,18px) 12px;border-bottom:1px solid var(--linha)}
+.telao-pos b{font:900 clamp(30px,4vw,64px)/1 var(--titulo);color:var(--verde);font-variant-numeric:tabular-nums}
+.telao-pos span{font:700 clamp(20px,2.4vw,40px)/1.15 var(--titulo)}
+.telao-pos small{font-size:clamp(15px,1.4vw,24px);text-align:right}
+.telao-pos:last-child{background:var(--amarelo)}
+.telao-pos:last-child b{color:var(--tinta)}
+@media (min-width:901px){
+ body.telao-ordem{display:grid;grid-template-columns:36vw minmax(0,1fr);min-height:100vh}
+ .telao-ordem header{position:sticky;top:0;height:100vh;flex-direction:column;align-items:flex-start;flex-wrap:nowrap;padding:5vh 3vw 3vh;background:linear-gradient(135deg,var(--verde) 0 62%,var(--vermelho) 62% 80%,var(--amarelo) 80%)}
+ .telao-ordem .logo{display:none}
+ .telao-ordem header h1{font-size:clamp(34px,4.6vw,84px);font-weight:900;line-height:1.05}
+ .telao-ordem header .sub{font-size:clamp(18px,1.8vw,32px);font-weight:700;margin-top:2vh}
+ .telao-ordem header .pill{color:var(--tinta);background:#fff;padding:6px 12px}
+ .telao-ordem main{align-content:start}
+ .telao-ordem .card h2{font-size:clamp(20px,2vw,34px)}
+}
+/* Etapa 3D: crachás */
+.crachas{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.cracha{background:#fff;border:1px dashed var(--cinza);padding:12px;display:grid;justify-items:center;gap:4px;text-align:center}
+.cracha-evento{font-size:12px;color:var(--cinza)}
+.cracha-num{font:800 36px/1.1 var(--titulo);color:var(--verde);font-variant-numeric:tabular-nums}
+.cracha-nome{font-size:17px;font-weight:700}
+.cracha-funcao{font-size:14px;color:var(--cinza)}
+.cracha-codigo{font-size:12px;font-family:monospace;color:var(--cinza)}
+canvas.qr{width:132px;height:132px;image-rendering:pixelated}
+@media (max-width:700px){.passos,.sorteados{grid-template-columns:repeat(3,1fr)}.conf-item{grid-template-columns:minmax(0,1fr) auto}.conf-item>:first-child{grid-column:1/-1}.telao-pos{grid-template-columns:48px minmax(0,1fr)}.telao-pos small{grid-column:2;text-align:left}}
+}
+/* Impressão (ata e crachás): a mesma folha de antes do design Bandeira. */
+@media print{
 /* Complemento visual das telas da fase 3 (sobre /fase2/fase2.css). */
 .passos{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 .passo{border-radius:12px;padding:9px 8px;text-align:center;font-size:13px;background:#ece7dc;color:#6b6b60;border:0;font-weight:600}
@@ -51,3 +127,4 @@ header a.pill{color:#fff;text-decoration:none}
 .cracha-funcao{font-size:13px;color:#6b6b60}
 .cracha-codigo{font-size:11px;font-family:monospace;color:#6b6b60}
 canvas.qr{width:132px;height:132px;image-rendering:pixelated}
+}
