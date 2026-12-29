@@ -577,12 +577,11 @@ for (const [etapa, daEtapa] of Object.entries(ETAPAS)) for (const [nome, caso] o
         assert.equal(enviadas(), caso.grava ? 1 : 0);
         // Na dúvida sobre o que chegou, a ficha não muda.
         if (etapa === 'no envio final') assert.equal(await travada(page), true);
-        if (fechando) { await page.reload(); await entrar(); if (!caso.grava) await tentarAgora(page); }
+        if (fechando) { await page.reload(); await entrar(); await tentarAgora(page); }
         else if (caso.entrarDeNovo) { await tentarAgora(page); await page.waitForTimeout(800); assert.equal(enviadas(), 0, 'sem entrada válida não insiste'); await page.click('#sair'); await entrar(); await tentarAgora(page); }
         else await tentarAgora(page);
-        // Se já tinha chegado e a página foi fechada, a entrada seguinte só mostra a ficha como enviada.
-        if (caso.grava && fechando) await page.locator('#lista button .situacao[data-status=enviada]').waitFor();
-        else await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 10000 });
+        // Se já tinha chegado, o toque só busca o recibo (TA-43); a ficha não vai de novo.
+        await page.waitForFunction(() => /ficha enviada/i.test(document.querySelector('#msg').textContent), null, { timeout: 10000 });
         assert.equal(enviadas(), 1, 'uma vez só');
       }
       assert.deepEqual(erros, []);
@@ -1089,6 +1088,10 @@ for (const [nome, estragar] of Object.entries({
   'com os itens num texto': r => { r.planilha.dados.itens = 'x'.repeat(r.ficha.length); },
   'com um item vazio': r => { r.planilha.dados.itens[0] = null; },
   'com item sem situação': r => { delete r.planilha.dados.itens[0].estado; },
+  // TA-41: situação e ocorrências incompletas também não destravam.
+  'com zero sem descritivo': r => { delete r.planilha.dados.itens[0].descritivo; },
+  'com desconto sem ocorrências': r => { r.planilha.dados.itens[0].estado = 'desconto'; },
+  'com ocorrência sem quem': r => { r.planilha.dados.itens[0].estado = 'desconto'; r.planilha.dados.itens[0].ocorrencias = [{ valor: 0.02 }]; },
 })) {
   test(`TA-40: consulta ${nome} não destrava a ficha`, async t => {
     const { page, erros, enviadas } = await abrirCorrecao(t);
@@ -1301,5 +1304,43 @@ test('TA-39: ficha vetada por outra aba é para conferir, sem botão de envio', 
   await outra.evaluate(() => window.__soltar());
   await ciclo(page);
   assert.equal(await page.locator('#enviarAgora').isVisible(), true);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-42: aparelho que não responde no toque não tira a ficha do aviso', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.evaluate(() => { window.__ler = IDBObjectStore.prototype.get; IDBObjectStore.prototype.get = () => { throw Error('indisponível'); }; });
+  await ciclo(page);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /SEM recebimento/);
+  await page.click('#enviarAgora');
+  await page.waitForTimeout(900);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /Não foi possível verificar/);
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /SEM recebimento/, 'continua identificada depois do toque');
+  assert.equal(enviadas(), 0);
+  await page.evaluate(() => { IDBObjectStore.prototype.get = window.__ler; });
+  await page.click('#enviarAgora');
+  await page.locator('#pendencia').waitFor({ state: 'hidden' });
+  assert.equal(enviadas(), 1);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-43: entrada seguinte a um envio sem resposta pede a confirmação do recibo', async t => {
+  const { page, erros, entrar, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await page.route('**/api/planilhas/*/enviar', async r => { if (r.request().postDataJSON().preparar_assinatura) return r.continue(); await r.fetch(); return r.abort(); });
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await page.reload();
+  await entrar();
+  await page.waitForFunction(() => /já consta como enviada/.test(document.querySelector('#pendenciaTexto').textContent), null, { timeout: 8000 });
+  await page.click('#enviarAgora');
+  await page.locator('#pendencia').waitFor({ state: 'hidden' });
+  assert.equal(enviadas(), 1);
   assert.deepEqual(erros, []);
 });
