@@ -1129,3 +1129,63 @@ test('Conferência sem envio em dúvida não reserva a ficha enquanto quem avali
   assert.equal(enviadas(), 0);
   assert.deepEqual(erros, []);
 });
+
+// TA-35: o aviso mostra o que está gravado no aparelho, não o que a aba lembra.
+const aviso = page => page.locator('#pendenciaTexto').textContent();
+test('TA-35: falha do aparelho no toque não apaga o aviso da ficha ainda pendente', async t => {
+  const { page, erros, enviadas } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.unroute('**/api/planilhas/*/enviar');
+  await falharGravacao(page);
+  await page.click('#enviarAgora');
+  await esperarMsg(page, /não foi enviada/);
+  await page.waitForTimeout(800);
+  assert.equal(enviadas(), 0);
+  assert.equal(await page.locator('#pendencia').isVisible(), true, 'a ficha continua pendente');
+  await voltarAGravar(page);
+  await page.click('#enviarAgora');
+  await esperarMsg(page, /ficha enviada/);
+  assert.equal(enviadas(), 1);
+  await page.locator('#pendencia').waitFor({ state: 'hidden' });
+  assert.deepEqual(erros, []);
+});
+
+test('TA-35: ficha confirmada em outra aba aparece no aviso desta', async t => {
+  const { ctx, page, erros, enviadas, env } = await abrirCorrecao(t);
+  const outra = await abrirOutraAba(env, ctx, erros);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await outra.evaluate(() => window.dispatchEvent(new Event('online')));
+  await outra.locator('#pendencia').waitFor({ timeout: 8000 });
+  assert.match(await outra.locator('#pendenciaTexto').textContent(), /SEM recebimento do servidor/);
+  await page.locator('#pendencia').waitFor();
+  assert.equal(enviadas(), 0);
+  assert.deepEqual(erros, []);
+});
+
+test('TA-35: cópia que não pode ser lida continua avisada', async t => {
+  const { page, erros, entrar } = await abrirCorrecao(t);
+  await preencherSemErro(page);
+  await derrubarEnvio(page);
+  await page.click('#enviar');
+  await esperarFila(page);
+  await page.evaluate(() => new Promise((ok, falha) => {
+    const pedido = indexedDB.open('w9-rascunhos');
+    pedido.onsuccess = () => {
+      const banco = pedido.result, nome = [...banco.objectStoreNames][0], tx = banco.transaction(nome, 'readwrite'), loja = tx.objectStore(nome);
+      loja.openCursor().onsuccess = e => { const c = e.target.result; if (!c) return; if (typeof c.value?.raw === 'string') c.update({ ...c.value, raw: 'estragada' }); c.continue(); };
+      tx.oncomplete = () => { banco.close(); ok(); }; tx.onerror = () => falha(tx.error);
+    };
+  }));
+  await page.reload();
+  await entrar();
+  await page.locator('#pendencia').waitFor({ timeout: 8000 });
+  assert.match(await page.locator('#pendenciaTexto').textContent(), /Abra e confira/);
+  assert.equal(await page.locator('#enviarAgora').isVisible(), false);
+  assert.deepEqual(erros, []);
+});
